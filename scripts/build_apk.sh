@@ -270,7 +270,8 @@ JAVA_FILES=()
 while IFS= read -r -d '' source_file; do
   JAVA_FILES+=("${source_file}")
 done < <(find "${REPO_ROOT}/app/src" "${REPO_ROOT}/core/src" -name "*.java" -print0 | sort -z)
-"${JAVAC_BIN}" -encoding UTF-8 -cp "${PLATFORM_JAR}" \
+# Bazel may resolve a newer host JDK than setup-java. Keep D8 input at Java 17.
+"${JAVAC_BIN}" --release 17 -encoding UTF-8 -cp "${PLATFORM_JAR}" \
   -d "${BUILD_TMP}/classes" \
   "${BUILD_TMP}/gen/com/edom/alarm/R.java" \
   "${JAVA_FILES[@]}"
