@@ -3,7 +3,10 @@ package com.edom.alarm.ui;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
+import android.content.SharedPreferences;
+import android.os.SystemClock;
+import android.view.View;
+import android.widget.Toast;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -13,14 +16,26 @@ import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingingService;
-import java.util.Locale;
+import com.edom.alarm.core.scheduler.AlarmDeliveryPolicy;
+import com.edom.alarm.core.scheduler.AlarmTriggerReceiver;
+import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
+import com.edom.alarm.core.scheduler.SnoozePolicy;
 
 /** Lockscreen presentation and user-command surface for the active ringing service. */
 public final class RingingActivity extends Activity {
     private long alarmId;
     private String occurrenceId;
+    private boolean canSnooze;
+    private boolean commandPending;
+    private final SharedPreferences.OnSharedPreferenceChangeListener alarmChanges = (prefs, key) -> {
+        if (SharedPreferencesAlarmScheduleStore.ALARMS_KEY.equals(key)) {
+            // A failed registration may restore the original claim in the same event.
+            getWindow().getDecorView().post(this::renderAlarmDetails);
+        }
+    };
 
     private static volatile boolean sVisible;
+    private static volatile String sVisibleOccurrence;
     private static volatile long sHiddenAtMs;
 
     /**
@@ -28,12 +43,15 @@ public final class RingingActivity extends Activity {
      * ringing service uses this to tell a real power-button press apart from an
      * unrelated display timeout before dismissing the alarm.
      */
-    public static boolean isOnScreenOrRecentlyShown(long windowMs) {
+    public static boolean isOnScreenOrRecentlyShown(String occurrence, long windowMs) {
+        if (!occurrence.equals(sVisibleOccurrence)) {
+            return false;
+        }
         if (sVisible) {
             return true;
         }
         long hiddenAt = sHiddenAtMs;
-        return hiddenAt > 0L && System.currentTimeMillis() - hiddenAt <= windowMs;
+        return hiddenAt > 0L && SystemClock.elapsedRealtime() - hiddenAt <= windowMs;
     }
 
     @Override
@@ -44,23 +62,23 @@ public final class RingingActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (Build.VERSION.SDK_INT >= 27) {
-            setShowWhenLocked(true);
-            setTurnScreenOn(true);
-        }
-        getWindow().addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                        | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                        | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
-
+        setShowWhenLocked(true);
+        setTurnScreenOn(true);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().setStatusBarColor(0xff0a2025);
+        getWindow().setNavigationBarColor(0xff0a2025);
         if (!bindRingingIntent(getIntent())) {
             finish();
             return;
         }
 
         setContentView(R.layout.activity_ringing);
-        renderAlarmDetails();
+        android.view.WindowInsetsController bars = getWindow().getInsetsController();
+        if (bars != null) {
+            bars.setSystemBarsAppearance(0,
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        }
         Button dismiss = findViewById(R.id.btn_dismiss);
         Button snooze = findViewById(R.id.btn_snooze);
         dismiss.setOnClickListener(view -> sendCommand(AlarmRingingService.ACTION_DISMISS));
@@ -71,32 +89,52 @@ public final class RingingActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        setCommandPending(false);
         // A second alarm can reuse this singleInstance activity; re-bind so the
         // dismiss/snooze commands always carry the active occurrence.
         if (!bindRingingIntent(intent)) {
             finish();
             return;
         }
+        sVisibleOccurrence = occurrenceId;
         renderAlarmDetails();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+                .registerOnSharedPreferenceChangeListener(alarmChanges);
+        renderAlarmDetails();
+    }
+
+    @Override
+    protected void onStop() {
+        getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+                .unregisterOnSharedPreferenceChangeListener(alarmChanges);
+        super.onStop();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        sVisibleOccurrence = occurrenceId;
         sVisible = true;
     }
 
     @Override
     protected void onPause() {
         sVisible = false;
-        sHiddenAtMs = System.currentTimeMillis();
+        sHiddenAtMs = SystemClock.elapsedRealtime();
         super.onPause();
     }
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            sendCommand(AlarmRingingService.ACTION_SNOOZE);
+            if (event.getRepeatCount() == 0 && canSnooze) {
+                sendCommand(AlarmRingingService.ACTION_SNOOZE);
+            }
             return true;
         }
         return super.onKeyDown(keyCode, event);
@@ -111,26 +149,62 @@ public final class RingingActivity extends Activity {
     }
 
     private void renderAlarmDetails() {
-        TextView tvTime = findViewById(R.id.tv_ring_time);
-        TextView tvLabel = findViewById(R.id.tv_ring_label);
-        StoredAlarm alarm = AlarmApplication.from(this).alarmStore().findById(alarmId);
-        if (alarm == null) {
+        if (isFinishing() || isDestroyed()) {
             return;
         }
-        if (tvTime != null) {
-            tvTime.setText(String.format(Locale.getDefault(), "%02d:%02d", alarm.hour, alarm.minute));
+        StoredAlarm alarm = AlarmApplication.from(this).alarmStore().findById(alarmId);
+        if (!AlarmDeliveryPolicy.ownsClaim(alarm, occurrenceId)) {
+            finish();
+            return;
         }
-        if (tvLabel != null && alarm.label != null && !alarm.label.isEmpty()) {
-            tvLabel.setText(alarm.label);
+        long trigger = getIntent().getLongExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS,
+                System.currentTimeMillis());
+        ((TextView) findViewById(R.id.tv_ring_time)).setText(RingCountdownFormatter.time(this, trigger));
+        ((TextView) findViewById(R.id.tv_ring_label)).setText(alarm.label.isEmpty()
+                ? getString(R.string.default_alarm_label) : alarm.label);
+
+        SnoozePolicy policy = SharedPreferencesAlarmScheduleStore.snoozePolicy(this, alarm);
+        canSnooze = policy.available();
+        Button snooze = findViewById(R.id.btn_snooze);
+        snooze.setText(getString(R.string.snooze_action, policy.minutes));
+        snooze.setVisibility(canSnooze ? View.VISIBLE : View.GONE);
+        String hint = canSnooze ? getString(R.string.volume_snooze)
+                : policy.limit > 0 ? getString(R.string.snooze_exhausted) : "";
+        if (getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+                .getBoolean(SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
+            hint += (hint.isEmpty() ? "" : "\n") + getString(R.string.dismiss_power_hint);
         }
+        ((TextView) findViewById(R.id.tv_ring_hint)).setText(hint);
+    }
+
+    private void setCommandPending(boolean pending) {
+        commandPending = pending;
+        findViewById(R.id.btn_snooze).setEnabled(!pending);
+        findViewById(R.id.btn_dismiss).setEnabled(!pending);
     }
 
     private void sendCommand(String action) {
+        if (commandPending) {
+            return;
+        }
+        setCommandPending(true);
         Intent command = new Intent(this, AlarmRingingService.class)
                 .setAction(action)
                 .putExtra(AlarmRingingService.EXTRA_ALARM_ID, alarmId)
                 .putExtra(AlarmRingingService.EXTRA_OCCURRENCE_ID, occurrenceId);
-        startService(command);
-        finish();
+        try {
+            // The claim listener closes this screen only after the command succeeds.
+            startService(command);
+            String submitted = occurrenceId;
+            getWindow().getDecorView().postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed() && submitted.equals(occurrenceId)) {
+                    setCommandPending(false);
+                    renderAlarmDetails();
+                }
+            }, 1_000L);
+        } catch (IllegalStateException failure) {
+            setCommandPending(false);
+            Toast.makeText(this, R.string.ring_command_retry, Toast.LENGTH_LONG).show();
+        }
     }
 }

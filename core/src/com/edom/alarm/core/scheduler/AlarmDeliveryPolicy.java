@@ -112,6 +112,12 @@ public final class AlarmDeliveryPolicy {
                 ClaimResult.CLAIMED, alarm.withClaimedOccurrence(payloadOccurrenceId));
     }
 
+    static boolean targetsActiveRing(long activeId, String activeOccurrence, long commandId,
+            String commandOccurrence) {
+        return activeId >= 0 && activeId == commandId && activeOccurrence != null
+                && !activeOccurrence.isEmpty() && activeOccurrence.equals(commandOccurrence);
+    }
+
     public static boolean ownsClaim(StoredAlarm alarm, String occurrenceId) {
         return alarm != null && occurrenceId != null && !occurrenceId.isEmpty()
                 && occurrenceId.equals(alarm.lastClaimedOccurrenceId);

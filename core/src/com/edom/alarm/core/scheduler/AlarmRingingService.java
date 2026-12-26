@@ -21,12 +21,14 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
 import android.util.Log;
+import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.ui.LocalizationManager;
 import com.edom.alarm.ui.RingingActivity;
+import com.edom.alarm.ui.RingCountdownFormatter;
 import com.edom.alarm.ui.SettingsDialog;
 
 /** Owns bounded ringing resources for one claimed occurrence. */
@@ -56,6 +58,26 @@ public final class AlarmRingingService extends Service {
     private String activeOccurrenceId = "";
     private long activeSessionToken;
     private boolean audioFallbackAttempted;
+    private final Runnable checkClaim = () -> {
+        if (activeAlarmId >= 0 && !AlarmDeliveryPolicy.ownsClaim(
+                AlarmApplication.from(this).alarmStore().findById(activeAlarmId), activeOccurrenceId)) {
+            stopSelf();
+        }
+    };
+    private final SharedPreferences.OnSharedPreferenceChangeListener alarmChanges = (prefs, key) -> {
+        if (SharedPreferencesAlarmScheduleStore.ALARMS_KEY.equals(key)) {
+            // Wait for the registration attempt and any rollback to finish.
+            mainHandler.removeCallbacks(checkClaim);
+            mainHandler.post(checkClaim);
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+                .registerOnSharedPreferenceChangeListener(alarmChanges);
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -100,13 +122,25 @@ public final class AlarmRingingService extends Service {
         if (alarmId == activeAlarmId && occurrenceId.equals(activeOccurrenceId)) {
             return START_NOT_STICKY;
         }
+        StoredAlarm current = AlarmApplication.from(this).alarmStore().findById(alarmId);
+        if (!AlarmDeliveryPolicy.ownsClaim(current, occurrenceId)) {
+            if (activeAlarmId < 0L) {
+                stopSelf(startId);
+            }
+            return START_NOT_STICKY;
+        }
+        if (activeAlarmId >= 0L && activeAlarmId != alarmId) {
+            // A second ring takes over audio, not ownership of the first alarm.
+            // Leave the first notification actionable until its original timeout.
+            stopForeground(STOP_FOREGROUND_DETACH);
+        }
         releaseResources();
         activeAlarmId = alarmId;
         activeOccurrenceId = occurrenceId;
         long sessionToken = ++activeSessionToken;
 
         ensureChannel(this);
-        Notification notification = buildNotification(intent, alarmId);
+        Notification notification = buildNotification(intent, current);
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(
@@ -140,6 +174,9 @@ public final class AlarmRingingService extends Service {
 
     @Override
     public void onDestroy() {
+        getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+                .unregisterOnSharedPreferenceChangeListener(alarmChanges);
+        mainHandler.removeCallbacks(checkClaim);
         releaseResources();
         super.onDestroy();
     }
@@ -149,47 +186,62 @@ public final class AlarmRingingService extends Service {
         return null;
     }
 
-    private Notification buildNotification(Intent source, long alarmId) {
-        Context localizedContext = LocalizationManager.wrapContext(this);
+    private Notification buildNotification(Intent source, StoredAlarm alarm) {
+        Context localized = LocalizationManager.wrapContext(this);
+        String occurrence = source.getStringExtra(EXTRA_OCCURRENCE_ID);
+        long trigger = source.getLongExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS,
+                System.currentTimeMillis());
         Intent presentation = new Intent(this, RingingActivity.class)
                 .setAction(ACTION_START)
+                .setData(new Uri.Builder().scheme("alarm").authority("show")
+                        .appendPath(occurrence).build())
                 .putExtras(source)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent fullScreen = PendingIntent.getActivity(
-                this,
-                AlarmDeliveryPolicy.deterministicRequestCode(alarmId),
-                presentation,
+        PendingIntent fullScreen = PendingIntent.getActivity(this,
+                AlarmDeliveryPolicy.deterministicRequestCode(alarm.id), presentation,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Intent dismissIntent = new Intent(this, AlarmRingingService.class)
-                .setAction(ACTION_DISMISS)
-                .putExtra(EXTRA_ALARM_ID, alarmId)
-                .putExtra(EXTRA_OCCURRENCE_ID, source.getStringExtra(EXTRA_OCCURRENCE_ID))
-                .setData(new Uri.Builder()
-                        .scheme("alarm")
-                        .authority("dismiss")
-                        .appendPath(Long.toString(alarmId))
-                        .appendPath(source.getStringExtra(EXTRA_OCCURRENCE_ID))
-                        .build());
-        PendingIntent dismiss = PendingIntent.getService(
-                this,
-                AlarmDeliveryPolicy.deterministicRequestCode(alarmId) ^ 0x20000000,
-                dismissIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
-        return new Notification.Builder(this, CHANNEL_ID)
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                .setContentTitle(localizedContext.getString(R.string.app_name))
-                .setContentText(localizedContext.getString(R.string.alarm_ringing))
+                .setContentTitle(localized.getString(R.string.alarm_at_time,
+                        RingCountdownFormatter.time(localized, trigger)))
+                .setContentText(alarm.label.isEmpty()
+                        ? localized.getString(R.string.alarm_ringing) : alarm.label)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setPriority(Notification.PRIORITY_MAX)
                 .setOngoing(true)
-                .setFullScreenIntent(fullScreen, true)
-                .addAction(new Notification.Action.Builder(
-                        android.R.drawable.ic_menu_close_clear_cancel,
-                        localizedContext.getString(R.string.dismiss_alarm),
-                        dismiss).build())
-                .build();
+                .setTimeoutAfter(SAFETY_TIMEOUT_MS)
+                .setContentIntent(fullScreen);
+        if (AlarmApplication.from(this).capabilityEvaluator().evaluate().fullScreenAvailable) {
+            builder.setFullScreenIntent(fullScreen, true);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        }
+        SnoozePolicy policy = SharedPreferencesAlarmScheduleStore.snoozePolicy(this, alarm);
+        if (policy.available()) {
+            builder.addAction(commandAction(alarm.id, occurrence, ACTION_SNOOZE,
+                    localized.getString(R.string.snooze_action, policy.minutes),
+                    android.R.drawable.ic_lock_idle_alarm));
+        }
+        return builder.addAction(commandAction(alarm.id, occurrence, ACTION_DISMISS,
+                localized.getString(R.string.dismiss_alarm),
+                android.R.drawable.ic_menu_close_clear_cancel)).build();
+    }
+
+    private Notification.Action commandAction(long alarmId, String occurrence,
+            String action, String label, int icon) {
+        Intent intent = new Intent(this, AlarmRingingService.class)
+                .setAction(action)
+                .putExtra(EXTRA_ALARM_ID, alarmId)
+                .putExtra(EXTRA_OCCURRENCE_ID, occurrence)
+                .setData(new Uri.Builder().scheme("alarm").authority("command")
+                        .appendPath(action).appendPath(occurrence).build());
+        PendingIntent command = PendingIntent.getService(this,
+                AlarmDeliveryPolicy.deterministicRequestCode(alarmId), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(icon, label, command).build();
     }
 
     public static void ensureChannel(Context context) {
@@ -248,9 +300,16 @@ public final class AlarmRingingService extends Service {
                     .build());
             mediaPlayer.setDataSource(this, uri);
             mediaPlayer.setLooping(true);
-            mediaPlayer.setOnPreparedListener(MediaPlayer::start);
+            mediaPlayer.setOnPreparedListener(player -> {
+                if (player == mediaPlayer) {
+                    player.start();
+                }
+            });
             mediaPlayer.setOnErrorListener((player, what, extra) -> {
-                Log.e(TAG, "MediaPlayer error " + what + "/" + extra + " for " + uri);
+                if (player != mediaPlayer) {
+                    return true;
+                }
+                Log.e(TAG, "MediaPlayer error " + what + "/" + extra);
                 releasePlayer();
                 tryDefaultAudio(uri);
                 return true;
@@ -258,7 +317,7 @@ public final class AlarmRingingService extends Service {
             mediaPlayer.prepareAsync();
             return true;
         } catch (Exception failure) {
-            Log.e(TAG, "Unable to prepare alarm audio " + uri, failure);
+            Log.e(TAG, "Unable to prepare alarm audio: " + failure.getClass().getSimpleName());
             releasePlayer();
             return false;
         }
@@ -283,11 +342,20 @@ public final class AlarmRingingService extends Service {
     }
 
     private boolean isActiveCommand(Intent intent) {
-        return intent.getLongExtra(EXTRA_ALARM_ID, -1L) == activeAlarmId
-                && activeOccurrenceId.equals(intent.getStringExtra(EXTRA_OCCURRENCE_ID));
+        return AlarmDeliveryPolicy.targetsActiveRing(activeAlarmId, activeOccurrenceId,
+                intent.getLongExtra(EXTRA_ALARM_ID, -1L), intent.getStringExtra(EXTRA_OCCURRENCE_ID));
     }
 
     private boolean scheduleSnooze(long alarmId, String occurrenceId) {
+        if (!trySnooze(alarmId, occurrenceId)) {
+            Toast.makeText(LocalizationManager.wrapContext(this),
+                    R.string.snooze_failure, Toast.LENGTH_LONG).show();
+            return false;
+        }
+        return true;
+    }
+
+    private boolean trySnooze(long alarmId, String occurrenceId) {
         AlarmApplication application = AlarmApplication.from(this);
         if (!(application.alarmStore() instanceof SharedPreferencesAlarmScheduleStore)) {
             Log.e(TAG, "Alarm store does not support an atomic snooze transition");
@@ -312,6 +380,9 @@ public final class AlarmRingingService extends Service {
                     + ": " + registration.failureMessage);
             return false;
         }
+        Context localized = LocalizationManager.wrapContext(this);
+        Toast.makeText(localized, localized.getString(R.string.snooze_success,
+                RingCountdownFormatter.time(localized, snoozed.nextTriggerAtMs)), Toast.LENGTH_SHORT).show();
         return true;
     }
 
@@ -437,7 +508,8 @@ public final class AlarmRingingService extends Service {
                 if (alarmId < 0L) {
                     return;
                 }
-                if (!RingingActivity.isOnScreenOrRecentlyShown(RINGING_SCREEN_GRACE_MS)) {
+                if (!RingingActivity.isOnScreenOrRecentlyShown(
+                        activeOccurrenceId, RINGING_SCREEN_GRACE_MS)) {
                     // The ringing screen was not on top (for example the display just
                     // timed out); keep ringing instead of dismissing silently.
                     Log.i(TAG, "Ignoring screen-off without a visible ringing screen");

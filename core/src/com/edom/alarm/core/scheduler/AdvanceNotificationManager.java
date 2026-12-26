@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import com.edom.alarm.R;
+import com.edom.alarm.ui.MainActivity;
 
 /**
  * Manages advance notification cards shown N minutes before an alarm triggers.
@@ -64,7 +65,12 @@ public class AdvanceNotificationManager {
                 context.getString(R.string.alarm_rings_in), minutesUntilAlarm);
         String actionLabel = context.getString(R.string.quick_dismiss);
 
+        PendingIntent open = PendingIntent.getActivity(context,
+                AlarmDeliveryPolicy.deterministicRequestCode(alarmId),
+                new Intent(context, MainActivity.class), flags);
         builder.setContentTitle(title)
+                .setContentIntent(open)
+                .setTimeoutAfter(Math.max(1L, triggerAtMs - System.currentTimeMillis()))
                 .setContentText(content)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setOngoing(false)

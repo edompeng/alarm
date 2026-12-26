@@ -18,10 +18,11 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.ui.RingingActivity;
+import com.edom.alarm.ui.LocalizationManager;
+import com.edom.alarm.ui.RingCountdownFormatter;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.LinkedHashSet;
-import java.util.Locale;
 import java.util.Set;
 
 /** Canonical AlarmManager entry point; claims an occurrence before service handoff. */
@@ -117,13 +118,14 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         String occurrenceId = intent.getStringExtra(EXTRA_OCCURRENCE_ID);
         long triggerAtMs = intent.getLongExtra(EXTRA_TRIGGER_AT_MS, 0L);
         int minutes = intent.getIntExtra(EXTRA_ADVANCE_MINUTES, 0);
-        if (!isCurrentOccurrence(alarm, occurrenceId, triggerAtMs) || minutes <= 0) {
+        long remaining = triggerAtMs - System.currentTimeMillis();
+        if (!isCurrentOccurrence(alarm, occurrenceId, triggerAtMs) || minutes <= 0 || remaining <= 0) {
             return;
         }
-        String displayTime = String.format(
-                Locale.getDefault(), "%02d:%02d", alarm.hour, alarm.minute);
-        AdvanceNotificationManager.showAdvanceNotification(
-                application, alarm.id, alarm.occurrenceId, triggerAtMs, minutes, displayTime);
+        Context localized = LocalizationManager.wrapContext(application);
+        int actualMinutes = (int) ((remaining + 59_999L) / 60_000L);
+        AdvanceNotificationManager.showAdvanceNotification(localized, alarm.id, alarm.occurrenceId,
+                triggerAtMs, actualMinutes, RingCountdownFormatter.time(localized, triggerAtMs));
     }
 
     private void skipToday(AlarmApplication application, Intent intent, long alarmId) {
@@ -136,7 +138,7 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         application.registrationGateway().cancelAdvanceNotification(alarmId);
         if (alarm.repeatMode == 0) {
             application.registrationGateway().cancel(alarmId);
-            if (ExpiredAlarmPolicy.shouldDeleteExpired(application)) {
+            if (alarm.quickNap || ExpiredAlarmPolicy.shouldDeleteExpired(application)) {
                 application.alarmStore().delete(alarmId);
             } else {
                 application.alarmStore().save(alarm.withEnabled(false));
@@ -195,6 +197,7 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         if (!capabilities.notificationsAvailable) {
             return;
         }
+        context = LocalizationManager.wrapContext(context);
         ensureFallbackChannel(context);
         // The stored record may already point at the following recurring occurrence;
         // commands must carry the occurrence that was actually claimed for this ring.
@@ -202,7 +205,8 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
                 ? alarm.occurrenceId : alarm.lastClaimedOccurrenceId;
         Intent presentation = new Intent(context, RingingActivity.class)
                 .putExtra(EXTRA_ALARM_ID, alarm.id)
-                .putExtra(EXTRA_OCCURRENCE_ID, ringingOccurrenceId);
+                .putExtra(EXTRA_OCCURRENCE_ID, ringingOccurrenceId)
+                .putExtra(EXTRA_TRIGGER_AT_MS, System.currentTimeMillis());
         PendingIntent content = PendingIntent.getActivity(
                 context,
                 AlarmDeliveryPolicy.deterministicRequestCode(alarm.id),

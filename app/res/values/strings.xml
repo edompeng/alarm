@@ -45,7 +45,7 @@
     <string name="confirm">Confirm</string>
     <string name="upcoming_alarm">Upcoming Alarm</string>
     <string name="alarm_rings_in">Alarm will ring in %1$d minutes</string>
-    <string name="quick_dismiss">Dismiss</string>
+    <string name="quick_dismiss">Skip this alarm</string>
     <string name="upcoming_alarm_dismissed">Upcoming alarm dismissed</string>
     <string name="sun">Sun</string>
     <string name="mon">Mon</string>
@@ -184,4 +184,19 @@
     <string name="calendar_skip">Skipped</string>
     <string name="calendar_off">No alarm</string>
     <string name="ring_in_days_minutes">%1$d d %2$d min</string>
+    <string name="snooze_duration">Snooze length</string>
+    <string name="snooze_max">Snooze limit</string>
+    <string name="snooze_off">Off</string>
+    <string name="snooze_unlimited">Unlimited</string>
+    <string name="snooze_mins">%1$d min</string>
+    <string name="snooze_times">%1$d times</string>
+    <string name="snooze_once">Once</string>
+    <string name="snooze_action">Snooze %1$d min</string>
+    <string name="snooze_exhausted">No snoozes left</string>
+    <string name="snooze_failure">Could not snooze. Dismiss or try again.</string>
+    <string name="volume_snooze">Press a volume key to snooze</string>
+    <string name="dismiss_power_hint">Press the power button to dismiss</string>
+    <string name="snooze_success">Snoozed until %1$s</string>
+    <string name="alarm_at_time">Alarm · %1$s</string>
+    <string name="ring_command_retry">Could not apply that action. Please try again.</string>
 </resources>

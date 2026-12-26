@@ -16,6 +16,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.SnoozePolicy;
 
 /**
  * Dialog for application settings:
@@ -118,6 +119,18 @@ public class SettingsDialog extends AlarmDialog {
         } else {
             ((RadioButton) findViewById(R.id.rb_adv_30)).setChecked(true);
         }
+
+        int[] intervals = {1, 5, 10, 15, 20, 30, 60};
+        int[] limits = {0, 1, 2, 3, 5, -1};
+        Spinner snoozeMinutes = findViewById(R.id.sp_snooze_minutes);
+        Spinner snoozeLimit = findViewById(R.id.sp_snooze_limit);
+        populateSnooze(snoozeMinutes, intervals, true,
+                prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES));
+        populateSnooze(snoozeLimit, limits, false,
+                prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT));
+        swAdvance.setOnCheckedChangeListener((view, checked) ->
+                rgAdvanceTime.setVisibility(checked ? View.VISIBLE : View.GONE));
+        rgAdvanceTime.setVisibility(advEnabled ? View.VISIBLE : View.GONE);
 
         // 3. Quick Nap Preset Slots
         EditText etSlot1Val = findViewById(R.id.et_nap_slot_1_val);
@@ -271,6 +284,8 @@ public class SettingsDialog extends AlarmDialog {
             prefs.edit()
                     .putBoolean(KEY_ADVANCE_ENABLED, swAdvance.isChecked())
                     .putInt(KEY_ADVANCE_MINUTES, selectedAdvMinutes)
+                    .putInt(SnoozePolicy.KEY_MINUTES, intervals[snoozeMinutes.getSelectedItemPosition()])
+                    .putInt(SnoozePolicy.KEY_LIMIT, limits[snoozeLimit.getSelectedItemPosition()])
                     .putBoolean(KEY_POWER_DISMISS, swPowerDismiss.isChecked())
                     .putBoolean(KEY_DELETE_EXPIRED_ALARMS, swDeleteExpired.isChecked())
                     .putInt(KEY_NAP_SLOT_1_VAL, s1)
@@ -297,6 +312,33 @@ public class SettingsDialog extends AlarmDialog {
                 mListener.onSettingsSaved(langChanged);
             }
         });
+    }
+
+    private void populateSnooze(Spinner spinner, int[] values, boolean minutes, int selected) {
+        String[] labels = new String[values.length];
+        int index = 0;
+        boolean found = false;
+        int fallback = minutes ? SnoozePolicy.DEFAULT_MINUTES : SnoozePolicy.DEFAULT_LIMIT;
+        for (int i = 0; i < values.length; i++) {
+            int value = values[i];
+            if (value == selected || (!found && value == fallback)) {
+                index = i;
+                found = value == selected;
+            }
+            if (minutes) {
+                labels[i] = mActivity.getString(R.string.snooze_mins, value);
+            } else if (value <= 1) {
+                labels[i] = mActivity.getString(value < 0 ? R.string.snooze_unlimited
+                        : value == 0 ? R.string.snooze_off : R.string.snooze_once);
+            } else {
+                labels[i] = mActivity.getString(R.string.snooze_times, value);
+            }
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                mActivity, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setSelection(index);
     }
 
     private int parseInt(String str, int defaultVal) {

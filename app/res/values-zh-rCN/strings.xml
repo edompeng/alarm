@@ -45,7 +45,7 @@
     <string name="confirm">确定</string>
     <string name="upcoming_alarm">即将响铃</string>
     <string name="alarm_rings_in">闹钟将在 %1$d 分钟后响铃</string>
-    <string name="quick_dismiss">快捷关闭</string>
+    <string name="quick_dismiss">跳过本次</string>
     <string name="upcoming_alarm_dismissed">已快捷关闭即将响铃的闹钟</string>
     <string name="sun">日</string>
     <string name="mon">一</string>
@@ -184,4 +184,19 @@
     <string name="calendar_skip">已跳过</string>
     <string name="calendar_off">不响铃</string>
     <string name="ring_in_days_minutes">%1$d 天 %2$d 分钟</string>
+    <string name="snooze_duration">稍后提醒间隔</string>
+    <string name="snooze_max">最多提醒次数</string>
+    <string name="snooze_off">关闭</string>
+    <string name="snooze_unlimited">不限次数</string>
+    <string name="snooze_mins">%1$d 分钟</string>
+    <string name="snooze_times">%1$d 次</string>
+    <string name="snooze_once">1 次</string>
+    <string name="snooze_action">%1$d 分钟后提醒</string>
+    <string name="snooze_exhausted">稍后提醒次数已用完</string>
+    <string name="snooze_failure">稍后提醒未设定，请重试或关闭闹钟。</string>
+    <string name="volume_snooze">按音量键可稍后提醒</string>
+    <string name="dismiss_power_hint">按电源键可关闭闹钟</string>
+    <string name="snooze_success">将在 %1$s 再次响铃</string>
+    <string name="alarm_at_time">闹钟 · %1$s</string>
+    <string name="ring_command_retry">操作未成功，请重试。</string>
 </resources>

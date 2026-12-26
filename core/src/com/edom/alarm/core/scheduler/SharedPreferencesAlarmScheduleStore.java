@@ -23,8 +23,6 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     public static final String MISSED_OUTCOMES_KEY = "missed_alarm_outcomes";
 
     private static final String EMPTY_JSON_ARRAY = "[]";
-    private static final int DEFAULT_SNOOZE_INTERVAL_MINUTES = 10;
-    private static final int DEFAULT_SNOOZE_MAX_COUNT = 3;
     private static final Object PREFERENCES_LOCK = new Object();
     private static final String[] NON_DURABLE_ALARM_KEYS = {
         "exact_alarm_available",
@@ -118,27 +116,13 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 }
                 try {
                     JSONObject persisted = document.json.getJSONObject(i);
-                    int intervalMinutes = readSnoozeSetting(
-                            persisted,
-                            "snooze_interval_minutes",
-                            "snoozeIntervalMinutes",
-                            DEFAULT_SNOOZE_INTERVAL_MINUTES);
-                    int maximumCount = readSnoozeSetting(
-                            persisted,
-                            "snooze_max_count",
-                            "snoozeMaxCount",
-                            DEFAULT_SNOOZE_MAX_COUNT);
-                    int currentCount = alarm.snoozeCount;
-                    if (intervalMinutes < 1 || intervalMinutes > 60
-                            || maximumCount < -1 || (maximumCount >= 0
-                            && currentCount >= maximumCount)) {
+                    SnoozePolicy policy = snoozePolicy(preferences, persisted, alarm.snoozeCount);
+                    if (!policy.available()) {
                         return null;
                     }
-
-                    long triggerAtMs = Math.addExact(
-                            nowMs, Math.multiplyExact(intervalMinutes, 60L * 1000L));
                     StoredAlarm snoozed = AlarmDeliveryPolicy.createNextOccurrence(
-                            alarm.withEnabled(true), triggerAtMs).withSnoozeCount(currentCount + 1);
+                            alarm.withEnabled(true), policy.nextTrigger(nowMs))
+                            .withSnoozeCount(policy.count + 1);
                     JSONObject updatedJson = encodeAlarm(snoozed, persisted);
                     commitJson(ALARMS_KEY, replaceAlarmAt(document.json, i, updatedJson));
                     return decodeAlarm(updatedJson);
@@ -389,16 +373,25 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         return json.has(key) && !json.isNull(key) ? json.getInt(key) : defaultValue;
     }
 
-    private static int readSnoozeSetting(
-            JSONObject json, String canonicalKey, String legacyKey, int defaultValue)
-            throws JSONException {
-        if (json.has(canonicalKey) && !json.isNull(canonicalKey)) {
-            return json.getInt(canonicalKey);
+    public static SnoozePolicy snoozePolicy(Context context, StoredAlarm alarm) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
+        try {
+            JSONObject source = alarm == null || alarm.sourceJson.isEmpty()
+                    ? new JSONObject() : new JSONObject(alarm.sourceJson);
+            return snoozePolicy(prefs, source, alarm == null ? 0 : alarm.snoozeCount);
+        } catch (JSONException invalid) {
+            return snoozePolicy(prefs, new JSONObject(), 0);
         }
-        if (json.has(legacyKey) && !json.isNull(legacyKey)) {
-            return json.getInt(legacyKey);
-        }
-        return defaultValue;
+    }
+
+    private static SnoozePolicy snoozePolicy(SharedPreferences prefs, JSONObject source, int count) {
+        // Retain per-alarm settings written by previous releases. Global settings
+        // control alarms without a per-alarm override.
+        int minutes = source.optInt(SnoozePolicy.KEY_MINUTES, source.optInt("snoozeIntervalMinutes",
+                prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES)));
+        int max = source.optInt(SnoozePolicy.KEY_LIMIT, source.optInt("snoozeMaxCount",
+                prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT)));
+        return new SnoozePolicy(minutes, max, count);
     }
 
     private static MissedState parseMissedState(String value) {

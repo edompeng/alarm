@@ -23,6 +23,22 @@ public final class AlarmOccurrencePolicyTest {
     createsStableIncrementingOccurrenceIds();
     rejectsStaleAndDuplicatePayloads();
     classifiesExpiredOnceQuickNapAndRecurringOccurrences();
+    rejectsCommandsFromPreviousRings();
+  }
+
+  private static void rejectsCommandsFromPreviousRings() {
+    AlarmDeliveryTestSupport.assertFalse(
+        AlarmDeliveryPolicy.targetsActiveRing(8, "8:b", 7, "7:a"),
+        "a command for the displaced alarm cannot stop the active service");
+    AlarmDeliveryTestSupport.assertFalse(
+        AlarmDeliveryPolicy.targetsActiveRing(8, "8:b", 8, "8:a"),
+        "older occurrences of the same alarm cannot stop a new ring");
+    AlarmDeliveryTestSupport.assertFalse(
+        AlarmDeliveryPolicy.targetsActiveRing(-1, "", -1, ""),
+        "an idle service cannot accept an empty command");
+    AlarmDeliveryTestSupport.assertTrue(
+        AlarmDeliveryPolicy.targetsActiveRing(8, "8:b", 8, "8:b"),
+        "the active alarm's notification remains usable");
   }
 
   private static void upgradesLegacyDefaultsBeforeRegistration() {
