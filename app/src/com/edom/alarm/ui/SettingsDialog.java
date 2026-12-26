@@ -158,12 +158,7 @@ public class SettingsDialog extends Dialog {
         Button btnResetSyncUrl = findViewById(R.id.btn_reset_sync_url);
         Button btnSyncHolidaysNow = findViewById(R.id.btn_sync_holidays_now);
 
-        String savedSyncUrl = prefs.getString(HolidaySyncManager.KEY_HOLIDAY_SYNC_URL, HolidaySyncManager.DEFAULT_SYNC_URL);
-        if (HolidaySyncManager.LEGACY_SYNC_URL.equals(savedSyncUrl)) {
-            savedSyncUrl = HolidaySyncManager.DEFAULT_SYNC_URL;
-            prefs.edit().putString(HolidaySyncManager.KEY_HOLIDAY_SYNC_URL, HolidaySyncManager.DEFAULT_SYNC_URL).apply();
-        }
-        etHolidaySyncUrl.setText(savedSyncUrl);
+        etHolidaySyncUrl.setText(HolidaySyncManager.getSyncUrl(prefs));
 
         btnResetSyncUrl.setOnClickListener(v -> etHolidaySyncUrl.setText(HolidaySyncManager.DEFAULT_SYNC_URL));
 
@@ -174,12 +169,17 @@ public class SettingsDialog extends Dialog {
                 return;
             }
 
+            if (!HolidayRules.validSubscription(url)) {
+                etHolidaySyncUrl.setError(mActivity.getString(R.string.sync_https_required));
+                return;
+            }
             btnSyncHolidaysNow.setEnabled(false);
             btnSyncHolidaysNow.setText(mActivity.getString(R.string.sync_in_progress));
 
             HolidaySyncManager.syncManual(mActivity, url, new HolidaySyncManager.OnSyncCallback() {
                 @Override
                 public void onSuccess(int year, int holidayCount, int workdayCount) {
+                    if (!isShowing() || mActivity.isFinishing() || mActivity.isDestroyed()) return;
                     btnSyncHolidaysNow.setEnabled(true);
                     btnSyncHolidaysNow.setText(mActivity.getString(R.string.sync_now));
                     String successMsg = String.format(mActivity.getString(R.string.sync_success), holidayCount, workdayCount);
@@ -188,6 +188,7 @@ public class SettingsDialog extends Dialog {
 
                 @Override
                 public void onError(String errorMessage) {
+                    if (!isShowing() || mActivity.isFinishing() || mActivity.isDestroyed()) return;
                     btnSyncHolidaysNow.setEnabled(true);
                     btnSyncHolidaysNow.setText(mActivity.getString(R.string.sync_now));
 
@@ -261,6 +262,11 @@ public class SettingsDialog extends Dialog {
                 syncUrlToSave = HolidaySyncManager.DEFAULT_SYNC_URL;
             }
 
+            if (!HolidayRules.validSubscription(syncUrlToSave)) {
+                etHolidaySyncUrl.setError(mActivity.getString(R.string.sync_https_required));
+                etHolidaySyncUrl.requestFocus();
+                return;
+            }
             boolean langChanged = !selectedLang.equals(currentLang);
 
             prefs.edit()
@@ -276,8 +282,10 @@ public class SettingsDialog extends Dialog {
                     .putString(KEY_NAP_SLOT_3_UNIT, u3)
                     .putInt(KEY_NAP_SLOT_4_VAL, s4)
                     .putString(KEY_NAP_SLOT_4_UNIT, u4)
-                    .putString(HolidaySyncManager.KEY_HOLIDAY_SYNC_URL, syncUrlToSave)
                     .apply();
+            if (HolidaySyncManager.saveSubscription(prefs, syncUrlToSave)) {
+                HolidaySyncManager.checkAndSyncAuto(mActivity, mRulesUpdatedListener);
+            }
 
             if (langChanged) {
                 LocalizationManager.setLanguage(mActivity, selectedLang);

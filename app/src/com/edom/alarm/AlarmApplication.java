@@ -33,7 +33,7 @@ public final class AlarmApplication extends Application {
         AlarmRingingService.ensureChannel(this);
         alarmStore = new SharedPreferencesAlarmScheduleStore(this);
         nextOccurrenceCalculator = new DefaultNextOccurrenceCalculator(
-                date -> HolidaySyncManager.isStatutoryWorkday(this, date.toString()));
+                date -> HolidaySyncManager.isStatutoryWorkday(this, date));
         capabilityEvaluator = new AlarmCapabilityEvaluator(this);
         registrationGateway = new AlarmSystemScheduler(this, capabilityEvaluator);
         reconciler = new AlarmScheduleReconciler(

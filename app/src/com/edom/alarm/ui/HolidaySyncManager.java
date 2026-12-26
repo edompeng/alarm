@@ -8,12 +8,9 @@ import com.edom.alarm.R;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.Collections;
@@ -29,7 +26,8 @@ import java.util.concurrent.Executors;
 public class HolidaySyncManager {
 
     public static final String PREFS_NAME = "smart_alarm_prefs";
-    public static final String DEFAULT_SYNC_URL = "https://raw.githubusercontent.com/edompeng/alarm/master/core/src/assets/holidays_2026.json";
+    public static final String DEFAULT_SYNC_URL = "https://raw.githubusercontent.com/edompeng/alarm/master/app/res/raw/statutory_holidays_baseline.json";
+    private static final String PREVIOUS_SYNC_URL = "https://raw.githubusercontent.com/edompeng/alarm/master/core/src/assets/holidays_2026.json";
     public static final String LEGACY_SYNC_URL = "https://raw.githubusercontent.com/edom/alarm/main/core/src/assets/holidays_2026.json";
 
     public static final String KEY_HOLIDAY_SYNC_URL = "holiday_sync_url";
@@ -39,9 +37,9 @@ public class HolidaySyncManager {
     public static final String KEY_CACHED_WORKDAYS = "cached_workday_dates";
 
     private static final long SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000L;
-    // Hard cap for remote payloads: a hostile or broken server must not be able
-    // to exhaust the app heap through the sync endpoint.
-    private static final int MAX_RESPONSE_CHARS = 1 << 20;  // 1 MiB
+    private static final String KEY_BASELINE_VERSION = "holiday_baseline_version";
+    private static final String BASELINE_VERSION = "2027.1";
+    private static volatile HolidayRules cached;
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
@@ -84,18 +82,16 @@ public class HolidaySyncManager {
         }
 
         final Context appContext = context.getApplicationContext();
+        String originalUrl = getSyncUrl(appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
         EXECUTOR.execute(() -> {
             try {
                 SyncResult result = executeFetchAndParse(urlString);
-                persistSyncResult(appContext, result);
-
-                // Update settings
-                SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-                prefs.edit()
-                        .putLong(KEY_LAST_SYNC_TIME, System.currentTimeMillis())
-                        .putBoolean(KEY_LAST_SYNC_STATUS, true)
-                        .apply();
-
+                if (!persistSyncResult(appContext, result, originalUrl, urlString)) {
+                    if (callback != null) {
+                        MAIN_HANDLER.post(() -> callback.onError(context.getString(R.string.sync_source_changed)));
+                    }
+                    return;
+                }
                 if (rulesUpdatedListener != null || callback != null) {
                     MAIN_HANDLER.post(() -> {
                         notifyRulesUpdated(rulesUpdatedListener);
@@ -139,25 +135,19 @@ public class HolidaySyncManager {
         boolean lastSyncStatus = prefs.getBoolean(KEY_LAST_SYNC_STATUS, false);
         long now = System.currentTimeMillis();
 
-        boolean isDue = (lastSyncTime == 0) || (!lastSyncStatus) || (now - lastSyncTime >= SEVEN_DAYS_MS);
+        boolean isDue = lastSyncTime == 0 || !lastSyncStatus || now < lastSyncTime
+                || now - lastSyncTime >= SEVEN_DAYS_MS;
         if (!isDue) {
             return;
         }
 
-        String syncUrl = prefs.getString(KEY_HOLIDAY_SYNC_URL, DEFAULT_SYNC_URL);
-        if (LEGACY_SYNC_URL.equals(syncUrl)) {
-            syncUrl = DEFAULT_SYNC_URL;
-            prefs.edit().putString(KEY_HOLIDAY_SYNC_URL, DEFAULT_SYNC_URL).apply();
-        }
-        final String effectiveSyncUrl = syncUrl;
+        final String effectiveSyncUrl = getSyncUrl(prefs);
         EXECUTOR.execute(() -> {
             try {
                 SyncResult result = executeFetchAndParse(effectiveSyncUrl);
-                persistSyncResult(appContext, result);
-                prefs.edit()
-                        .putLong(KEY_LAST_SYNC_TIME, System.currentTimeMillis())
-                        .putBoolean(KEY_LAST_SYNC_STATUS, true)
-                        .apply();
+                if (!persistSyncResult(appContext, result, effectiveSyncUrl, effectiveSyncUrl)) {
+                    return;
+                }
                 if (rulesUpdatedListener != null) {
                     MAIN_HANDLER.post(() -> notifyRulesUpdated(rulesUpdatedListener));
                 }
@@ -175,102 +165,98 @@ public class HolidaySyncManager {
         rulesUpdatedListener.onHolidayRulesUpdated();
     }
 
-    /**
-     * Determines whether the given date (YYYY-MM-DD) is a statutory workday.
-     */
-    public static boolean isStatutoryWorkday(Context context, String dateStr) {
-        Set<String> holidays = getCachedHolidays(context);
-        Set<String> workdays = getCachedWorkdays(context);
+    static String getSyncUrl(SharedPreferences prefs) {
+        String url = prefs.getString(KEY_HOLIDAY_SYNC_URL, DEFAULT_SYNC_URL);
+        return LEGACY_SYNC_URL.equals(url) || PREVIOUS_SYNC_URL.equals(url) ? DEFAULT_SYNC_URL : url;
+    }
 
-        // 1. Compensatory workdays (调休补班) take precedence -> MUST RING
-        if (workdays.contains(dateStr)) {
-            return true;
-        }
-
-        // 2. Official statutory holidays (法定节假日) -> SKIP
-        if (holidays.contains(dateStr)) {
+    static synchronized boolean saveSubscription(SharedPreferences prefs, String url) {
+        if (url.equals(getSyncUrl(prefs))) {
             return false;
         }
-
-        // 3. Fallback to standard day of week
-        try {
-            DayOfWeek dayOfWeek = LocalDate.parse(dateStr).getDayOfWeek();
-            return dayOfWeek != DayOfWeek.SATURDAY && dayOfWeek != DayOfWeek.SUNDAY;
-        } catch (DateTimeParseException ignored) {
-        }
-        // Unparseable dates must not silently suppress an alarm.
+        prefs.edit().putString(KEY_HOLIDAY_SYNC_URL, url)
+                .remove(KEY_LAST_SYNC_TIME).putBoolean(KEY_LAST_SYNC_STATUS, false).apply();
         return true;
     }
 
-    public static Set<String> getCachedHolidays(Context context) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        Set<String> set = prefs.getStringSet(KEY_CACHED_HOLIDAYS, null);
-        if (set == null || set.isEmpty()) {
-            loadBaselineRules(context);
-            set = prefs.getStringSet(KEY_CACHED_HOLIDAYS, new HashSet<>());
+    public static boolean isStatutoryWorkday(Context context, LocalDate date) {
+        return rules(context).isWorkday(date);
+    }
+
+    public static boolean isStatutoryWorkday(Context context, String dateStr) {
+        try {
+            return isStatutoryWorkday(context, LocalDate.parse(dateStr));
+        } catch (DateTimeParseException ignored) {
+            return true;
         }
-        return set != null ? Collections.unmodifiableSet(new HashSet<>(set)) : new HashSet<>();
+    }
+
+    public static Set<String> getCachedHolidays(Context context) {
+        return rules(context).holidays;
     }
 
     public static Set<String> getCachedWorkdays(Context context) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        Set<String> set = prefs.getStringSet(KEY_CACHED_WORKDAYS, null);
-        if (set == null || set.isEmpty()) {
-            loadBaselineRules(context);
-            set = prefs.getStringSet(KEY_CACHED_WORKDAYS, new HashSet<>());
-        }
-        return set != null ? Collections.unmodifiableSet(new HashSet<>(set)) : new HashSet<>();
+        return rules(context).workdays;
     }
 
-    private static synchronized void loadBaselineRules(Context context) {
-        try (InputStream is =
-                        context.getResources().openRawResource(R.raw.statutory_holidays_baseline);
-                BufferedReader reader = new BufferedReader(new InputStreamReader(is, "UTF-8"))) {
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line);
-            }
+    static HolidayRules rules(Context context) {
+        HolidayRules current = cached;
+        return current != null ? current : loadRules(context);
+    }
 
-            JSONObject json = new JSONObject(sb.toString());
-            JSONArray rules = json.optJSONArray("rules");
-            if (rules != null) {
-                Set<String> holidays = new HashSet<>();
-                Set<String> workdays = new HashSet<>();
-                for (int i = 0; i < rules.length(); i++) {
-                    JSONObject r = rules.getJSONObject(i);
-                    String date = r.getString("date");
-                    int type = r.getInt("type");
-                    if (type == 2) {
-                        holidays.add(date);
-                    } else if (type == 3) {
-                        workdays.add(date);
-                    }
-                }
-                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit()
-                        .putStringSet(KEY_CACHED_HOLIDAYS, holidays)
-                        .putStringSet(KEY_CACHED_WORKDAYS, workdays)
-                        .apply();
-            }
-        } catch (Exception ignored) {
+    private static synchronized HolidayRules loadRules(Context context) {
+        if (cached != null) {
+            return cached;
         }
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        HolidayRules existing = new HolidayRules(
+                prefs.getStringSet(KEY_CACHED_HOLIDAYS, Collections.emptySet()),
+                prefs.getStringSet(KEY_CACHED_WORKDAYS, Collections.emptySet()));
+        if (!BASELINE_VERSION.equals(prefs.getString(KEY_BASELINE_VERSION, ""))) {
+            try (InputStream stream = context.getResources().openRawResource(
+                    R.raw.statutory_holidays_baseline)) {
+                SyncResult baseline = parsePayload(HolidayRules.readPayload(stream));
+                if (DEFAULT_SYNC_URL.equals(getSyncUrl(prefs))) {
+                    existing = existing.replaceYears(baseline.years, baseline.snapshot());
+                } else {
+                    // Preserve subscribed years while filling gaps on offline upgrades.
+                    Set<String> covered = new HashSet<>();
+                    for (String date : existing.holidays) {
+                        if (date.length() >= 4) covered.add(date.substring(0, 4));
+                    }
+                    for (String date : existing.workdays) {
+                        if (date.length() >= 4) covered.add(date.substring(0, 4));
+                    }
+                    existing = baseline.snapshot().replaceYears(covered, existing);
+                }
+                prefs.edit().putStringSet(KEY_CACHED_HOLIDAYS, existing.holidays)
+                        .putStringSet(KEY_CACHED_WORKDAYS, existing.workdays)
+                        .putString(KEY_BASELINE_VERSION, BASELINE_VERSION).apply();
+            } catch (Exception failure) {
+                android.util.Log.w("SmartAlarm:Calendar", "Keeping the previous calendar", failure);
+            }
+        }
+        cached = existing;
+        return existing;
     }
 
     private static class SyncResult {
         int year;
+        boolean complete;
         Set<String> holidays = new HashSet<>();
         Set<String> workdays = new HashSet<>();
+        Set<String> years = new HashSet<>();
+
+        HolidayRules snapshot() {
+            return new HolidayRules(holidays, workdays);
+        }
     }
 
     private static SyncResult executeFetchAndParse(String urlString) throws Exception {
-        URL url = new URL(urlString);
-        String protocol = url.getProtocol();
-        if (!"https".equalsIgnoreCase(protocol)) {
-            // The synced calendar decides whether alarms ring, so plaintext or local
-            // schemes must never be accepted for a remote source.
-            throw new RuntimeException("Invalid sync URL scheme: " + protocol + " (https required)");
+        if (!HolidayRules.validSubscription(urlString)) {
+            throw new IllegalArgumentException("Expected an HTTPS calendar URL");
         }
+        URL url = new URL(urlString);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(8000);
@@ -278,33 +264,27 @@ public class HolidaySyncManager {
         conn.setRequestProperty("Accept", "application/json");
         conn.setRequestProperty("User-Agent", "SmartAlarm-Android/1.0");
 
-        int responseCode = conn.getResponseCode();
-        if (responseCode != HttpURLConnection.HTTP_OK) {
-            conn.disconnect();
-            throw new RuntimeException("HTTP Error: " + responseCode + " " + conn.getResponseMessage());
-        }
-        if (!"https".equalsIgnoreCase(conn.getURL().getProtocol())) {
-            conn.disconnect();
-            throw new RuntimeException("Sync URL redirected to an insecure scheme");
-        }
-
-        StringBuilder sb = new StringBuilder();
-        int totalChars = 0;
-        try (BufferedReader in =
-                new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"))) {
-            String line;
-            while ((line = in.readLine()) != null) {
-                totalChars += line.length();
-                if (totalChars > MAX_RESPONSE_CHARS) {
-                    throw new RuntimeException("Holiday sync payload exceeds the 1 MiB safety limit");
+        try {
+            int responseCode = conn.getResponseCode();
+            if (responseCode != HttpURLConnection.HTTP_OK) {
+                throw new java.io.IOException("HTTP " + responseCode);
+            }
+            if (!"https".equalsIgnoreCase(conn.getURL().getProtocol())) {
+                throw new java.io.IOException("Insecure holiday redirect");
+            }
+            try (InputStream stream = conn.getInputStream()) {
+                SyncResult result = parsePayload(HolidayRules.readPayload(stream));
+                if (DEFAULT_SYNC_URL.equals(urlString) && !result.complete) {
+                    throw new IllegalArgumentException("Incomplete calendar snapshot");
                 }
-                sb.append(line);
+                return result;
             }
         } finally {
             conn.disconnect();
         }
+    }
 
-        String body = sb.toString().trim();
+    private static SyncResult parsePayload(String body) throws Exception {
         if (body.isEmpty()) {
             throw new RuntimeException("Empty response received from server");
         }
@@ -320,6 +300,7 @@ public class HolidaySyncManager {
             }
         } else if (body.startsWith("{")) {
             JSONObject obj = new JSONObject(body);
+            result.complete = Boolean.TRUE.equals(obj.opt("complete"));
             if (obj.has("years")) {
                 JSONArray yearsArr = obj.getJSONArray("years");
                 for (int i = 0; i < yearsArr.length(); i++) {
@@ -336,6 +317,9 @@ public class HolidaySyncManager {
             throw new RuntimeException("Invalid JSON format");
         }
 
+        if (result.holidays.isEmpty() && result.workdays.isEmpty()) {
+            throw new IllegalArgumentException("No holiday rules found");
+        }
         // Validate intersection
         Set<String> overlap = new HashSet<>(result.holidays);
         overlap.retainAll(result.workdays);
@@ -351,16 +335,21 @@ public class HolidaySyncManager {
         if (y < 2020 || y > 2099) {
             throw new RuntimeException("Invalid year in holiday config: " + y);
         }
-        result.year = y;
-
+        if (!result.years.add(String.valueOf(y))) {
+            throw new IllegalArgumentException("Duplicate year in holiday config");
+        }
+        result.year = Math.max(result.year, y);
         JSONArray hArr = obj.getJSONArray("holidays");
+        JSONArray wArr = obj.getJSONArray("workdays");
+        if (hArr.length() + wArr.length() == 0) {
+            throw new IllegalArgumentException("Empty holiday year");
+        }
         for (int i = 0; i < hArr.length(); i++) {
             String d = hArr.getString(i);
             validateDateFormat(d, y);
             result.holidays.add(d);
         }
 
-        JSONArray wArr = obj.getJSONArray("workdays");
         for (int i = 0; i < wArr.length(); i++) {
             String d = wArr.getString(i);
             validateDateFormat(d, y);
@@ -375,7 +364,11 @@ public class HolidaySyncManager {
             String d = r.getString("date");
             int type = r.getInt("type");
             int y = Integer.parseInt(d.substring(0, 4));
-            result.year = y;
+            if (y < 2020 || y > 2099 || (type != 2 && type != 3)) {
+                throw new IllegalArgumentException("Invalid baseline year or rule type");
+            }
+            result.years.add(String.valueOf(y));
+            result.year = Math.max(result.year, y);
             validateDateFormat(d, y);
             if (type == 2) {
                 result.holidays.add(d);
@@ -400,18 +393,25 @@ public class HolidaySyncManager {
         }
     }
 
-    private static void persistSyncResult(Context context, SyncResult result) {
+    private static synchronized boolean persistSyncResult(Context context, SyncResult result,
+            String originalUrl, String requestUrl) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        Set<String> existingHolidays = new HashSet<>(getCachedHolidays(context));
-        Set<String> existingWorkdays = new HashSet<>(getCachedWorkdays(context));
-
-        // Merge newly synced year's dates
-        existingHolidays.addAll(result.holidays);
-        existingWorkdays.addAll(result.workdays);
-
-        prefs.edit()
-                .putStringSet(KEY_CACHED_HOLIDAYS, existingHolidays)
-                .putStringSet(KEY_CACHED_WORKDAYS, existingWorkdays)
-                .apply();
+        if (!HolidayRules.acceptsResponse(originalUrl, requestUrl, getSyncUrl(prefs))) {
+            return false;
+        }
+        HolidayRules merged = result.complete
+                ? rules(context).replaceYears(result.years, result.snapshot())
+                : rules(context).overlay(result.snapshot());
+        boolean saved = prefs.edit()
+                .putStringSet(KEY_CACHED_HOLIDAYS, merged.holidays)
+                .putStringSet(KEY_CACHED_WORKDAYS, merged.workdays)
+                .putLong(KEY_LAST_SYNC_TIME, System.currentTimeMillis())
+                .putBoolean(KEY_LAST_SYNC_STATUS, true)
+                .commit();
+        if (!saved) {
+            throw new IllegalStateException("Cannot save holiday calendar");
+        }
+        cached = merged;
+        return true;
     }
 }

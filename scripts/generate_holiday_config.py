@@ -31,10 +31,11 @@ OFFICIAL_CALENDAR_DATA = {
             "2025-04-27", "2025-09-28", "2025-10-11"
         ]
     },
+    # 国办发明电〔2025〕7号
     2026: {
         "holidays": [
             "2026-01-01", "2026-01-02", "2026-01-03",
-            "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19", "2026-02-20", "2026-02-21", "2026-02-22", "2026-02-23",
+            "2026-02-15", "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19", "2026-02-20", "2026-02-21", "2026-02-22", "2026-02-23",
             "2026-04-04", "2026-04-05", "2026-04-06",
             "2026-05-01", "2026-05-02", "2026-05-03", "2026-05-04", "2026-05-05",
             "2026-06-19", "2026-06-20", "2026-06-21",
@@ -42,9 +43,24 @@ OFFICIAL_CALENDAR_DATA = {
             "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05", "2026-10-06", "2026-10-07"
         ],
         "workdays": [
-            "2026-02-15", "2026-02-28",
-            "2026-04-26", "2026-05-09",
-            "2026-09-20", "2026-10-10"
+            "2026-01-04", "2026-02-14", "2026-02-28",
+            "2026-05-09", "2026-09-20", "2026-10-10"
+        ]
+    },
+    # 国办发明电〔2026〕10号
+    2027: {
+        "holidays": [
+            "2027-01-01", "2027-01-02", "2027-01-03",
+            "2027-02-05", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
+            "2027-02-10", "2027-02-11", "2027-02-12", "2027-02-13",
+            "2027-04-03", "2027-04-04", "2027-04-05",
+            "2027-05-01", "2027-05-02", "2027-05-03", "2027-05-04", "2027-05-05",
+            "2027-06-09", "2027-09-15",
+            "2027-10-01", "2027-10-02", "2027-10-03", "2027-10-04",
+            "2027-10-05", "2027-10-06", "2027-10-07"
+        ],
+        "workdays": [
+            "2027-01-31", "2027-02-14", "2027-05-08", "2027-09-26", "2027-10-09"
         ]
     }
 }
@@ -66,8 +82,8 @@ def validate_config(config: dict) -> None:
 
     h_set = set()
     for h in holidays:
-        datetime.date.fromisoformat(h)
-        if not h.startswith(str(year)):
+        day = datetime.date.fromisoformat(h)
+        if day.isoformat() != h or day.year != year:
             raise ValueError(f"Holiday date {h} does not match year {year}")
         if h in h_set:
             raise ValueError(f"Duplicate holiday date: {h}")
@@ -75,8 +91,8 @@ def validate_config(config: dict) -> None:
 
     w_set = set()
     for w in workdays:
-        datetime.date.fromisoformat(w)
-        if not w.startswith(str(year)):
+        day = datetime.date.fromisoformat(w)
+        if day.isoformat() != w or day.year != year:
             raise ValueError(f"Workday date {w} does not match year {year}")
         if w in w_set:
             raise ValueError(f"Duplicate workday date: {w}")
@@ -102,18 +118,41 @@ def generate_year_config(year: int) -> dict:
     return None
 
 
+PACKAGED_YEARS = (2026, 2027)
+
+
+def generate_baseline():
+    """Package the same two verified years for offline use and the default subscription."""
+    rules = []
+    for year in PACKAGED_YEARS:
+        config = generate_year_config(year)
+        for field, kind in (("holidays", 2), ("workdays", 3)):
+            for date in config[field]:
+                rules.append({"date": date, "type": kind})
+    return {
+        "version": "2027.1",
+        "complete": True,
+        "authority": "General Office of the State Council",
+        "rules": sorted(rules, key=lambda rule: rule["date"]),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate statutory holiday & compensatory workday JSON config.")
     parser.add_argument("--year", type=int, help="Specify single target year (e.g. 2026)")
     parser.add_argument("--output", "-o", type=str, help="Output file path (default: stdout)")
     parser.add_argument("--include-next", action="store_true", default=True,
                         help="Include next year if officially announced")
+    parser.add_argument("--baseline", action="store_true",
+                        help="Emit all packaged years in the Android baseline schema")
     args = parser.parse_args()
 
     current_year = datetime.datetime.now().year
     target_years = []
 
-    if args.year:
+    if args.baseline:
+        target_years = PACKAGED_YEARS
+    elif args.year:
         target_years = [args.year]
     else:
         target_years = [current_year]
@@ -136,7 +175,7 @@ def main():
         print("[ERROR] No valid holiday configurations could be generated.", file=sys.stderr)
         sys.exit(1)
 
-    result = configs[0] if len(configs) == 1 else configs
+    result = generate_baseline() if args.baseline else (configs[0] if len(configs) == 1 else configs)
 
     formatted_json = json.dumps(result, ensure_ascii=False, indent=2)
 

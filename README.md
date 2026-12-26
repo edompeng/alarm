@@ -78,8 +78,12 @@ alarm/
 ### 默认同步 URL
 应用内置默认节假日同步源为：
 ```
-https://raw.githubusercontent.com/edompeng/alarm/master/core/src/assets/holidays_2026.json
+https://raw.githubusercontent.com/edompeng/alarm/master/app/res/raw/statutory_holidays_baseline.json
 ```
+
+离线日历与默认订阅共用同一份文件，依据国务院办公厅发布的 [2026 年安排](https://www.beijing.gov.cn/zhengce/zhengcefagui/202511/t20251104_4258873.html) 和 [2027 年安排](https://chinajob.mohrss.gov.cn/h5/c/2026-11-09/635850.shtml)。`rules` 中 `type=2` 表示放假，`type=3` 表示补班。未覆盖的年份按周一至周五处理。
+
+自定义 HTTPS 订阅支持下方单年格式、多年数组、`{"years": [...]}` 或 `{"rules": [...]}`。默认按日期合并，允许将原补班日改为休息日。只有在对象顶层声明 `"complete": true` 时，才会**完整替换返回年份**的放假和补班日期，其余年份保留。
 
 ### JSON 数据格式 (HolidaySyncModel)
 ```json
@@ -93,7 +97,7 @@ https://raw.githubusercontent.com/edompeng/alarm/master/core/src/assets/holidays
     "..."
   ],
   "workdays": [
-    "2026-02-15",
+    "2026-02-14",
     "2026-02-28",
     "..."
   ]
@@ -105,6 +109,8 @@ https://raw.githubusercontent.com/edompeng/alarm/master/core/src/assets/holidays
 ```bash
 # 生成 2026 年法定节假日与调休补班配置
 python3 scripts/generate_holiday_config.py --year 2026 -o core/src/assets/holidays_2026.json
+python3 scripts/generate_holiday_config.py --year 2027 -o core/src/assets/holidays_2027.json
+python3 scripts/generate_holiday_config.py --baseline -o app/res/raw/statutory_holidays_baseline.json
 
 # 执行节假日配置校验单元测试
 python3 tests/test_holiday_config.py

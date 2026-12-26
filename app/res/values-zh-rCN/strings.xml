@@ -162,4 +162,6 @@
     <string name="about_version">版本 v%1$s</string>
     <string name="alarm_changed_retry">闹钟状态已更新，请在列表中确认后重试。</string>
     <string name="choose_repeat_days">请至少选择一个重复日期。</string>
+    <string name="sync_source_changed">同步期间订阅地址已变更，请重试。</string>
+    <string name="sync_https_required">请输入有效的 HTTPS 地址，请勿在地址中填写账号或密码。</string>
 </resources>

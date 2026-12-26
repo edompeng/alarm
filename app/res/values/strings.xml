@@ -162,4 +162,6 @@
     <string name="about_version">v%1$s</string>
     <string name="alarm_changed_retry">This alarm has changed. Check the list and try again.</string>
     <string name="choose_repeat_days">Select at least one day to repeat.</string>
+    <string name="sync_source_changed">The subscription changed during sync. Please try again.</string>
+    <string name="sync_https_required">Enter a valid HTTPS URL without login details.</string>
 </resources>

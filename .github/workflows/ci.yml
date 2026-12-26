@@ -88,7 +88,9 @@ jobs:
       - name: Verify Holiday Config Generation Consistency
         run: |
           python3 scripts/generate_holiday_config.py --year 2026 -o core/src/assets/holidays_2026.json
-          git diff --exit-code core/src/assets/holidays_2026.json
+          python3 scripts/generate_holiday_config.py --year 2027 -o core/src/assets/holidays_2027.json
+          python3 scripts/generate_holiday_config.py --baseline -o app/res/raw/statutory_holidays_baseline.json
+          git diff --exit-code core/src/assets/holidays_2026.json core/src/assets/holidays_2027.json app/res/raw/statutory_holidays_baseline.json
 
       - name: Run Java Policy Unit Tests
         run: |

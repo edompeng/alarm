@@ -14,7 +14,6 @@ import android.widget.TextView;
 import com.edom.alarm.R;
 
 import java.text.SimpleDateFormat;
-import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -56,8 +55,7 @@ public class VacationCalendarDialog extends Dialog {
     private final long mAlarmId;
     private final AlarmListAdapter.AlarmItemModel mAlarm;
     private final Set<String> mSkippedDates = new TreeSet<>();
-    private final Set<String> mHolidayDates;
-    private final Set<String> mWorkdayDates;
+    private final HolidayRules mRules;
     private final OnVacationDatesSavedListener mListener;
 
     private Calendar mCalendar;
@@ -74,8 +72,7 @@ public class VacationCalendarDialog extends Dialog {
             mSkippedDates.addAll(alarm.skippedDates);
         }
         mListener = listener;
-        mHolidayDates = HolidaySyncManager.getCachedHolidays(context);
-        mWorkdayDates = HolidaySyncManager.getCachedWorkdays(context);
+        mRules = HolidaySyncManager.rules(context);
     }
 
     @Override
@@ -195,25 +192,13 @@ public class VacationCalendarDialog extends Dialog {
             return false;
         }
         if (mAlarm.repeatMode == 2) {
-            return isStatutoryWorkday(date);
+            return mRules.isWorkday(date);
         }
         if (mAlarm.repeatMode == 1) {
             int sundayBasedIndex = date.getDayOfWeek().getValue() % 7;
             return (mAlarm.daysBitmask & (1 << sundayBasedIndex)) != 0;
         }
         return date.equals(singleOccurrenceDate());
-    }
-
-    private boolean isStatutoryWorkday(LocalDate date) {
-        String dateStr = date.toString();
-        if (mWorkdayDates.contains(dateStr)) {
-            return true;
-        }
-        if (mHolidayDates.contains(dateStr)) {
-            return false;
-        }
-        DayOfWeek dayOfWeek = date.getDayOfWeek();
-        return dayOfWeek != DayOfWeek.SATURDAY && dayOfWeek != DayOfWeek.SUNDAY;
     }
 
     /** The single occurrence of a "Ring Once" alarm or Quick Nap. */
