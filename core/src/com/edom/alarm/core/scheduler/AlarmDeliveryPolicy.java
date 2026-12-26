@@ -2,6 +2,7 @@ package com.edom.alarm.core.scheduler;
 
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.CapabilitySnapshot;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ProtectionLevel;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
@@ -202,11 +203,31 @@ public final class AlarmDeliveryPolicy {
         if (!serviceStartRejected) {
             return HandoffDecision.START_SERVICE;
         }
-        if (capabilities != null
-                && (capabilities.notificationsAvailable || capabilities.fullScreenAvailable)) {
+        // A full-screen intent is part of a notification and cannot replace one.
+        if (capabilities != null && capabilities.notificationsAvailable) {
             return HandoffDecision.POST_NOTIFICATION_FALLBACK;
         }
         return HandoffDecision.RECORD_UNDELIVERABLE;
+    }
+
+    static boolean recordUndeliverable(AlarmScheduleStore store, long id, String occurrence,
+            long nowMs, boolean deleteExpired) {
+        StoredAlarm current = store.findById(id);
+        if (!ownsClaim(current, occurrence)) return false;
+
+        // The receiver advances recurring alarms before handing off the current ring.
+        // Record the rejected claim, never tomorrow's occurrence, and keep its schedule.
+        MissedState reason = current.quickNap ? MissedState.MISSED_QUICK_NAP
+                : current.repeatMode == 0 ? MissedState.MISSED_ONCE : MissedState.MISSED_RECURRING;
+        MissedAlarmOutcome outcome = new MissedAlarmOutcome("undelivered:" + id + ":" + occurrence,
+                id, occurrence, reason, nowMs, current.label);
+        boolean remove = current.quickNap || (current.repeatMode == 0 && deleteExpired);
+        StoredAlarm remaining = current.withClaimedOccurrence("").withSnoozeCount(0);
+        if (current.repeatMode == 0) {
+            remaining = remaining.withEnabled(false).withMissedState(reason);
+        }
+        store.applyMissedTransition(outcome, remove ? null : remaining, remove);
+        return true;
     }
 
     public static int deterministicRequestCode(long alarmId) {

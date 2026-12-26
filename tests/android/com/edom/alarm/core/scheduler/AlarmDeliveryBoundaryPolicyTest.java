@@ -37,5 +37,10 @@ public final class AlarmDeliveryBoundaryPolicyTest {
                 AlarmDeliveryPolicy.decideHandoff(true,
                         new CapabilitySnapshot(false, false, false, 0L)),
                 "no permitted surface records an undeliverable attempt");
+        AlarmDeliveryTestSupport.assertEquals(
+                AlarmDeliveryPolicy.HandoffDecision.RECORD_UNDELIVERABLE,
+                AlarmDeliveryPolicy.decideHandoff(true,
+                        new CapabilitySnapshot(true, false, true, 0L)),
+                "full screen alone is not a notification surface");
     }
 }

@@ -10,10 +10,26 @@ import java.util.Set;
  */
 public final class AlarmAudioGate {
     private final Set<Runnable> listeners = new LinkedHashSet<>();
-    private boolean ringing;
+    public static final class Ring {
+        public final long alarmId;
+        public final String occurrenceId;
+        public final long triggerAtMs;
+
+        Ring(long alarmId, String occurrenceId, long triggerAtMs) {
+            this.alarmId = alarmId;
+            this.occurrenceId = occurrenceId;
+            this.triggerAtMs = triggerAtMs;
+        }
+    }
+
+    private Ring current;
+
+    public Ring currentRing() {
+        return current;
+    }
 
     public boolean isRinging() {
-        return ringing;
+        return current != null;
     }
 
     public void observe(Runnable listener) {
@@ -25,10 +41,21 @@ public final class AlarmAudioGate {
         listeners.remove(listener);
     }
 
-    void setRinging(boolean playing) {
-        if (ringing == playing) return;
-        ringing = playing;
+    void begin(long alarmId, String occurrenceId, long triggerAtMs) {
+        if (matches(alarmId, occurrenceId)) return;
+        current = new Ring(alarmId, occurrenceId, triggerAtMs);
         interruptPreviews();
+    }
+
+    void end(long alarmId, String occurrenceId) {
+        if (!matches(alarmId, occurrenceId)) return;
+        current = null;
+        interruptPreviews();
+    }
+
+    private boolean matches(long alarmId, String occurrenceId) {
+        return current != null && current.alarmId == alarmId
+                && current.occurrenceId.equals(occurrenceId);
     }
 
     // A fallback notification owns no player in this process. Stop any active

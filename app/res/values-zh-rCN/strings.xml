@@ -82,14 +82,14 @@
     <string name="alarm_protection_exact_limited">请允许“闹钟和提醒”权限，以确保闹钟准时响铃。</string>
     <string name="alarm_protection_notification_limited">请允许发送通知，以便响铃提醒正常展示。</string>
     <string name="alarm_protection_full_screen_limited">请允许“全屏提醒”权限，以便在锁屏上穿透响铃。</string>
-    <string name="alarm_protection_registration_failed">以下闹钟注册失败：%1$s。点击重试。</string>
+    <string name="alarm_protection_registration_failed">部分闹钟未能安排，请点“重试”。</string>
     <string name="alarm_protection_best_effort">未开启精确闹钟权限，将以尽力模式调度，可能出现延迟。</string>
     <string name="alarm_protection_fix">去设置</string>
     <string name="alarm_protection_help">后台保活与防杀指南</string>
     <string name="alarm_force_stop_guidance">强行停止应用或撤销精确闹钟权限后，Android 系统将拦截闹钟送达，直到你主动重新打开应用。</string>
-    <string name="missed_alarm_once">一次性闹钟已错过并停用：%1$s</string>
-    <string name="missed_alarm_quick_nap">快速小憩闹钟已错过并删除：%1$s</string>
-    <string name="missed_alarm_recurring">重复闹钟已错过并顺延：%1$s</string>
+    <string name="missed_alarm_once">错过一次性闹钟 · %1$s</string>
+    <string name="missed_alarm_quick_nap">已移除错过的快速小憩 · %1$s</string>
+    <string name="missed_alarm_recurring">错过重复闹钟 · %1$s</string>
 
     <!-- Ringtone Picker -->
     <string name="ringtone_picker_title">选择铃声来源</string>
@@ -215,4 +215,8 @@
     <string name="ringtone_stop">停止</string>
     <string name="ringtone_preview_error">无法试听这段铃声，请尝试其他铃声。</string>
     <string name="ringtone_busy">闹钟正在响铃，结束后可试听。</string>
+    <string name="active_ring_action">%1$s 正在响铃 · 点此处理</string>
+    <string name="view_active_ring">查看闹钟</string>
+    <string name="alarm_channel_limited">请允许闹钟通知，并将该通知类别设为高优先级。</string>
+    <string name="missed_rings_title">错过的闹钟</string>
 </resources>

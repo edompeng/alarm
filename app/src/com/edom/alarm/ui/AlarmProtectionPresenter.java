@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -29,6 +30,8 @@ import java.util.List;
 public final class AlarmProtectionPresenter {
     public static final int REQUEST_CODE_POST_NOTIFICATIONS = 1001;
 
+    private static final String NOTIFICATIONS_REQUESTED = "notification_permission_requested";
+    private AlertDialog missedDialog;
     private final Activity activity;
     private final View warningContainer;
     private final TextView warningText;
@@ -61,16 +64,18 @@ public final class AlarmProtectionPresenter {
     public void present(ReconcileReport report) {
         CapabilitySnapshot capabilities = evaluator.evaluate();
         List<Long> enabledIds = new ArrayList<>();
-        for (StoredAlarm alarm : store.loadAll()) {
+        List<StoredAlarm> alarms = store.loadAll();
+        for (StoredAlarm alarm : alarms) {
             if (alarm.enabled) {
                 enabledIds.add(alarm.id);
             }
         }
         ProtectionLevel level = AlarmDeliveryPolicy.deriveProtection(
                 capabilities, report, enabledIds);
-        warningContainer.setVisibility(
-                enabledIds.isEmpty() || level == ProtectionLevel.FULL ? View.GONE : View.VISIBLE);
-        if (enabledIds.isEmpty() || level == ProtectionLevel.FULL) {
+        boolean channelLimited = !enabledIds.isEmpty() && evaluator.ringChannelLimited();
+        boolean ready = enabledIds.isEmpty() || (level == ProtectionLevel.FULL && !channelLimited);
+        warningContainer.setVisibility(ready ? View.GONE : View.VISIBLE);
+        if (ready) {
             correctiveAction.setOnClickListener(null);
             return;
         }
@@ -82,21 +87,33 @@ public final class AlarmProtectionPresenter {
         } else if (!capabilities.notificationsAvailable) {
             warningText.setText(R.string.alarm_protection_notification_limited);
             openSettingsOnClick(capabilities);
+        } else if (channelLimited) {
+            warningText.setText(R.string.alarm_channel_limited);
+            openSettingsOnClick(capabilities);
         } else if (!capabilities.fullScreenAvailable) {
             warningText.setText(R.string.alarm_protection_full_screen_limited);
             openSettingsOnClick(capabilities);
         } else {
-            warningText.setText(activity.getString(
-                    R.string.alarm_protection_registration_failed,
-                    report == null ? "?" : report.failedAlarmIds.toString()));
+            List<String> failed = new ArrayList<>();
+            for (StoredAlarm alarm : alarms) {
+                if (report != null && report.failedAlarmIds.contains(alarm.id)) {
+                    failed.add(alarm.nextTriggerAtMs > 0
+                            ? RingCountdownFormatter.time(activity, alarm.nextTriggerAtMs)
+                            : String.format(java.util.Locale.ROOT, "%02d:%02d", alarm.hour, alarm.minute));
+                }
+            }
+            String warning = activity.getString(R.string.alarm_protection_registration_failed);
+            warningText.setText(failed.isEmpty() ? warning : warning + "\n" + String.join(" · ", failed));
             correctiveAction.setText(R.string.alarm_retry);
             correctiveAction.setOnClickListener(view -> retryAction.run());
         }
     }
 
     public void presentPendingMissedOutcomes() {
+        if (activity.isFinishing() || activity.isDestroyed()
+                || (missedDialog != null && missedDialog.isShowing())) return;
         List<MissedAlarmOutcome> outcomes = store.loadPendingMissedOutcomes();
-        if (outcomes.isEmpty() || activity.isFinishing()) {
+        if (outcomes.isEmpty()) {
             return;
         }
         StringBuilder message = new StringBuilder();
@@ -108,10 +125,12 @@ public final class AlarmProtectionPresenter {
                     ? R.string.missed_alarm_quick_nap
                     : outcome.missedState == MissedState.MISSED_RECURRING
                             ? R.string.missed_alarm_recurring : R.string.missed_alarm_once;
-            message.append(activity.getString(resource, outcome.label));
+            String label = outcome.label.trim().isEmpty()
+                    ? activity.getString(R.string.default_alarm_label) : outcome.label;
+            message.append(activity.getString(resource, label));
         }
-        new AlertDialog.Builder(activity)
-                .setTitle(R.string.alarm_protection_limited)
+        missedDialog = new AlertDialog.Builder(activity)
+                .setTitle(R.string.missed_rings_title)
                 .setMessage(message.toString())
                 .setPositiveButton(R.string.confirm, (dialog, which) -> {
                     for (MissedAlarmOutcome outcome : outcomes) {
@@ -122,14 +141,24 @@ public final class AlarmProtectionPresenter {
                 .show();
     }
 
+    void dispose() {
+        if (missedDialog != null) missedDialog.dismiss();
+    }
+
     private void openSettingsOnClick(CapabilitySnapshot capabilities) {
         correctiveAction.setOnClickListener(view -> {
-            // On Android 13+, if notifications are not granted, request runtime permission first!
-            if (Build.VERSION.SDK_INT >= 33 && !capabilities.notificationsAvailable) {
-                if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                        != PackageManager.PERMISSION_GRANTED) {
-                    activity.requestPermissions(
-                            new String[]{Manifest.permission.POST_NOTIFICATIONS},
+            if (Build.VERSION.SDK_INT >= 33 && capabilities.exactAlarmAvailable
+                    && !capabilities.notificationsAvailable
+                    && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                            != PackageManager.PERMISSION_GRANTED) {
+                SharedPreferences prefs = activity.getSharedPreferences(
+                        SettingsDialog.PREFS_NAME, Activity.MODE_PRIVATE);
+                // After a permanent denial Android suppresses requestPermissions().
+                // An explicit tap must still offer a way into notification settings.
+                if (!prefs.getBoolean(NOTIFICATIONS_REQUESTED, false)
+                        || activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                    prefs.edit().putBoolean(NOTIFICATIONS_REQUESTED, true).apply();
+                    activity.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
                             REQUEST_CODE_POST_NOTIFICATIONS);
                     return;
                 }

@@ -42,9 +42,9 @@ public final class AlarmRingingService extends Service {
     public static final String EXTRA_RINGTONE_URI = "extra_ringtone_uri";
     public static final String EXTRA_VIBRATE_ENABLED = "extra_vibrate_enabled";
 
-    private static final String CHANNEL_ID = "channel_smart_alarm_high_priority";
+    static final String CHANNEL_ID = "channel_smart_alarm_high_priority";
     private static final String TAG = "SmartAlarm:Ringing";
-    private static final long SAFETY_TIMEOUT_MS = 10L * 60L * 1000L;
+    static final long SAFETY_TIMEOUT_MS = 10L * 60L * 1000L;
     private static final long RINGING_SCREEN_GRACE_MS = 5_000L;
     private static final long[] VIBRATION_PATTERN = {0L, 500L, 500L};
 
@@ -139,9 +139,12 @@ public final class AlarmRingingService extends Service {
         activeOccurrenceId = occurrenceId;
         long sessionToken = ++activeSessionToken;
 
-        ensureChannel(this);
-        Notification notification = buildNotification(intent, current);
+        long trigger = intent.getLongExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS,
+                System.currentTimeMillis());
         try {
+            ensureChannel(this);
+            Notification notification = buildNotification(
+                    this, CHANNEL_ID, current, occurrenceId, trigger, null);
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(
                         AlarmDeliveryPolicy.deterministicRequestCode(alarmId),
@@ -154,17 +157,14 @@ public final class AlarmRingingService extends Service {
             // Android 12+ may refuse a background foreground-service start. Degrade to
             // an audible high-priority notification instead of crashing silently.
             Log.e(TAG, "Foreground ringing service was rejected", rejection);
-            StoredAlarm claimed = AlarmApplication.from(this).alarmStore().findById(alarmId);
-            if (claimed != null) {
-                AlarmTriggerReceiver.postFallbackNotification(this, claimed);
-            }
+            AlarmTriggerReceiver.postFallbackNotification(this, current, occurrenceId, trigger);
             releaseResources();
             stopSelf();
             return START_NOT_STICKY;
         }
         acquireWakeLock();
         registerPowerButtonDismiss();
-        AlarmApplication.from(this).audioGate().setRinging(true);
+        AlarmApplication.from(this).audioGate().begin(alarmId, occurrenceId, trigger);
         startAudio(intent.getStringExtra(EXTRA_RINGTONE_URI));
         if (intent.getBooleanExtra(EXTRA_VIBRATE_ENABLED, true)) {
             startVibration();
@@ -187,22 +187,22 @@ public final class AlarmRingingService extends Service {
         return null;
     }
 
-    private Notification buildNotification(Intent source, StoredAlarm alarm) {
-        Context localized = LocalizationManager.wrapContext(this);
-        String occurrence = source.getStringExtra(EXTRA_OCCURRENCE_ID);
-        long trigger = source.getLongExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS,
-                System.currentTimeMillis());
-        Intent presentation = new Intent(this, RingingActivity.class)
+    static Notification buildNotification(Context context, String channelId,
+            StoredAlarm alarm, String occurrence, long trigger, PendingIntent onFallbackDismiss) {
+        Context localized = LocalizationManager.wrapContext(context);
+        Intent presentation = new Intent(context, RingingActivity.class)
                 .setAction(ACTION_START)
                 .setData(new Uri.Builder().scheme("alarm").authority("show")
                         .appendPath(occurrence).build())
-                .putExtras(source)
+                .putExtra(EXTRA_ALARM_ID, alarm.id)
+                .putExtra(EXTRA_OCCURRENCE_ID, occurrence)
+                .putExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS, trigger)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent fullScreen = PendingIntent.getActivity(this,
+        PendingIntent fullScreen = PendingIntent.getActivity(context,
                 AlarmDeliveryPolicy.deterministicRequestCode(alarm.id), presentation,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
+        Notification.Builder builder = new Notification.Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle(localized.getString(R.string.alarm_at_time,
                         RingCountdownFormatter.time(localized, trigger)))
@@ -212,34 +212,39 @@ public final class AlarmRingingService extends Service {
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setPriority(Notification.PRIORITY_MAX)
                 .setOngoing(true)
-                .setTimeoutAfter(SAFETY_TIMEOUT_MS)
                 .setContentIntent(fullScreen);
-        if (AlarmApplication.from(this).capabilityEvaluator().evaluate().fullScreenAvailable) {
+        if (onFallbackDismiss == null) {
+            builder.setTimeoutAfter(SAFETY_TIMEOUT_MS);
+        } else {
+            // The receiver removes a fallback only after it has finalized the claim.
+            builder.setDeleteIntent(onFallbackDismiss);
+        }
+        if (AlarmApplication.from(context).capabilityEvaluator().evaluate().fullScreenAvailable) {
             builder.setFullScreenIntent(fullScreen, true);
         }
         if (Build.VERSION.SDK_INT >= 31) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         }
-        SnoozePolicy policy = SharedPreferencesAlarmScheduleStore.snoozePolicy(this, alarm);
+        SnoozePolicy policy = SharedPreferencesAlarmScheduleStore.snoozePolicy(context, alarm);
         if (policy.available()) {
-            builder.addAction(commandAction(alarm.id, occurrence, ACTION_SNOOZE,
+            builder.addAction(commandAction(context, alarm.id, occurrence, ACTION_SNOOZE,
                     localized.getString(R.string.snooze_action, policy.minutes),
                     android.R.drawable.ic_lock_idle_alarm));
         }
-        return builder.addAction(commandAction(alarm.id, occurrence, ACTION_DISMISS,
+        return builder.addAction(commandAction(context, alarm.id, occurrence, ACTION_DISMISS,
                 localized.getString(R.string.dismiss_alarm),
                 android.R.drawable.ic_menu_close_clear_cancel)).build();
     }
 
-    private Notification.Action commandAction(long alarmId, String occurrence,
+    private static Notification.Action commandAction(Context context, long alarmId, String occurrence,
             String action, String label, int icon) {
-        Intent intent = new Intent(this, AlarmRingingService.class)
+        Intent intent = new Intent(context, AlarmRingingService.class)
                 .setAction(action)
                 .putExtra(EXTRA_ALARM_ID, alarmId)
                 .putExtra(EXTRA_OCCURRENCE_ID, occurrence)
                 .setData(new Uri.Builder().scheme("alarm").authority("command")
                         .appendPath(action).appendPath(occurrence).build());
-        PendingIntent command = PendingIntent.getService(this,
+        PendingIntent command = PendingIntent.getService(context,
                 AlarmDeliveryPolicy.deterministicRequestCode(alarmId), intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Action.Builder(icon, label, command).build();
@@ -381,6 +386,7 @@ public final class AlarmRingingService extends Service {
                     + ": " + registration.failureMessage);
             return false;
         }
+        AlarmTriggerReceiver.cancelClaimTimeout(this, alarmId, occurrenceId);
         Context localized = LocalizationManager.wrapContext(this);
         Toast.makeText(localized, localized.getString(R.string.snooze_success,
                 RingCountdownFormatter.time(localized, snoozed.nextTriggerAtMs)), Toast.LENGTH_SHORT).show();
@@ -404,6 +410,7 @@ public final class AlarmRingingService extends Service {
                 application.alarmStore().save(alarm.withEnabled(false));
             }
         }
+        AlarmTriggerReceiver.cancelClaimTimeout(this, alarmId, occurrenceId);
         StoredAlarm remaining = application.alarmStore().findById(alarmId);
         if (remaining == null || !remaining.enabled) {
             application.registrationGateway().cancel(alarmId);
@@ -479,7 +486,7 @@ public final class AlarmRingingService extends Service {
             wakeLock.release();
         }
         wakeLock = null;
-        AlarmApplication.from(this).audioGate().setRinging(false);
+        AlarmApplication.from(this).audioGate().end(activeAlarmId, activeOccurrenceId);
         activeAlarmId = -1L;
         activeOccurrenceId = "";
         activeSessionToken++;

@@ -15,6 +15,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
+import com.edom.alarm.core.scheduler.AlarmAudioGate;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
@@ -55,12 +56,16 @@ public class MainActivity extends Activity {
     private static final long COUNTDOWN_REFRESH_INTERVAL_MS = 30_000L;
     private final Handler mCountdownHandler = new Handler(Looper.getMainLooper());
     private final Runnable mListRefresh = this::loadAlarms;
+    private final Runnable mShowMissed = () -> mProtectionPresenter.presentPendingMissedOutcomes();
     private final SharedPreferences.OnSharedPreferenceChangeListener mAlarmChanges =
             (preferences, key) -> {
                 if (SharedPreferencesAlarmScheduleStore.ALARMS_KEY.equals(key)) {
                     // Alarm broadcasts can fire while the dashboard stays in the foreground.
                     mCountdownHandler.removeCallbacks(mListRefresh);
                     mCountdownHandler.post(mListRefresh);
+                } else if (SharedPreferencesAlarmScheduleStore.MISSED_OUTCOMES_KEY.equals(key)) {
+                    mCountdownHandler.removeCallbacks(mShowMissed);
+                    mCountdownHandler.post(mShowMissed);
                 }
             };
     private final Runnable mCountdownRefresh = new Runnable() {
@@ -74,6 +79,8 @@ public class MainActivity extends Activity {
         }
     };
 
+    private Button mActiveAlarm;
+    private final Runnable mRingChanged = this::refreshActiveAlarm;
     private Button mBtnNap1;
     private Button mBtnNap2;
     private Button mBtnNap3;
@@ -102,6 +109,8 @@ public class MainActivity extends Activity {
         mApplication = AlarmApplication.from(this);
         mAlarmStore = mApplication.alarmStore();
 
+        mActiveAlarm = findViewById(R.id.btn_active_alarm);
+        mActiveAlarm.setOnClickListener(v -> RingingActivity.openCurrent(this));
         mAlarmListView = findViewById(R.id.lv_alarms);
         // Let warning, summary and nap controls scroll with the list on short screens.
         View header = getLayoutInflater().inflate(R.layout.dashboard_header, mAlarmListView, false);
@@ -231,7 +240,6 @@ public class MainActivity extends Activity {
         ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_LAUNCH);
         loadAlarms();
         mProtectionPresenter.present(report);
-        mProtectionPresenter.presentPendingMissedOutcomes();
         if (savedInstanceState != null && savedInstanceState.containsKey(EDITOR_STATE)) {
             restoreEditor(savedInstanceState.getBundle(EDITOR_STATE));
         }
@@ -287,12 +295,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (mEditor != null) mEditor.dismiss();
+        mProtectionPresenter.dispose();
         super.onDestroy();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        mApplication.audioGate().observe(mRingChanged);
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .registerOnSharedPreferenceChangeListener(mAlarmChanges);
         if (mFirstResume) {
@@ -300,15 +310,18 @@ public class MainActivity extends Activity {
         } else {
             reconcileAndPresent();
         }
+        mProtectionPresenter.presentPendingMissedOutcomes();
         mCountdownHandler.removeCallbacks(mCountdownRefresh);
         mCountdownHandler.postDelayed(mCountdownRefresh, COUNTDOWN_REFRESH_INTERVAL_MS);
     }
 
     @Override
     protected void onPause() {
+        mApplication.audioGate().remove(mRingChanged);
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .unregisterOnSharedPreferenceChangeListener(mAlarmChanges);
         mCountdownHandler.removeCallbacks(mListRefresh);
+        mCountdownHandler.removeCallbacks(mShowMissed);
         super.onPause();
         mCountdownHandler.removeCallbacks(mCountdownRefresh);
     }
@@ -575,6 +588,15 @@ public class MainActivity extends Activity {
         mAlarmsTitle.setText(getString(R.string.alarms_count, mAlarms.size()));
         mTvEmpty.setVisibility(mAlarms.isEmpty() ? View.VISIBLE : View.GONE);
         refreshNextAlarm();
+    }
+
+    private void refreshActiveAlarm() {
+        AlarmAudioGate.Ring active = mApplication.audioGate().currentRing();
+        mActiveAlarm.setVisibility(active == null ? View.GONE : View.VISIBLE);
+        if (active != null) {
+            mActiveAlarm.setText(getString(R.string.active_ring_action,
+                    RingCountdownFormatter.time(this, active.triggerAtMs)));
+        }
     }
 
     private void refreshNextAlarm() {

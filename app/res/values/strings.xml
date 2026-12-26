@@ -82,14 +82,14 @@
     <string name="alarm_protection_exact_limited">Allow Alarms &amp; reminders for exact delivery.</string>
     <string name="alarm_protection_notification_limited">Allow notifications so a ringing alarm remains visible.</string>
     <string name="alarm_protection_full_screen_limited">Allow full-screen alarms for lock-screen presentation.</string>
-    <string name="alarm_protection_registration_failed">Registration failed for alarm IDs: %1$s. Tap to retry.</string>
+    <string name="alarm_protection_registration_failed">Some alarms could not be scheduled. Tap Retry to try again.</string>
     <string name="alarm_protection_best_effort">Exact access is unavailable; alarms are scheduled best effort and may be late.</string>
     <string name="alarm_protection_fix">Set up</string>
     <string name="alarm_protection_help">Background Keep-Alive &amp; Protection Guide</string>
     <string name="alarm_force_stop_guidance">After Force stop or revoking exact-alarm access, Android blocks delivery until you explicitly reopen the app.</string>
-    <string name="missed_alarm_once">A one-time alarm was missed and has been disabled: %1$s</string>
-    <string name="missed_alarm_quick_nap">A Quick Nap alarm was missed and removed: %1$s</string>
-    <string name="missed_alarm_recurring">A recurring alarm was missed and advanced: %1$s</string>
+    <string name="missed_alarm_once">Missed one-time alarm · %1$s</string>
+    <string name="missed_alarm_quick_nap">Missed and removed Quick Nap · %1$s</string>
+    <string name="missed_alarm_recurring">Missed repeating alarm · %1$s</string>
 
     <!-- Ringtone Picker -->
     <string name="ringtone_picker_title">Select Ringtone Source</string>
@@ -215,4 +215,8 @@
     <string name="ringtone_stop">Stop</string>
     <string name="ringtone_preview_error">Unable to preview this sound. Try a different one.</string>
     <string name="ringtone_busy">An alarm is ringing. Preview will be available when it stops.</string>
+    <string name="active_ring_action">%1$s is ringing · Open alarm controls</string>
+    <string name="view_active_ring">View alarm</string>
+    <string name="alarm_channel_limited">Allow high-priority alerts for the alarm notification channel.</string>
+    <string name="missed_rings_title">Missed alarms</string>
 </resources>

@@ -58,6 +58,60 @@ public final class AlarmReconciliationPolicyTest {
         refreshesClockSchedulesWithoutMovingTimers();
         handlesSkippedOneShotWithoutAMissedOutcome();
         restoresClaimIfSnoozeRegistrationFails();
+        recordsFailedRingsWithoutDamagingTheFollowingOccurrence();
+        expiresOnlyTheUnansweredFallback();
+    }
+
+    private static void expiresOnlyTheUnansweredFallback() {
+        FakeStore store = new FakeStore();
+        StoredAlarm nap = new StoredAlarm(12L, 8, 0, false, 0, 0, "Nap", true, null, "",
+                true, Collections.emptySet(), 900L, 1L, "nap", "nap", MissedState.NONE, "");
+        store.save(nap);
+        AlarmDeliveryTestSupport.assertTrue(AlarmDeliveryPolicy.recordUndeliverable(
+                store, 12L, "nap", 600_900L, false), "unanswered fallback may cancel its notification");
+        AlarmDeliveryTestSupport.assertTrue(store.findById(12L) == null,
+                "an expired nap is removed even when one-time alarms are retained");
+        AlarmDeliveryTestSupport.assertEquals(MissedState.MISSED_QUICK_NAP,
+                store.outcomes.get(0).missedState, "the interrupted nap is reported");
+
+        StoredAlarm snoozed = nap.withEnabled(true).withOccurrence(601_000L, 2L).withSnoozeCount(1);
+        store.save(snoozed);
+        AlarmDeliveryTestSupport.assertFalse(AlarmDeliveryPolicy.recordUndeliverable(
+                store, 12L, "nap", 600_901L, true), "a late timeout cannot cancel a snooze");
+        StoredAlarm replacement = snoozed.withEnabled(false).withClaimedOccurrence(snoozed.occurrenceId);
+        store.save(replacement);
+        AlarmDeliveryTestSupport.assertFalse(AlarmDeliveryPolicy.recordUndeliverable(
+                store, 12L, "nap", 602_000L, true), "a stale timeout cannot cancel the new notification");
+        AlarmDeliveryTestSupport.assertTrue(AlarmDeliveryPolicy.ownsClaim(
+                store.findById(12L), snoozed.occurrenceId), "new ring still owns its claim");
+        AlarmDeliveryTestSupport.assertEquals(1L, store.outcomes.size(), "only the original nap expired");
+    }
+
+    private static void recordsFailedRingsWithoutDamagingTheFollowingOccurrence() {
+        FakeStore store = new FakeStore();
+        store.save(alarm(7L, 1, 90_000L, "tomorrow")
+                .withClaimedOccurrence("today").withSnoozeCount(2));
+        AlarmDeliveryPolicy.recordUndeliverable(store, 7L, "stale", 1_000L, true);
+        AlarmDeliveryTestSupport.assertTrue(store.outcomes.isEmpty(), "ignore stale service failures");
+        AlarmDeliveryPolicy.recordUndeliverable(store, 7L, "today", 1_000L, true);
+        AlarmDeliveryPolicy.recordUndeliverable(store, 7L, "today", 2_000L, true);
+        AlarmDeliveryTestSupport.assertEquals(1L, store.outcomes.size(), "one failure per claim");
+        AlarmDeliveryTestSupport.assertEquals("today", store.outcomes.get(0).occurrenceId,
+                "failure refers to the rejected ring");
+        StoredAlarm next = store.findById(7L);
+        AlarmDeliveryTestSupport.assertEquals("tomorrow", next.occurrenceId, "next ring retained");
+        AlarmDeliveryTestSupport.assertTrue(next.enabled && !next.isSnoozed()
+                && next.lastClaimedOccurrenceId.isEmpty(), "future ring starts a fresh cycle");
+
+        store.save(alarm(8L, 0, 900L, "once").withEnabled(false).withClaimedOccurrence("once"));
+        AlarmDeliveryPolicy.recordUndeliverable(store, 8L, "once", 1_000L, false);
+        AlarmDeliveryTestSupport.assertFalse(store.findById(8L).enabled, "keep disabled on request");
+        store.save(alarm(9L, 0, 900L, "remove").withEnabled(false).withClaimedOccurrence("remove"));
+        AlarmDeliveryPolicy.recordUndeliverable(store, 9L, "remove", 1_000L, true);
+        AlarmDeliveryTestSupport.assertTrue(store.findById(9L) == null,
+                "one-time cleanup honors the existing setting");
+        AlarmDeliveryTestSupport.assertEquals(3L, store.outcomes.size(),
+                "both retained and removed alarms are reported");
     }
 
     private static void restoresClaimIfSnoozeRegistrationFails() {

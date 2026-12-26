@@ -14,6 +14,7 @@ import android.widget.Button;
 import android.widget.TextView;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
+import com.edom.alarm.core.scheduler.AlarmAudioGate;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingingService;
 import com.edom.alarm.core.scheduler.AlarmDeliveryPolicy;
@@ -52,6 +53,17 @@ public final class RingingActivity extends Activity {
         }
         long hiddenAt = sHiddenAtMs;
         return hiddenAt > 0L && SystemClock.elapsedRealtime() - hiddenAt <= windowMs;
+    }
+
+    /** A user can always reach the live controls even if notifications are blocked. */
+    static void openCurrent(Activity host) {
+        AlarmAudioGate.Ring ring = AlarmApplication.from(host).audioGate().currentRing();
+        if (ring == null) return;
+        host.startActivity(new Intent(host, RingingActivity.class)
+                .setAction(AlarmRingingService.ACTION_START)
+                .putExtra(AlarmRingingService.EXTRA_ALARM_ID, ring.alarmId)
+                .putExtra(AlarmRingingService.EXTRA_OCCURRENCE_ID, ring.occurrenceId)
+                .putExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS, ring.triggerAtMs));
     }
 
     @Override

@@ -1,5 +1,6 @@
 package com.edom.alarm.core.scheduler;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -9,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import com.edom.alarm.AlarmApplication;
@@ -17,7 +19,6 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.CapabilitySnapshot;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
-import com.edom.alarm.ui.RingingActivity;
 import com.edom.alarm.ui.LocalizationManager;
 import com.edom.alarm.ui.RingCountdownFormatter;
 import java.time.Instant;
@@ -40,6 +41,7 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
     public static final String EXTRA_RINGTONE_URI = "extra_ringtone_uri";
     public static final String EXTRA_VIBRATE_ENABLED = "extra_vibrate_enabled";
 
+    private static final String ACTION_EXPIRE_CLAIM = "com.edom.alarm.ACTION_EXPIRE_CLAIM";
     private static final String TAG = "SmartAlarm:Trigger";
 
     /** Injection seam used by deterministic boundary tests and the application composition root. */
@@ -57,6 +59,9 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         switch (intent.getAction()) {
             case ACTION_ALARM_TRIGGER:
                 handleAlarmTrigger(application, intent, alarmId);
+                break;
+            case ACTION_EXPIRE_CLAIM:
+                expireAbandonedClaim(application, alarmId, intent.getStringExtra(EXTRA_OCCURRENCE_ID));
                 break;
             case ACTION_ADVANCE_NOTIFICATION:
                 showAdvance(application, intent, alarmId);
@@ -94,11 +99,71 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         }
         application.registrationGateway().cancelAdvanceNotification(alarmId);
         transitionClaimedOccurrence(application, claimed);
+        scheduleClaimTimeout(application, alarmId, occurrenceId);
         try {
             application.serviceHandoff().start(claimed);
         } catch (RuntimeException rejection) {
             Log.e(TAG, "Foreground service handoff rejected", rejection);
-            postFallbackNotification(application, claimed);
+            postFallbackNotification(application, claimed, occurrenceId, triggerAtMs);
+        }
+    }
+
+    private static PendingIntent claimTimeout(
+            Context context, long id, String occurrence, int flags) {
+        Intent intent = new Intent(context, AlarmTriggerReceiver.class)
+                .setAction(ACTION_EXPIRE_CLAIM)
+                .setData(new Uri.Builder().scheme("alarm").authority("expire")
+                        .appendPath(Long.toString(id)).appendPath(occurrence).build())
+                .putExtra(EXTRA_ALARM_ID, id)
+                .putExtra(EXTRA_OCCURRENCE_ID, occurrence);
+        return PendingIntent.getBroadcast(context, AlarmDeliveryPolicy.deterministicRequestCode(id),
+                intent, flags | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    // A fallback, detached notification or reclaimed player has no service timer.
+    // Cleanup uses elapsed time and does not wake the phone or become its next alarm.
+    private static void scheduleClaimTimeout(AlarmApplication app, long id, String occurrence) {
+        try {
+            AlarmManager manager = app.getSystemService(AlarmManager.class);
+            PendingIntent timeout = claimTimeout(app, id, occurrence, PendingIntent.FLAG_UPDATE_CURRENT);
+            long deadline = SystemClock.elapsedRealtime() + AlarmRingingService.SAFETY_TIMEOUT_MS;
+            if (app.capabilityEvaluator().evaluate().exactAlarmAvailable) {
+                try {
+                    manager.setExact(AlarmManager.ELAPSED_REALTIME, deadline, timeout);
+                    return;
+                } catch (SecurityException revoked) {
+                    // Exact access can be revoked between the capability check and registration.
+                }
+            }
+            manager.set(AlarmManager.ELAPSED_REALTIME, deadline, timeout);
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "Cannot schedule unattended alarm cleanup", failure);
+        }
+    }
+
+    static void cancelClaimTimeout(Context context, long id, String occurrence) {
+        try {
+            PendingIntent timeout = claimTimeout(context, id, occurrence, PendingIntent.FLAG_NO_CREATE);
+            if (timeout != null) {
+                AlarmManager manager = context.getSystemService(AlarmManager.class);
+                if (manager != null) manager.cancel(timeout);
+                timeout.cancel();
+            }
+        } catch (RuntimeException failure) {
+            // A late callback still has to own the original claim before doing anything.
+            Log.w(TAG, "Cannot cancel alarm cleanup", failure);
+        }
+    }
+
+    static void expireAbandonedClaim(AlarmApplication app, long id, String occurrence) {
+        AlarmAudioGate.Ring active = app.audioGate().currentRing();
+        if (active != null && AlarmDeliveryPolicy.targetsActiveRing(
+                active.alarmId, active.occurrenceId, id, occurrence)) return;
+        if (AlarmDeliveryPolicy.recordUndeliverable(app.alarmStore(), id, occurrence,
+                System.currentTimeMillis(), ExpiredAlarmPolicy.shouldDeleteExpired(app))) {
+            cancelClaimTimeout(app, id, occurrence);
+            NotificationManager manager = app.getSystemService(NotificationManager.class);
+            if (manager != null) manager.cancel(AlarmDeliveryPolicy.deterministicRequestCode(id));
         }
     }
 
@@ -192,44 +257,34 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
     }
 
     /** Fallback surface for a claimed occurrence that cannot start its ringing service. */
-    static void postFallbackNotification(Context context, StoredAlarm alarm) {
-        CapabilitySnapshot capabilities = new AlarmCapabilityEvaluator(context).evaluate();
-        if (!capabilities.notificationsAvailable) {
+    static void postFallbackNotification(Context context, StoredAlarm alarm,
+            String occurrence, long triggerAtMs) {
+        AlarmApplication application = AlarmApplication.from(context);
+        if (!AlarmDeliveryPolicy.ownsClaim(application.alarmStore().findById(alarm.id), occurrence)) {
             return;
         }
-        AlarmApplication.from(context).audioGate().interruptPreviews();
-        context = LocalizationManager.wrapContext(context);
-        ensureFallbackChannel(context);
-        // The stored record may already point at the following recurring occurrence;
-        // commands must carry the occurrence that was actually claimed for this ring.
-        String ringingOccurrenceId = alarm.lastClaimedOccurrenceId.isEmpty()
-                ? alarm.occurrenceId : alarm.lastClaimedOccurrenceId;
-        Intent presentation = new Intent(context, RingingActivity.class)
-                .putExtra(EXTRA_ALARM_ID, alarm.id)
-                .putExtra(EXTRA_OCCURRENCE_ID, ringingOccurrenceId)
-                .putExtra(EXTRA_TRIGGER_AT_MS, System.currentTimeMillis());
-        PendingIntent content = PendingIntent.getActivity(
-                context,
-                AlarmDeliveryPolicy.deterministicRequestCode(alarm.id),
-                presentation,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder builder = new Notification.Builder(
-                context, CHANNEL_ID_FALLBACK)
-                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                .setContentTitle(context.getString(R.string.app_name))
-                .setContentText(context.getString(R.string.alarm_ringing))
-                .setCategory(Notification.CATEGORY_ALARM)
-                .setPriority(Notification.PRIORITY_MAX)
-                .setContentIntent(content)
-                .setAutoCancel(false);
-        if (capabilities.fullScreenAvailable) {
-            builder.setFullScreenIntent(content, true);
+        CapabilitySnapshot capabilities = application.capabilityEvaluator().evaluate();
+        if (AlarmDeliveryPolicy.decideHandoff(true, capabilities)
+                == AlarmDeliveryPolicy.HandoffDecision.POST_NOTIFICATION_FALLBACK) {
+            try {
+                NotificationManager manager = context.getSystemService(NotificationManager.class);
+                ensureFallbackChannel(LocalizationManager.wrapContext(context));
+                NotificationChannel channel = manager == null ? null
+                        : manager.getNotificationChannel(CHANNEL_ID_FALLBACK);
+                if (channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE) {
+                    Notification notification = AlarmRingingService.buildNotification(
+                            context, CHANNEL_ID_FALLBACK, alarm, occurrence, triggerAtMs,
+                            claimTimeout(context, alarm.id, occurrence, PendingIntent.FLAG_UPDATE_CURRENT));
+                    application.audioGate().interruptPreviews();
+                    manager.notify(AlarmDeliveryPolicy.deterministicRequestCode(alarm.id), notification);
+                    return;
+                }
+            } catch (RuntimeException failure) {
+                // Permission and channel availability can change after evaluation.
+                Log.w(TAG, "Could not display the fallback alarm notification", failure);
+            }
         }
-        Notification notification = builder.build();
-        NotificationManager manager = context.getSystemService(NotificationManager.class);
-        if (manager != null) {
-            manager.notify(AlarmDeliveryPolicy.deterministicRequestCode(alarm.id), notification);
-        }
+        expireAbandonedClaim(application, alarm.id, occurrence);
     }
 
     private static final String CHANNEL_ID_FALLBACK = "channel_smart_alarm_fallback";

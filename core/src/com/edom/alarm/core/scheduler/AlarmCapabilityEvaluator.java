@@ -3,6 +3,7 @@ package com.edom.alarm.core.scheduler;
 import android.Manifest;
 import android.app.AlarmManager;
 import android.app.NotificationManager;
+import android.app.NotificationChannel;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -36,8 +37,15 @@ public final class AlarmCapabilityEvaluator {
             }
         }
 
-        // 2. Notification Settings (API 33+) - Requires extras, NOT data URI
-        if (!capabilities.notificationsAvailable && Build.VERSION.SDK_INT >= 33) {
+        if (capabilities.notificationsAvailable && ringChannelLimited()) {
+            Intent channel = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName())
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, AlarmRingingService.CHANNEL_ID)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (isIntentResolvable(channel)) return channel;
+        }
+
+        if (!capabilities.notificationsAvailable || ringChannelLimited()) {
             Intent notifIntent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
             notifIntent.putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
             notifIntent.putExtra("android.provider.extra.APP_PACKAGE", context.getPackageName());
@@ -84,6 +92,17 @@ public final class AlarmCapabilityEvaluator {
             return manager != null && manager.canScheduleExactAlarms();
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    public boolean ringChannelLimited() {
+        try {
+            NotificationManager manager = context.getSystemService(NotificationManager.class);
+            NotificationChannel channel = manager == null ? null
+                    : manager.getNotificationChannel(AlarmRingingService.CHANNEL_ID);
+            return channel == null || channel.getImportance() < NotificationManager.IMPORTANCE_HIGH;
+        } catch (RuntimeException unavailable) {
+            return true;
         }
     }
 

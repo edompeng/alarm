@@ -79,7 +79,10 @@ public final class RingtonePickerActivity extends Activity {
                 : state.getString(EXTRA_SELECTED_URI);
         findViewById(R.id.btn_cancel_ringtone).setOnClickListener(v -> finish());
         preview.setOnClickListener(v -> {
-            if (audioGate.isRinging()) return;
+            if (audioGate.isRinging()) {
+                RingingActivity.openCurrent(this);
+                return;
+            }
             if (player == null) {
                 playPreview(tones.get(list.getCheckedItemPosition()).uri);
             } else {
@@ -208,7 +211,8 @@ public final class RingtonePickerActivity extends Activity {
 
     private void updatePlayback() {
         status.setText(audioGate.isRinging() ? R.string.ringtone_busy : hint);
-        preview.setEnabled(!tones.isEmpty() && !audioGate.isRinging());
+        preview.setText(audioGate.isRinging() ? R.string.view_active_ring : R.string.ringtone_preview);
+        preview.setEnabled(!tones.isEmpty() || audioGate.isRinging());
         preview.setAlpha(preview.isEnabled() ? 1f : 0.45f);
     }
 
