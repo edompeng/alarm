@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout android:orientation="vertical" xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:padding="16dp">
 
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:scrollbars="none">
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -30,6 +35,7 @@
 
         <RadioGroup
             android:id="@+id/rg_language"
+            android:baselineAligned="false"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
@@ -40,6 +46,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:minHeight="48dp"
                 android:text="@string/language_system" />
 
             <RadioButton
@@ -47,6 +54,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:minHeight="48dp"
                 android:text="@string/language_zh" />
 
             <RadioButton
@@ -54,6 +62,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:minHeight="48dp"
                 android:text="@string/language_en" />
         </RadioGroup>
 
@@ -61,7 +70,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#E0E0E0"
+            android:background="@color/outline"
             android:layout_marginBottom="16dp" />
 
         <!-- 2. Advance Notification -->
@@ -95,6 +104,8 @@
 
             <Switch
                 android:id="@+id/sw_advance_notification"
+                android:minHeight="48dp"
+                android:contentDescription="@string/advance_notification"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
@@ -144,7 +155,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#E0E0E0"
+            android:background="@color/outline"
             android:layout_marginBottom="16dp" />
 
         <!-- Ringing Behaviour: Dismiss With Power Button -->
@@ -179,6 +190,8 @@
 
             <Switch
                 android:id="@+id/sw_power_button_dismiss"
+                android:minHeight="48dp"
+                android:contentDescription="@string/power_button_dismiss"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
@@ -215,6 +228,8 @@
 
             <Switch
                 android:id="@+id/sw_delete_expired_alarms"
+                android:minHeight="48dp"
+                android:contentDescription="@string/delete_expired_alarms"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
@@ -353,7 +368,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#E0E0E0"
+            android:background="@color/outline"
             android:layout_marginBottom="16dp" />
 
         <!-- 4. Statutory Holiday & Workday Sync -->
@@ -390,14 +405,14 @@
             android:gravity="end"
             android:layout_marginBottom="16dp">
 
-            <Button
+            <Button style="@style/AlarmButton"
                 android:id="@+id/btn_reset_sync_url"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/reset_url"
                 android:layout_marginEnd="8dp" />
 
-            <Button
+            <Button style="@style/AlarmButton"
                 android:id="@+id/btn_sync_holidays_now"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -415,7 +430,7 @@
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
-                android:background="#E0E0E0"
+                android:background="@color/outline"
                 android:layout_marginBottom="16dp" />
 
             <TextView
@@ -428,7 +443,7 @@
                 android:textColor="@color/text_primary"
                 android:layout_marginBottom="8dp" />
 
-            <Button
+            <Button style="@style/AlarmButton"
                 android:id="@+id/btn_oem_whitelist_guide"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -439,7 +454,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#E0E0E0"
+            android:background="@color/outline"
             android:layout_marginTop="16dp"
             android:layout_marginBottom="12dp" />
 
@@ -452,7 +467,10 @@
             android:textSize="12sp"
             android:layout_marginBottom="12dp" />
 
-        <!-- Action Buttons -->
+    </LinearLayout>
+    </ScrollView>
+
+        <!-- Keep actions reachable even when the keyboard is open. -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -460,21 +478,21 @@
             android:gravity="end"
             android:layout_marginTop="8dp">
 
-            <Button
+            <Button style="@style/AlarmButton"
                 android:id="@+id/btn_cancel_settings"
+                android:minWidth="96dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/cancel"
                 android:layout_marginEnd="8dp" />
 
-            <Button
+            <Button style="@style/AlarmButton.Primary"
                 android:id="@+id/btn_save_settings"
+                android:minWidth="96dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/save"
-                android:backgroundTint="@color/primary"
                 android:textColor="#FFFFFF" />
         </LinearLayout>
 
-    </LinearLayout>
-</ScrollView>
+</LinearLayout>

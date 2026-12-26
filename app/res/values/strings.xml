@@ -11,7 +11,7 @@
     <string name="alarm_ringing_toast_prefix">Alarm will ring in </string>
     <string name="settings">Settings</string>
     <string name="language">Language</string>
-    <string name="language_system">Follow System</string>
+    <string name="language_system">System</string>
     <string name="language_zh">简体中文</string>
     <string name="language_en">English</string>
     <string name="advance_notification">Advance Notification</string>
@@ -36,12 +36,12 @@
     <string name="unit_hr_short">h</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
-    <string name="add_alarm">+ Add Alarm</string>
-    <string name="empty_alarms">No alarms configured.\nTap \'+ Add Alarm\' to set one.</string>
+    <string name="add_alarm">＋  Add alarm</string>
+    <string name="empty_alarms">No alarms saved.\nTap \'＋  Add alarm\' to set one.</string>
     <string name="edit_alarm">Edit Alarm</string>
     <string name="delete_alarm">Delete Alarm</string>
     <string name="select_dates_to_skip">Tap a highlighted date to skip that day:</string>
-    <string name="save_skips">Save Skips</string>
+    <string name="save_skips">Save</string>
     <string name="confirm">Confirm</string>
     <string name="upcoming_alarm">Upcoming Alarm</string>
     <string name="alarm_rings_in">Alarm will ring in %1$d minutes</string>
@@ -70,7 +70,7 @@
     <string name="oem_settings_samsung_title">Samsung One UI Background Optimization</string>
     <string name="oem_settings_samsung_btn">Allow Background Activity &amp; Never Sleep</string>
     <string name="alarm_protection_open_settings_failed">Unable to open system settings page</string>
-    <string name="clear_skips">Clear All Skips</string>
+    <string name="clear_skips">Clear all</string>
     <string name="clear_skips_confirm">Clear all skipped dates for this alarm?</string>
     <string name="alarm_ringing">Alarm ringing</string>
     <string name="dismiss_alarm">Dismiss alarm</string>
@@ -84,7 +84,7 @@
     <string name="alarm_protection_full_screen_limited">Allow full-screen alarms for lock-screen presentation.</string>
     <string name="alarm_protection_registration_failed">Registration failed for alarm IDs: %1$s. Tap to retry.</string>
     <string name="alarm_protection_best_effort">Exact access is unavailable; alarms are scheduled best effort and may be late.</string>
-    <string name="alarm_protection_fix">Fix Permissions</string>
+    <string name="alarm_protection_fix">Set up</string>
     <string name="alarm_protection_help">Background Keep-Alive &amp; Protection Guide</string>
     <string name="alarm_force_stop_guidance">After Force stop or revoking exact-alarm access, Android blocks delivery until you explicitly reopen the app.</string>
     <string name="missed_alarm_once">A one-time alarm was missed and has been disabled: %1$s</string>
@@ -108,7 +108,7 @@
     <!-- Alarm Edit Dialog -->
     <string name="set_alarm_time">Set Alarm Time</string>
     <string name="add_alarm_title">Add New Alarm</string>
-    <string name="alarm_label_hint">Alarm Label (e.g. Wake up)</string>
+    <string name="alarm_label_hint">Label (optional)</string>
     <string name="repeat_mode">Repeat Mode</string>
     <string name="repeat_once_default">Ring Once (Default)</string>
     <string name="repeat_statutory_workdays">Statutory Workdays</string>
@@ -164,4 +164,24 @@
     <string name="choose_repeat_days">Select at least one day to repeat.</string>
     <string name="sync_source_changed">The subscription changed during sync. Please try again.</string>
     <string name="sync_https_required">Enter a valid HTTPS URL without login details.</string>
+    <string name="next_alarm">Next alarm</string>
+    <string name="next_disabled">No upcoming ring</string>
+    <string name="no_upcoming">No alarms yet</string>
+    <string name="ready_to_start">Set a time or start a quick nap</string>
+    <string name="next_day_today">Today</string>
+    <string name="next_day_tomorrow">Tomorrow</string>
+    <string name="nap_edit_hint">Hold to edit</string>
+    <string name="alarms_count">Alarms  ·  %1$d</string>
+    <string name="next_ring_summary">%1$s  ·  %2$s</string>
+    <string name="ring_in_short">In %1$s</string>
+    <string name="alarm_switch">%1$s, %2$s</string>
+    <string name="alarm_options_for">Options for %1$s, %2$s</string>
+    <string name="snoozed_until">Snoozed until %1$s</string>
+    <string name="alarm_retry">Retry</string>
+    <string name="prev_month">Previous month</string>
+    <string name="next_month">Next month</string>
+    <string name="calendar_ring">Will ring</string>
+    <string name="calendar_skip">Skipped</string>
+    <string name="calendar_off">No alarm</string>
+    <string name="ring_in_days_minutes">%1$d d %2$d min</string>
 </resources>

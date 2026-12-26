@@ -1,6 +1,5 @@
 package com.edom.alarm.ui;
 
-import android.app.Dialog;
 import android.content.Context;
 import android.os.Bundle;
 import android.widget.ArrayAdapter;
@@ -15,7 +14,7 @@ import com.edom.alarm.R;
  * Quick-edit dialog for customizing an individual Quick Nap slot (value + unit).
  * Triggered by long-pressing a Quick Nap button on the dashboard.
  */
-public class NapEditDialog extends Dialog {
+public class NapEditDialog extends AlarmDialog {
 
     public interface OnNapSlotUpdatedListener {
         void onNapSlotUpdated(int slotIndex, int newValue, String newUnit);

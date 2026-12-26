@@ -20,6 +20,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
+import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -38,6 +39,10 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "smart_alarm_prefs";
     private ListView mAlarmListView;
     private TextView mTvEmpty;
+    private TextView mAlarmsTitle;
+    private TextView mNextAlarmTitle;
+    private TextView mNextAlarmTime;
+    private TextView mNextAlarmDate;
     private AlarmListAdapter mAdapter;
     private final List<AlarmListAdapter.AlarmItemModel> mAlarms = new ArrayList<>();
     private AlarmApplication mApplication;
@@ -47,10 +52,20 @@ public class MainActivity extends Activity {
     private boolean mFirstResume = true;
     private static final long COUNTDOWN_REFRESH_INTERVAL_MS = 30_000L;
     private final Handler mCountdownHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mListRefresh = this::loadAlarms;
+    private final SharedPreferences.OnSharedPreferenceChangeListener mAlarmChanges =
+            (preferences, key) -> {
+                if (SharedPreferencesAlarmScheduleStore.ALARMS_KEY.equals(key)) {
+                    // Alarm broadcasts can fire while the dashboard stays in the foreground.
+                    mCountdownHandler.removeCallbacks(mListRefresh);
+                    mCountdownHandler.post(mListRefresh);
+                }
+            };
     private final Runnable mCountdownRefresh = new Runnable() {
         @Override
         public void run() {
             if (mAdapter != null) {
+                refreshNextAlarm();
                 mAdapter.notifyDataSetChanged();
             }
             mCountdownHandler.postDelayed(this, COUNTDOWN_REFRESH_INTERVAL_MS);
@@ -86,12 +101,24 @@ public class MainActivity extends Activity {
         mAlarmStore = mApplication.alarmStore();
 
         mAlarmListView = findViewById(R.id.lv_alarms);
-        mTvEmpty = findViewById(R.id.tv_empty_alarms);
+        // Let warning, summary and nap controls scroll with the list on short screens.
+        View header = getLayoutInflater().inflate(R.layout.dashboard_header, mAlarmListView, false);
+        mAlarmListView.addHeaderView(header, null, false);
+        if (getResources().getConfiguration().fontScale > 1.2f
+                || getResources().getConfiguration().screenWidthDp < 340) {
+            // Keep long localized dates legible over the illustration.
+            header.findViewById(R.id.horizon_art).setAlpha(0.25f);
+        }
+        mTvEmpty = header.findViewById(R.id.tv_empty_alarms);
+        mAlarmsTitle = header.findViewById(R.id.alarms_title);
+        mNextAlarmTitle = header.findViewById(R.id.next_alarm_title);
+        mNextAlarmTime = header.findViewById(R.id.next_alarm_time);
+        mNextAlarmDate = header.findViewById(R.id.next_alarm_date);
         mProtectionPresenter = new AlarmProtectionPresenter(
                 this,
-                findViewById(R.id.alarm_protection_warning),
-                findViewById(R.id.tv_alarm_protection_status),
-                findViewById(R.id.btn_alarm_protection_fix),
+                header.findViewById(R.id.alarm_protection_warning),
+                header.findViewById(R.id.tv_alarm_protection_status),
+                header.findViewById(R.id.btn_alarm_protection_fix),
                 findViewById(R.id.btn_alarm_protection_help),
                 mAlarmStore,
                 mApplication.capabilityEvaluator(),
@@ -116,10 +143,10 @@ public class MainActivity extends Activity {
         });
 
         // Quick Nap Buttons
-        mBtnNap1 = findViewById(R.id.btn_nap_15);
-        mBtnNap2 = findViewById(R.id.btn_nap_30);
-        mBtnNap3 = findViewById(R.id.btn_nap_45);
-        mBtnNap4 = findViewById(R.id.btn_nap_60);
+        mBtnNap1 = header.findViewById(R.id.btn_nap_15);
+        mBtnNap2 = header.findViewById(R.id.btn_nap_30);
+        mBtnNap3 = header.findViewById(R.id.btn_nap_45);
+        mBtnNap4 = header.findViewById(R.id.btn_nap_60);
 
         setupQuickNapButtons();
 
@@ -209,6 +236,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .registerOnSharedPreferenceChangeListener(mAlarmChanges);
         if (mFirstResume) {
             mFirstResume = false;
         } else {
@@ -220,6 +249,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .unregisterOnSharedPreferenceChangeListener(mAlarmChanges);
+        mCountdownHandler.removeCallbacks(mListRefresh);
         super.onPause();
         mCountdownHandler.removeCallbacks(mCountdownRefresh);
     }
@@ -304,7 +336,7 @@ public class MainActivity extends Activity {
         int minute = cal.get(Calendar.MINUTE);
 
         long id = System.currentTimeMillis();
-        String unitLabel = SettingsDialog.UNIT_HOURS.equals(unit) ? (originalVal + "h") : (minutes + "m");
+        String unitLabel = formatNapButtonText(originalVal, unit);
         AlarmListAdapter.AlarmItemModel napItem = new AlarmListAdapter.AlarmItemModel(
                 id,
                 hour,
@@ -315,7 +347,7 @@ public class MainActivity extends Activity {
                 getString(R.string.quick_nap) + " (" + unitLabel + ")",
                 true, // isQuickNap
                 null,
-                "Default Alarm Sound",
+                getString(R.string.default_alarm_sound),
                 true,
                 new ArrayList<>()
         );
@@ -325,7 +357,7 @@ public class MainActivity extends Activity {
         reconcileAndPresent();
         for (int index = 0; index < mAlarms.size(); index++) {
             if (mAlarms.get(index).id == nap.id) {
-                mAlarmListView.setSelection(index);
+                mAlarmListView.setSelection(index + mAlarmListView.getHeaderViewsCount());
                 break;
             }
         }
@@ -405,6 +437,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadAlarms() {
+        mCountdownHandler.removeCallbacks(mListRefresh);
         mAlarms.clear();
         for (StoredAlarm alarm : mAlarmStore.loadAll()) {
             mAlarms.add(toViewModel(alarm));
@@ -454,13 +487,33 @@ public class MainActivity extends Activity {
 
     private void updateView() {
         mAdapter.setItems(mAlarms);
-        if (mAlarms.isEmpty()) {
-            mTvEmpty.setVisibility(View.VISIBLE);
-            mAlarmListView.setVisibility(View.GONE);
-        } else {
-            mTvEmpty.setVisibility(View.GONE);
-            mAlarmListView.setVisibility(View.VISIBLE);
+        mAlarmsTitle.setText(getString(R.string.alarms_count, mAlarms.size()));
+        mTvEmpty.setVisibility(mAlarms.isEmpty() ? View.VISIBLE : View.GONE);
+        refreshNextAlarm();
+    }
+
+    private void refreshNextAlarm() {
+        long now = System.currentTimeMillis();
+        long first = 0L;
+        for (AlarmListAdapter.AlarmItemModel alarm : mAlarms) {
+            if (alarm.isEnabled && alarm.nextTriggerAtMs > now
+                    && (first == 0L || alarm.nextTriggerAtMs < first)) {
+                first = alarm.nextTriggerAtMs;
+            }
         }
+        if (first == 0L) {
+            mNextAlarmTitle.setText(R.string.next_alarm);
+            mNextAlarmTime.setTextSize(25);
+            mNextAlarmTime.setText(mAlarms.isEmpty() ? R.string.no_upcoming : R.string.next_disabled);
+            mNextAlarmDate.setText(R.string.ready_to_start);
+            return;
+        }
+        mNextAlarmTitle.setText(getString(R.string.next_ring_summary, getString(R.string.next_alarm),
+                RingCountdownFormatter.date(this, now, first)));
+        mNextAlarmTime.setTextSize(48);
+        mNextAlarmTime.setText(RingCountdownFormatter.time(this, first));
+        mNextAlarmDate.setText(getString(R.string.ring_in_short,
+                RingCountdownFormatter.format(this, first - now)));
     }
 
     private void rescheduleAllAdvanceNotifications() {

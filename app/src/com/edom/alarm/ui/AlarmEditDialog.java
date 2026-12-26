@@ -1,6 +1,5 @@
 package com.edom.alarm.ui;
 
-import android.app.Dialog;
 import android.content.Context;
 import android.os.Bundle;
 import android.view.View;
@@ -15,7 +14,7 @@ import com.edom.alarm.R;
 
 import java.util.Calendar;
 
-public class AlarmEditDialog extends Dialog {
+public class AlarmEditDialog extends AlarmDialog {
 
     public interface OnAlarmSavedListener {
         void onAlarmSaved(AlarmListAdapter.AlarmItemModel item);
@@ -89,7 +88,8 @@ public class AlarmEditDialog extends Dialog {
             }
 
             mSelectedRingtoneUri = mExistingItem.ringtoneUri;
-            mSelectedRingtoneTitle = mExistingItem.ringtoneTitle != null ? mExistingItem.ringtoneTitle : defaultSoundTitle;
+            mSelectedRingtoneTitle = mSelectedRingtoneUri == null || mExistingItem.ringtoneTitle == null
+                    ? defaultSoundTitle : mExistingItem.ringtoneTitle;
             mTvRingtoneName.setText(mSelectedRingtoneTitle);
             mSwVibrate.setChecked(mExistingItem.vibrateEnabled);
 

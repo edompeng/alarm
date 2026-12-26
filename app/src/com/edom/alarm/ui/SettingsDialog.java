@@ -2,7 +2,6 @@ package com.edom.alarm.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -24,7 +23,7 @@ import com.edom.alarm.R;
  * 2. Advance notification toggle and window duration (15m, 30m, 45m, 60m)
  * 3. 4 customizable Quick Nap preset slots (duration + unit: minutes/hours)
  */
-public class SettingsDialog extends Dialog {
+public class SettingsDialog extends AlarmDialog {
 
     public interface OnSettingsSavedListener {
         void onSettingsSaved(boolean languageChanged);

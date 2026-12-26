@@ -1,8 +1,8 @@
 package com.edom.alarm.ui;
 
-import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -34,7 +34,7 @@ import java.util.TreeSet;
  * skipped date restores it. When no ringing date remains the alarm is reported as
  * exhausted so the dashboard can switch it off.
  */
-public class VacationCalendarDialog extends Dialog {
+public class VacationCalendarDialog extends AlarmDialog {
 
     public interface OnVacationDatesSavedListener {
         /**
@@ -45,13 +45,6 @@ public class VacationCalendarDialog extends Dialog {
     }
 
     private static final int MAX_SEARCH_DAYS = 370;
-    private static final int COLOR_RING_TODAY = Color.parseColor("#FFB74D");
-    private static final int COLOR_RING = Color.parseColor("#FFE0B2");
-    private static final int COLOR_RING_TEXT = Color.parseColor("#E65100");
-    private static final int COLOR_TODAY = Color.parseColor("#E0E0E0");
-    private static final int COLOR_PLAIN_TEXT = Color.parseColor("#212121");
-    private static final int COLOR_SKIPPED_TEXT = Color.parseColor("#9E9E9E");
-
     private final long mAlarmId;
     private final AlarmListAdapter.AlarmItemModel mAlarm;
     private final Set<String> mSkippedDates = new TreeSet<>();
@@ -258,7 +251,7 @@ public class VacationCalendarDialog extends Dialog {
                 tv = new TextView(getContext());
                 tv.setGravity(Gravity.CENTER);
                 tv.setTextSize(15);
-                tv.setPadding(4, 10, 4, 10);
+                tv.setMinHeight(Math.round(42 * getContext().getResources().getDisplayMetrics().density));
             }
 
             Calendar cal = (Calendar) mCalendar.clone();
@@ -269,7 +262,7 @@ public class VacationCalendarDialog extends Dialog {
             if (position < offset) {
                 tv.setText("");
                 tv.setBackgroundColor(Color.TRANSPARENT);
-                tv.setTextColor(COLOR_PLAIN_TEXT);
+                tv.setContentDescription(null);
                 tv.setOnClickListener(null);
                 return tv;
             }
@@ -283,14 +276,18 @@ public class VacationCalendarDialog extends Dialog {
             boolean skipped = mSkippedDates.contains(dateStr);
 
             tv.setText(String.valueOf(day));
-            if (editable && !skipped) {
-                // Highlights are the dates that will actually ring.
-                tv.setBackgroundColor(isToday ? COLOR_RING_TODAY : COLOR_RING);
-                tv.setTextColor(COLOR_RING_TEXT);
-            } else {
-                tv.setBackgroundColor(isToday ? COLOR_TODAY : Color.TRANSPARENT);
-                tv.setTextColor(editable ? COLOR_SKIPPED_TEXT : COLOR_PLAIN_TEXT);
-            }
+            boolean ringing = editable && !skipped;
+            tv.setPaintFlags(skipped ? tv.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG
+                    : tv.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
+            tv.setBackgroundColor(ringing ? getContext().getColor(
+                    isToday ? R.color.primary_button : R.color.surface_tint) : Color.TRANSPARENT);
+            tv.setTextColor(ringing && isToday ? Color.WHITE : getContext().getColor(
+                    ringing ? R.color.primary : skipped ? R.color.danger : R.color.text_secondary));
+            tv.setTypeface(null, ringing || isToday ? android.graphics.Typeface.BOLD
+                    : android.graphics.Typeface.NORMAL);
+            int status = ringing ? R.string.calendar_ring
+                    : skipped ? R.string.calendar_skip : R.string.calendar_off;
+            tv.setContentDescription(dateStr + " " + getContext().getString(status));
 
             if (editable) {
                 tv.setOnClickListener(v -> toggleDate(dateStr));

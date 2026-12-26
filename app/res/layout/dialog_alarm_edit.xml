@@ -4,7 +4,7 @@
     android:layout_height="wrap_content"
     android:orientation="vertical"
     android:padding="20dp"
-    android:background="@android:color/white">
+    android:background="@android:color/transparent">
 
     <!-- Title -->
     <TextView
@@ -44,6 +44,7 @@
                 android:layout_height="wrap_content"
                 android:hint="@string/alarm_label_hint"
                 android:maxLines="1"
+                android:maxLength="100"
                 android:inputType="text"
                 android:layout_marginBottom="12dp" />
 
@@ -94,6 +95,13 @@
                 android:layout_marginBottom="16dp">
 
                 <ToggleButton
+                    android:background="@drawable/bg_weekday"
+                    android:layout_marginHorizontal="1dp"
+                    android:textColor="@color/day_text"
+                    android:textAllCaps="false"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="10sp"
+                    android:autoSizeMaxTextSize="15sp"
                     android:id="@+id/tb_mon"
                     android:layout_width="0dp"
                     android:layout_height="48dp"
@@ -108,6 +116,13 @@
                     android:textStyle="bold" />
 
                 <ToggleButton
+                    android:background="@drawable/bg_weekday"
+                    android:layout_marginHorizontal="1dp"
+                    android:textColor="@color/day_text"
+                    android:textAllCaps="false"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="10sp"
+                    android:autoSizeMaxTextSize="15sp"
                     android:id="@+id/tb_tue"
                     android:layout_width="0dp"
                     android:layout_height="48dp"
@@ -122,6 +137,13 @@
                     android:textStyle="bold" />
 
                 <ToggleButton
+                    android:background="@drawable/bg_weekday"
+                    android:layout_marginHorizontal="1dp"
+                    android:textColor="@color/day_text"
+                    android:textAllCaps="false"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="10sp"
+                    android:autoSizeMaxTextSize="15sp"
                     android:id="@+id/tb_wed"
                     android:layout_width="0dp"
                     android:layout_height="48dp"
@@ -136,6 +158,13 @@
                     android:textStyle="bold" />
 
                 <ToggleButton
+                    android:background="@drawable/bg_weekday"
+                    android:layout_marginHorizontal="1dp"
+                    android:textColor="@color/day_text"
+                    android:textAllCaps="false"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="10sp"
+                    android:autoSizeMaxTextSize="15sp"
                     android:id="@+id/tb_thu"
                     android:layout_width="0dp"
                     android:layout_height="48dp"
@@ -150,6 +179,13 @@
                     android:textStyle="bold" />
 
                 <ToggleButton
+                    android:background="@drawable/bg_weekday"
+                    android:layout_marginHorizontal="1dp"
+                    android:textColor="@color/day_text"
+                    android:textAllCaps="false"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="10sp"
+                    android:autoSizeMaxTextSize="15sp"
                     android:id="@+id/tb_fri"
                     android:layout_width="0dp"
                     android:layout_height="48dp"
@@ -164,6 +200,13 @@
                     android:textStyle="bold" />
 
                 <ToggleButton
+                    android:background="@drawable/bg_weekday"
+                    android:layout_marginHorizontal="1dp"
+                    android:textColor="@color/day_text"
+                    android:textAllCaps="false"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="10sp"
+                    android:autoSizeMaxTextSize="15sp"
                     android:id="@+id/tb_sat"
                     android:layout_width="0dp"
                     android:layout_height="48dp"
@@ -178,6 +221,13 @@
                     android:textStyle="bold" />
 
                 <ToggleButton
+                    android:background="@drawable/bg_weekday"
+                    android:layout_marginHorizontal="1dp"
+                    android:textColor="@color/day_text"
+                    android:textAllCaps="false"
+                    android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="10sp"
+                    android:autoSizeMaxTextSize="15sp"
                     android:id="@+id/tb_sun"
                     android:layout_width="0dp"
                     android:layout_height="48dp"
@@ -218,7 +268,7 @@
                     android:textSize="14sp"
                     android:textColor="@color/text_primary" />
 
-                <Button
+                <Button style="@style/AlarmButton"
                     android:id="@+id/btn_pick_ringtone"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -243,6 +293,8 @@
 
                 <Switch
                     android:id="@+id/sw_alarm_vibrate"
+                    android:minHeight="48dp"
+                    android:contentDescription="@string/vibrate_on_ring"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:checked="true" />
@@ -258,28 +310,33 @@
         android:gravity="end"
         android:layout_marginTop="8dp">
 
-        <Button
+        <Button style="@style/AlarmButton"
             android:id="@+id/btn_delete_alarm"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:paddingHorizontal="2dp"
             android:layout_height="wrap_content"
             android:text="@string/delete"
-            android:textColor="#FF0000"
+            android:textColor="@color/danger"
             android:visibility="gone"
             android:layout_marginEnd="8dp" />
 
-        <Button
+        <Button style="@style/AlarmButton"
             android:id="@+id/btn_cancel_alarm"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:paddingHorizontal="2dp"
             android:layout_height="wrap_content"
             android:text="@string/cancel"
             android:layout_marginEnd="8dp" />
 
-        <Button
+        <Button style="@style/AlarmButton.Primary"
             android:id="@+id/btn_save_alarm"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:paddingHorizontal="2dp"
             android:layout_height="wrap_content"
             android:text="@string/save"
-            android:backgroundTint="@color/primary"
             android:textColor="#FFFFFF" />
     </LinearLayout>
 

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:paddingTop="4dp">
+    <FrameLayout
+        android:id="@+id/next_alarm_panel"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@drawable/bg_horizon" android:clipToOutline="true">
+        <ImageView
+            android:id="@+id/horizon_art"
+            android:layout_height="152dp" android:layout_width="206dp"
+            android:layout_gravity="end|bottom" android:src="@drawable/horizon"
+            android:importantForAccessibility="no" />
+        <LinearLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="152dp" android:paddingVertical="18dp" android:paddingHorizontal="20dp"
+            android:gravity="center_vertical" android:orientation="vertical">
+            <TextView
+                android:id="@+id/next_alarm_title" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textColor="#C4F3E9" android:textSize="14sp"
+                android:fontFamily="sans-serif-medium" android:text="@string/next_alarm" />
+            <TextView
+                android:id="@+id/next_alarm_time" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginVertical="2dp"
+                android:fontFamily="sans-serif-medium" android:textSize="48sp"
+                android:textColor="#FFFFFF" android:includeFontPadding="false"
+                android:fontFeatureSettings="tnum" />
+            <TextView
+                android:id="@+id/next_alarm_date" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textSize="15sp" android:textColor="#FFFFFF"
+                android:fontFamily="sans-serif-medium" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/alarm_protection_warning"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" android:background="@drawable/bg_warning"
+        android:gravity="center_vertical" android:orientation="horizontal"
+        android:paddingHorizontal="14dp" android:paddingVertical="10dp" android:visibility="gone">
+        <TextView
+            android:id="@+id/tv_alarm_protection_status" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite" android:textColor="@color/warning_text"
+            android:textSize="14sp" />
+        <Button
+            android:id="@+id/btn_alarm_protection_fix" style="@style/AlarmButton"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="8dp" android:background="?android:attr/selectableItemBackground"
+            android:textColor="@color/warning_text" android:text="@string/alarm_protection_fix" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="20dp" android:layout_marginBottom="10dp"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView
+            android:layout_width="20dp" android:layout_height="20dp"
+            android:src="@drawable/ic_moon" android:importantForAccessibility="no" />
+        <TextView
+            style="@style/SectionHeading" android:layout_marginStart="6dp"
+            android:text="@string/quick_nap" />
+        <TextView
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:layout_marginStart="8dp" android:gravity="end" android:textColor="@color/text_secondary"
+            android:text="@string/nap_edit_hint" android:textSize="13sp" />
+    </LinearLayout>
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:baselineAligned="false">
+        <Button android:id="@+id/btn_nap_15" style="@style/AlarmButton.Nap" />
+        <Button android:id="@+id/btn_nap_30" style="@style/AlarmButton.Nap" android:layout_marginStart="8dp" />
+        <Button android:id="@+id/btn_nap_45" style="@style/AlarmButton.Nap" android:layout_marginStart="8dp" />
+        <Button android:id="@+id/btn_nap_60" style="@style/AlarmButton.Nap" android:layout_marginStart="8dp" />
+    </LinearLayout>
+    <TextView
+        android:id="@+id/alarms_title" style="@style/SectionHeading"
+        android:layout_marginTop="22dp" android:layout_marginBottom="2dp" />
+    <TextView
+        android:id="@+id/tv_empty_alarms" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="10dp"
+        android:background="@drawable/bg_card" android:gravity="center"
+        android:padding="28dp" android:text="@string/empty_alarms"
+        android:textSize="15sp" android:textColor="@color/text_secondary" android:visibility="gone" />
+</LinearLayout>

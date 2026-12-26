@@ -31,7 +31,7 @@
 
         <EditText
             android:id="@+id/et_nap_duration"
-            android:layout_width="80dp"
+            android:layout_width="65dp"
             android:layout_height="wrap_content"
             android:inputType="number"
             android:text="15"
@@ -42,7 +42,7 @@
             android:layout_height="wrap_content"
             android:text="@string/unit"
             android:textSize="14sp"
-            android:layout_marginStart="16dp"
+            android:layout_marginStart="8dp"
             android:layout_marginEnd="8dp" />
 
         <Spinner
@@ -58,19 +58,18 @@
         android:orientation="horizontal"
         android:gravity="end">
 
-        <Button
+        <Button style="@style/AlarmButton"
             android:id="@+id/btn_cancel_nap_edit"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/cancel"
             android:layout_marginEnd="8dp" />
 
-        <Button
+        <Button style="@style/AlarmButton.Primary"
             android:id="@+id/btn_save_nap_edit"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/save"
-            android:backgroundTint="@color/primary"
             android:textColor="#FFFFFF" />
     </LinearLayout>
 

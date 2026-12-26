@@ -75,6 +75,7 @@ public final class AlarmProtectionPresenter {
             return;
         }
 
+        correctiveAction.setText(R.string.alarm_protection_fix);
         if (!capabilities.exactAlarmAvailable) {
             warningText.setText(R.string.alarm_protection_exact_limited);
             openSettingsOnClick(capabilities);
@@ -88,6 +89,7 @@ public final class AlarmProtectionPresenter {
             warningText.setText(activity.getString(
                     R.string.alarm_protection_registration_failed,
                     report == null ? "?" : report.failedAlarmIds.toString()));
+            correctiveAction.setText(R.string.alarm_retry);
             correctiveAction.setOnClickListener(view -> retryAction.run());
         }
     }

@@ -11,11 +11,12 @@
         android:layout_height="wrap_content"
         android:layout_marginBottom="4dp">
 
-        <Button
+        <Button style="@style/AlarmButton"
             android:id="@+id/btn_prev_month"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_alignParentStart="true"
+            android:contentDescription="@string/prev_month"
             android:padding="0dp"
             android:textSize="14sp"
             android:text="&lt;" />
@@ -25,15 +26,16 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_centerInParent="true"
-            android:text="October 2026"
+            android:accessibilityHeading="true"
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <Button
+        <Button style="@style/AlarmButton"
             android:id="@+id/btn_next_month"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_alignParentEnd="true"
+            android:contentDescription="@string/next_month"
             android:padding="0dp"
             android:textSize="14sp"
             android:text="&gt;" />
@@ -129,7 +131,7 @@
     <GridView
         android:id="@+id/gv_calendar_days"
         android:layout_width="match_parent"
-        android:layout_height="230dp"
+        android:layout_height="252dp"
         android:numColumns="7"
         android:stretchMode="columnWidth"
         android:gravity="center" />
@@ -142,31 +144,33 @@
         android:gravity="center_vertical"
         android:layout_marginTop="6dp">
 
-        <Button
+        <Button style="@style/AlarmButton"
             android:id="@+id/btn_clear_calendar"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/clear_skips"
-            android:textColor="#C62828" />
-
-        <View
             android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:paddingHorizontal="2dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:text="@string/clear_skips"
+            android:textColor="@color/danger" />
 
-        <Button
+
+        <Button style="@style/AlarmButton"
             android:id="@+id/btn_cancel_calendar"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:paddingHorizontal="2dp"
             android:layout_height="wrap_content"
             android:text="@string/cancel"
             android:layout_marginEnd="8dp" />
 
-        <Button
+        <Button style="@style/AlarmButton.Primary"
             android:id="@+id/btn_save_calendar"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:paddingHorizontal="2dp"
             android:layout_height="wrap_content"
             android:text="@string/save_skips"
-            android:backgroundTint="@color/primary"
             android:textColor="#FFFFFF" />
     </LinearLayout>
 

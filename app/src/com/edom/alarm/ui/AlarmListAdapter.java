@@ -124,7 +124,7 @@ public class AlarmListAdapter extends BaseAdapter {
             holder.tvLabel = convertView.findViewById(R.id.tv_alarm_label);
             holder.tvRepeat = convertView.findViewById(R.id.tv_alarm_repeat);
             holder.tvVacation = convertView.findViewById(R.id.tv_alarm_vacation);
-            holder.tvNapBadge = convertView.findViewById(R.id.tv_alarm_nap_badge);
+            holder.options = convertView.findViewById(R.id.btn_alarm_options);
             holder.tvCountdown = convertView.findViewById(R.id.tv_alarm_countdown);
             holder.swEnabled = convertView.findViewById(R.id.sw_alarm_enabled);
             convertView.setTag(holder);
@@ -133,13 +133,32 @@ public class AlarmListAdapter extends BaseAdapter {
         }
 
         AlarmItemModel item = getItem(position);
-        holder.tvTime.setText(String.format("%02d:%02d", item.hour, item.minute));
-        holder.tvLabel.setText(item.label != null && !item.label.isEmpty()
-                ? item.label : mContext.getString(R.string.default_alarm_label));
+        boolean snoozed = item.original != null && item.original.isSnoozed();
+        String time = (item.isQuickNap || snoozed) && item.nextTriggerAtMs > 0
+                ? RingCountdownFormatter.time(mContext, item.nextTriggerAtMs)
+                : String.format("%02d:%02d", item.hour, item.minute);
+        String label = item.label == null || item.label.isEmpty()
+                ? mContext.getString(R.string.default_alarm_label) : item.label;
+        holder.tvTime.setText(time);
+        holder.tvTime.setTextColor(mContext.getColor(
+                item.isEnabled ? R.color.text_primary : R.color.text_secondary));
+        holder.tvLabel.setText(label);
+        boolean automaticLabel = "Alarm".equals(label) || "闹钟".equals(label);
+        holder.tvLabel.setVisibility(automaticLabel && !item.isQuickNap ? View.GONE : View.VISIBLE);
+        holder.swEnabled.setContentDescription(mContext.getString(R.string.alarm_switch, time, label));
+        holder.options.setContentDescription(mContext.getString(R.string.alarm_options_for, time, label));
+        holder.options.setOnClickListener(v -> {
+            if (mClickListener != null) {
+                mClickListener.onLongClick(item);
+            }
+        });
 
         // Format recurrence summary
-        if (item.isQuickNap) {
-            holder.tvRepeat.setText(mContext.getString(R.string.quick_nap));
+        holder.tvRepeat.setVisibility(View.VISIBLE);
+        if (snoozed) {
+            holder.tvRepeat.setText(mContext.getString(R.string.snoozed_until, time));
+        } else if (item.isQuickNap) {
+            holder.tvRepeat.setVisibility(View.GONE);
         } else if (item.repeatMode == 2) {
             holder.tvRepeat.setText(mContext.getString(R.string.statutory_workdays));
         } else if (item.repeatMode == 0) {
@@ -162,19 +181,14 @@ public class AlarmListAdapter extends BaseAdapter {
             holder.tvVacation.setOnClickListener(null);
         }
 
-        if (item.isQuickNap) {
-            holder.tvNapBadge.setVisibility(View.VISIBLE);
-            holder.tvNapBadge.setText(mContext.getString(R.string.quick_nap));
-        } else {
-            holder.tvNapBadge.setVisibility(View.GONE);
-        }
-
         long nowMs = System.currentTimeMillis();
         if (item.isEnabled && item.nextTriggerAtMs > nowMs) {
             holder.tvCountdown.setVisibility(View.VISIBLE);
             holder.tvCountdown.setText(mContext.getString(
-                    R.string.countdown_to_ring,
-                    RingCountdownFormatter.format(mContext, item.nextTriggerAtMs - nowMs)));
+                    R.string.next_ring_summary,
+                    RingCountdownFormatter.date(mContext, nowMs, item.nextTriggerAtMs),
+                    mContext.getString(R.string.ring_in_short,
+                            RingCountdownFormatter.format(mContext, item.nextTriggerAtMs - nowMs))));
         } else {
             holder.tvCountdown.setVisibility(View.GONE);
         }
@@ -234,7 +248,7 @@ public class AlarmListAdapter extends BaseAdapter {
         TextView tvLabel;
         TextView tvRepeat;
         TextView tvVacation;
-        TextView tvNapBadge;
+        View options;
         TextView tvCountdown;
         Switch swEnabled;
     }

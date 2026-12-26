@@ -1,161 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="@color/background"
-    android:padding="16dp">
-
-    <!-- Header with Title, Version, and Settings Button -->
-    <RelativeLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="16dp">
-
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/background" android:orientation="vertical">
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingStart="20dp" android:paddingEnd="10dp" android:paddingVertical="8dp"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView
+            android:layout_width="32dp" android:layout_height="32dp"
+            android:importantForAccessibility="no" android:src="@drawable/ic_alarm" />
         <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_alignParentStart="true"
-            android:layout_centerVertical="true"
-            android:layout_toStartOf="@+id/btn_settings"
-            android:layout_marginEnd="8dp"
-            android:orientation="horizontal"
-            android:gravity="bottom">
-
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="10dp" android:orientation="vertical">
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/app_name"
-                android:textSize="24sp"
-                android:textStyle="bold"
-                android:textColor="@color/text_primary" />
-
+                style="@style/SectionHeading" android:layout_width="match_parent"
+                android:maxLines="1" android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="14sp" android:autoSizeMaxTextSize="22sp"
+                android:text="@string/app_name" />
             <TextView
-                android:id="@+id/tv_app_version"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginBottom="3dp"
-                android:textSize="12sp"
-                android:textColor="@color/text_secondary"
-                android:singleLine="true"
-                android:ellipsize="end" />
+                android:id="@+id/tv_app_version" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end"
+                android:textSize="11sp" android:textColor="@color/text_secondary" />
         </LinearLayout>
-
-        <Button
-            android:id="@+id/btn_settings"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_alignParentEnd="true"
-            android:layout_centerVertical="true"
-            android:padding="0dp"
-            android:text="⚙️"
-            android:textSize="18sp"
-            android:backgroundTint="#ECEFF1"
-            android:textColor="@color/text_primary" />
-    </RelativeLayout>
-
-    <LinearLayout
-        android:id="@+id/alarm_protection_warning"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="12dp"
-        android:background="#FFF3E0"
-        android:importantForAccessibility="yes"
-        android:orientation="vertical"
-        android:padding="12dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/tv_alarm_protection_status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:accessibilityLiveRegion="polite"
-            android:text="@string/alarm_protection_limited"
-            android:textColor="@color/text_primary"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btn_alarm_protection_fix"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/alarm_protection_fix" />
+        <ImageButton
+            android:id="@+id/btn_alarm_protection_help" style="@style/IconAction"
+            android:src="@drawable/ic_help" android:contentDescription="@string/alarm_protection_help" />
+        <ImageButton
+            android:id="@+id/btn_settings" style="@style/IconAction"
+            android:src="@drawable/ic_settings" android:contentDescription="@string/settings" />
     </LinearLayout>
 
-    <Button
-        android:id="@+id/btn_alarm_protection_help"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="12dp"
-        android:text="@string/alarm_protection_help"
-        android:textAllCaps="false" />
-
-    <!-- Quick Nap Shortcuts Row -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:weightSum="4"
-        android:layout_marginBottom="16dp">
-
-        <Button
-            android:id="@+id/btn_nap_15"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="15m" />
-
-        <Button
-            android:id="@+id/btn_nap_30"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="30m" />
-
-        <Button
-            android:id="@+id/btn_nap_45"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="45m" />
-
-        <Button
-            android:id="@+id/btn_nap_60"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="60m" />
-    </LinearLayout>
-
-    <!-- Empty State Placeholder -->
-    <TextView
-        android:id="@+id/tv_empty_alarms"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:text="@string/empty_alarms"
-        android:textSize="16sp"
-        android:textColor="@color/text_secondary"
-        android:visibility="gone" />
-
-    <!-- Alarms List -->
     <ListView
         android:id="@+id/lv_alarms"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:divider="@null"
-        android:dividerHeight="8dp" />
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:divider="@null" android:dividerHeight="10dp" android:paddingHorizontal="16dp"
+        android:paddingBottom="8dp" android:clipToPadding="false"
+        android:listSelector="@android:color/transparent" />
 
-    <!-- Add Alarm Button -->
     <Button
-        android:id="@+id/btn_add_alarm"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/add_alarm"
-        android:backgroundTint="@color/primary"
-        android:textColor="#FFFFFF" />
-
+        android:id="@+id/btn_add_alarm" style="@style/AlarmButton.Primary"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minHeight="56dp" android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp" android:layout_marginBottom="12dp"
+        android:textSize="18sp" android:text="@string/add_alarm" />
 </LinearLayout>
