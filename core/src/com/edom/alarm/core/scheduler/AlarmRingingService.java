@@ -164,6 +164,7 @@ public final class AlarmRingingService extends Service {
         }
         acquireWakeLock();
         registerPowerButtonDismiss();
+        AlarmApplication.from(this).audioGate().setRinging(true);
         startAudio(intent.getStringExtra(EXTRA_RINGTONE_URI));
         if (intent.getBooleanExtra(EXTRA_VIBRATE_ENABLED, true)) {
             startVibration();
@@ -478,6 +479,7 @@ public final class AlarmRingingService extends Service {
             wakeLock.release();
         }
         wakeLock = null;
+        AlarmApplication.from(this).audioGate().setRinging(false);
         activeAlarmId = -1L;
         activeOccurrenceId = "";
         activeSessionToken++;

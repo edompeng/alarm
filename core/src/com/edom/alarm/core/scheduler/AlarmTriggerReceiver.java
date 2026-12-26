@@ -197,6 +197,7 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         if (!capabilities.notificationsAvailable) {
             return;
         }
+        AlarmApplication.from(context).audioGate().interruptPreviews();
         context = LocalizationManager.wrapContext(context);
         ensureFallbackChannel(context);
         // The stored record may already point at the following recurring occurrence;

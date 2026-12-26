@@ -207,4 +207,12 @@
     <string name="registration_not_saved">Alarm saved, but the system could not schedule it. Check the warning on the home screen.</string>
     <string name="edit_disabled">This alarm will stay off after saving.</string>
     <string name="edit_skipped">No upcoming ring with these skip dates.</string>
+    <string name="ringtone_loading">Loading device alarm sounds…</string>
+    <string name="ringtone_hint">Choose a sound. Preview plays for up to 5 seconds.</string>
+    <string name="ringtone_default_only">Only the system default is available on this device.</string>
+    <string name="ringtone_missing">The previous sound is unavailable. Confirm to use the system default or choose another sound.</string>
+    <string name="ringtone_preview">Preview</string>
+    <string name="ringtone_stop">Stop</string>
+    <string name="ringtone_preview_error">Unable to preview this sound. Try a different one.</string>
+    <string name="ringtone_busy">An alarm is ringing. Preview will be available when it stops.</string>
 </resources>

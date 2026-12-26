@@ -58,7 +58,7 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
 
-        <!-- Ringtone & Soundscape Picker -->
+        <!-- Device alarm tone selection and preview -->
         <activity
             android:name=".ui.RingtonePickerActivity"
             android:exported="false"

@@ -1,54 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:padding="16dp">
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="16dp">
 
     <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/ringtone_picker_title"
-        android:textSize="20sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="16dp" />
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:accessibilityHeading="true" android:text="@string/select_alarm_sound"
+        android:textSize="24sp" android:textStyle="bold" android:textColor="@color/text_primary" />
 
-    <RadioGroup
-        android:id="@+id/rg_ringtone_source"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+    <TextView
+        android:id="@+id/ringtone_status"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:layout_marginBottom="16dp"
+        android:textColor="@color/text_secondary" android:textSize="14sp"
+        android:accessibilityLiveRegion="polite" android:text="@string/ringtone_loading" />
 
-        <RadioButton
-            android:id="@+id/rb_local_chime"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/ringtone_local_chime"
-            android:checked="true" />
+    <ListView
+        android:id="@+id/ringtone_list"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:choiceMode="singleChoice" android:saveEnabled="false"
+        android:background="@drawable/bg_card" android:divider="@color/outline"
+        android:dividerHeight="1dp" android:clipToOutline="true" />
 
-        <RadioButton
-            android:id="@+id/rb_dynamic_weather"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/ringtone_dynamic_weather" />
-
-        <RadioButton
-            android:id="@+id/rb_qq_music"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/ringtone_qq_music" />
-
-        <RadioButton
-            android:id="@+id/rb_netease_music"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/ringtone_netease_music" />
-    </RadioGroup>
-
-    <Button
-        android:id="@+id/btn_confirm_ringtone"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:text="@string/ringtone_confirm" />
-
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="16dp" android:orientation="horizontal"
+        android:baselineAligned="false">
+        <Button android:id="@+id/btn_cancel_ringtone" style="@style/AlarmButton.Nap"
+            android:text="@string/cancel" />
+        <Button android:id="@+id/btn_preview_ringtone" style="@style/AlarmButton.Nap"
+            android:layout_marginStart="8dp" android:enabled="false"
+            android:text="@string/ringtone_preview" />
+        <Button android:id="@+id/btn_confirm_ringtone" style="@style/AlarmButton.Primary"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:layout_marginStart="8dp" android:paddingHorizontal="2dp" android:enabled="false"
+            android:text="@string/confirm" />
+    </LinearLayout>
 </LinearLayout>

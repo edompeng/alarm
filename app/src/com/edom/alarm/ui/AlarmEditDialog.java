@@ -1,6 +1,8 @@
 package com.edom.alarm.ui;
 
 import android.content.Context;
+import android.content.Intent;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
@@ -25,6 +27,10 @@ public class AlarmEditDialog extends AlarmDialog {
         void onAlarmDeleted(AlarmListAdapter.AlarmItemModel item);
     }
 
+    static final String ORIGINAL_ID = "original_id";
+    private static final String ORIGINAL_OCCURRENCE = "original_occurrence";
+    private static final String ORIGINAL_CLAIM = "original_claim";
+    private static final String ORIGINAL_ENABLED = "original_enabled";
     private final AlarmListAdapter.AlarmItemModel mExistingItem;
     private final OnAlarmSavedListener mListener;
 
@@ -76,8 +82,6 @@ public class AlarmEditDialog extends AlarmDialog {
 
         mTpTime.setIs24HourView(true);
 
-        String defaultSoundTitle = getContext().getString(R.string.default_alarm_sound);
-
         if (mExistingItem != null) {
             tvTitle.setText(R.string.edit_alarm);
             mTpTime.setHour(mExistingItem.hour);
@@ -94,10 +98,7 @@ public class AlarmEditDialog extends AlarmDialog {
                 mRgRepeat.check(R.id.rb_repeat_once);
             }
 
-            mSelectedRingtoneUri = mExistingItem.ringtoneUri;
-            mSelectedRingtoneTitle = mSelectedRingtoneUri == null || mExistingItem.ringtoneTitle == null
-                    ? defaultSoundTitle : mExistingItem.ringtoneTitle;
-            mTvRingtoneName.setText(mSelectedRingtoneTitle);
+            applyRingtone(mExistingItem.ringtoneUri, mExistingItem.ringtoneTitle);
             mSwVibrate.setChecked(mExistingItem.vibrateEnabled);
 
             mBtnDelete.setVisibility(View.VISIBLE);
@@ -121,13 +122,15 @@ public class AlarmEditDialog extends AlarmDialog {
             mTpTime.setMinute(0);
             mRgRepeat.check(R.id.rb_repeat_once);
 
-            mSelectedRingtoneUri = null;
-            mSelectedRingtoneTitle = defaultSoundTitle;
-            mTvRingtoneName.setText(mSelectedRingtoneTitle);
+            applyRingtone(null, null);
             mSwVibrate.setChecked(true);
         }
 
-        mBtnPickRingtone.setOnClickListener(v -> showRingtonePickerDialog());
+        mBtnPickRingtone.setOnClickListener(v -> {
+            Intent picker = new Intent(getContext(), RingtonePickerActivity.class)
+                    .putExtra(RingtonePickerActivity.EXTRA_SELECTED_URI, mSelectedRingtoneUri);
+            getOwnerActivity().startActivityForResult(picker, RingtonePickerActivity.PICK_SOUND);
+        });
 
         mRgRepeat.setOnCheckedChangeListener((group, checkedId) -> {
             mLayoutCustomDays.setVisibility(checkedId == R.id.rb_repeat_custom
@@ -147,54 +150,44 @@ public class AlarmEditDialog extends AlarmDialog {
         findViewById(R.id.btn_save_alarm).setOnClickListener(v -> saveAlarm());
     }
 
-    private void showRingtonePickerDialog() {
-        final java.util.List<String> titles = new java.util.ArrayList<>();
-        final java.util.List<String> uris = new java.util.ArrayList<>();
+    void applyRingtone(String uri, String title) {
+        boolean systemDefault = uri == null || uri.isEmpty()
+                || Settings.System.DEFAULT_ALARM_ALERT_URI.toString().equals(uri);
+        mSelectedRingtoneUri = systemDefault ? null : uri;
+        mSelectedRingtoneTitle = systemDefault || title == null || title.isEmpty()
+                ? getContext().getString(R.string.default_alarm_sound) : title;
+        mTvRingtoneName.setText(mSelectedRingtoneTitle);
+    }
 
-        String defaultSoundTitle = getContext().getString(R.string.default_alarm_sound);
-        titles.add(defaultSoundTitle);
-        android.net.Uri defaultUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM);
-        uris.add(defaultUri != null ? defaultUri.toString() : "");
-
-        android.database.Cursor cursor = null;
-        try {
-            android.media.RingtoneManager rm = new android.media.RingtoneManager(getContext());
-            rm.setType(android.media.RingtoneManager.TYPE_ALARM);
-            cursor = rm.getCursor();
-            if (cursor != null) {
-                while (cursor.moveToNext()) {
-                    String title = cursor.getString(android.media.RingtoneManager.TITLE_COLUMN_INDEX);
-                    android.net.Uri uri = rm.getRingtoneUri(cursor.getPosition());
-                    if (title != null && uri != null) {
-                        titles.add(title);
-                        uris.add(uri.toString());
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (cursor != null) {
-                cursor.close();
-            }
+    @Override
+    public Bundle onSaveInstanceState() {
+        Bundle state = super.onSaveInstanceState();
+        if (mExistingItem != null) {
+            StoredAlarm original = mExistingItem.original;
+            state.putLong(ORIGINAL_ID, original.id);
+            state.putString(ORIGINAL_OCCURRENCE, original.occurrenceId);
+            state.putString(ORIGINAL_CLAIM, original.lastClaimedOccurrenceId);
+            state.putBoolean(ORIGINAL_ENABLED, original.enabled);
         }
+        state.putString(RingtonePickerActivity.EXTRA_SELECTED_URI, mSelectedRingtoneUri);
+        state.putString(RingtonePickerActivity.EXTRA_SELECTED_TITLE, mSelectedRingtoneTitle);
+        return state;
+    }
 
-        if (titles.size() <= 1) {
-            titles.add(getContext().getString(R.string.ringtone_classic_bell));
-            uris.add("content://settings/system/alarm_alert");
-            titles.add(getContext().getString(R.string.ringtone_digital_beep));
-            uris.add("content://settings/system/alarm_alert");
-        }
+    static boolean sameOccurrence(Bundle state, StoredAlarm alarm) {
+        return alarm.enabled == state.getBoolean(ORIGINAL_ENABLED)
+                && alarm.occurrenceId.equals(state.getString(ORIGINAL_OCCURRENCE))
+                && alarm.lastClaimedOccurrenceId.equals(state.getString(ORIGINAL_CLAIM));
+    }
 
-        CharSequence[] items = titles.toArray(new CharSequence[0]);
-        new android.app.AlertDialog.Builder(getContext())
-                .setTitle(getContext().getString(R.string.select_alarm_sound))
-                .setItems(items, (dialog, which) -> {
-                    mSelectedRingtoneTitle = titles.get(which);
-                    mSelectedRingtoneUri = uris.get(which);
-                    mTvRingtoneName.setText(mSelectedRingtoneTitle);
-                })
-                .setNegativeButton(getContext().getString(R.string.cancel), null)
-                .show();
+    @Override
+    public void onRestoreInstanceState(Bundle state) {
+        super.onRestoreInstanceState(state);
+        applyRingtone(state.getString(RingtonePickerActivity.EXTRA_SELECTED_URI),
+                state.getString(RingtonePickerActivity.EXTRA_SELECTED_TITLE));
+        mLayoutCustomDays.setVisibility(mRgRepeat.getCheckedRadioButtonId() == R.id.rb_repeat_custom
+                ? View.VISIBLE : View.GONE);
+        updatePreview();
     }
 
     @Override

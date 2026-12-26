@@ -3,6 +3,7 @@ package com.edom.alarm;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import com.edom.alarm.core.scheduler.AlarmAudioGate;
 import com.edom.alarm.core.scheduler.AlarmCapabilityEvaluator;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
@@ -20,6 +21,7 @@ import java.time.ZoneId;
 
 /** Process-wide composition root for credential-protected alarm delivery dependencies. */
 public final class AlarmApplication extends Application {
+    private final AlarmAudioGate audioGate = new AlarmAudioGate();
     private AlarmScheduleStore alarmStore;
     private NextOccurrenceCalculator nextOccurrenceCalculator;
     private AlarmCapabilityEvaluator capabilityEvaluator;
@@ -52,6 +54,10 @@ public final class AlarmApplication extends Application {
             throw new IllegalStateException("AlarmApplication is not installed");
         }
         return (AlarmApplication) application;
+    }
+
+    public AlarmAudioGate audioGate() {
+        return audioGate;
     }
 
     public AlarmScheduleStore alarmStore() {

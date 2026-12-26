@@ -3,6 +3,7 @@ package com.edom.alarm.ui;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
@@ -43,6 +44,8 @@ public class MainActivity extends Activity {
     private TextView mNextAlarmTime;
     private TextView mNextAlarmDate;
     private AlarmListAdapter mAdapter;
+    private static final String EDITOR_STATE = "alarm_editor";
+    private AlarmEditDialog mEditor;
     private final List<AlarmListAdapter.AlarmItemModel> mAlarms = new ArrayList<>();
     private AlarmApplication mApplication;
     private AlarmScheduleStore mAlarmStore;
@@ -151,7 +154,7 @@ public class MainActivity extends Activity {
 
         // Add Alarm Button
         findViewById(R.id.btn_add_alarm).setOnClickListener(v -> {
-            new AlarmEditDialog(MainActivity.this, null, mSavedListener).show();
+            openEditor(null, null);
         });
 
         // Initialize Adapter & Listeners
@@ -180,7 +183,7 @@ public class MainActivity extends Activity {
         mAdapter.setOnAlarmClickListener(new AlarmListAdapter.OnAlarmClickListener() {
             @Override
             public void onClick(AlarmListAdapter.AlarmItemModel item) {
-                new AlarmEditDialog(MainActivity.this, item, mSavedListener).show();
+                openEditor(item, null);
             }
 
             @Override
@@ -201,7 +204,7 @@ public class MainActivity extends Activity {
                                         .show();
                             } else if (which == 1) {
                                 // Edit Alarm
-                                new AlarmEditDialog(MainActivity.this, item, mSavedListener).show();
+                                openEditor(item, null);
                             } else if (which == 2) {
                                 // Delete Alarm
                                 new AlertDialog.Builder(MainActivity.this)
@@ -229,7 +232,62 @@ public class MainActivity extends Activity {
         loadAlarms();
         mProtectionPresenter.present(report);
         mProtectionPresenter.presentPendingMissedOutcomes();
+        if (savedInstanceState != null && savedInstanceState.containsKey(EDITOR_STATE)) {
+            restoreEditor(savedInstanceState.getBundle(EDITOR_STATE));
+        }
         HolidaySyncManager.checkAndSyncAuto(this, this::onHolidayRulesUpdated);
+    }
+
+    private void openEditor(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
+        if (mEditor != null && mEditor.isShowing()) return;
+        AlarmEditDialog editor = new AlarmEditDialog(this, item, mSavedListener);
+        mEditor = editor;
+        editor.setOwnerActivity(this);
+        editor.setOnDismissListener(dialog -> {
+            if (mEditor == editor) mEditor = null;
+        });
+        editor.show();
+        if (draft != null) editor.onRestoreInstanceState(draft);
+    }
+
+    private void restoreEditor(Bundle draft) {
+        long id = draft.getLong(AlarmEditDialog.ORIGINAL_ID, -1L);
+        if (id < 0L) {
+            openEditor(null, draft);
+            return;
+        }
+        for (AlarmListAdapter.AlarmItemModel item : mAlarms) {
+            if (item.id == id && AlarmEditDialog.sameOccurrence(draft, item.original)) {
+                openEditor(item, draft);
+                return;
+            }
+        }
+        // A ring or snooze while the picker was open may have replaced the original.
+        Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (mEditor != null && mEditor.isShowing()) {
+            out.putBundle(EDITOR_STATE, mEditor.onSaveInstanceState());
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == RingtonePickerActivity.PICK_SOUND && resultCode == RESULT_OK
+                && data != null && mEditor != null && mEditor.isShowing()) {
+            mEditor.applyRingtone(data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_URI),
+                    data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_TITLE));
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (mEditor != null) mEditor.dismiss();
+        super.onDestroy();
     }
 
     @Override

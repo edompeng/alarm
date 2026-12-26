@@ -207,4 +207,12 @@
     <string name="registration_not_saved">闹钟已保存，但系统未能安排响铃。请查看首页提示。</string>
     <string name="edit_disabled">当前闹钟已关闭，保存后仍保持关闭。</string>
     <string name="edit_skipped">选中的响铃日期已跳过，没有可用的响铃时间。</string>
+    <string name="ringtone_loading">正在读取设备闹钟铃声…</string>
+    <string name="ringtone_hint">选择铃声后可试听，最长 5 秒。</string>
+    <string name="ringtone_default_only">当前设备仅提供系统默认铃声。</string>
+    <string name="ringtone_missing">原铃声已不可用，可确认使用系统默认铃声或选择其他铃声。</string>
+    <string name="ringtone_preview">试听</string>
+    <string name="ringtone_stop">停止</string>
+    <string name="ringtone_preview_error">无法试听这段铃声，请尝试其他铃声。</string>
+    <string name="ringtone_busy">闹钟正在响铃，结束后可试听。</string>
 </resources>
