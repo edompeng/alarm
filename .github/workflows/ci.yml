@@ -238,6 +238,8 @@ jobs:
 
           支持法定工作日、按星期重复、跳过指定日期、快速小憩、锁屏响铃、铃声试听及自定义稍后提醒。安装后请检查首页的响铃权限提示。
 
+          点击首页版本号或进入「设置 → 版本与更新」，即可手动检查并下载后续正式版。校验通过后，在系统下载目录打开 APK 完成安装。
+
           当前 APK 只包含 Android 字节码和资源。保留 arm64-v8a、armeabi-v7a、x86_64 文件名以兼容旧下载链接，四个 APK 内容和签名一致，只需下载一个。
 
           [本次提交](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}) · [构建与测试](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})

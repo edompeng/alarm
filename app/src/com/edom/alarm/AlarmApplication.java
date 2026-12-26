@@ -16,12 +16,14 @@ import com.edom.alarm.core.scheduler.DefaultNextOccurrenceCalculator;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
 import com.edom.alarm.core.scheduler.NextOccurrenceCalculator;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
+import com.edom.alarm.ui.AppUpdates;
 import com.edom.alarm.ui.HolidaySyncManager;
 import java.time.ZoneId;
 
 /** Process-wide composition root for credential-protected alarm delivery dependencies. */
 public final class AlarmApplication extends Application {
     private final AlarmAudioGate audioGate = new AlarmAudioGate();
+    private AppUpdates appUpdates;
     private AlarmScheduleStore alarmStore;
     private NextOccurrenceCalculator nextOccurrenceCalculator;
     private AlarmCapabilityEvaluator capabilityEvaluator;
@@ -54,6 +56,11 @@ public final class AlarmApplication extends Application {
             throw new IllegalStateException("AlarmApplication is not installed");
         }
         return (AlarmApplication) application;
+    }
+
+    public AppUpdates appUpdates() {
+        if (appUpdates == null) appUpdates = new AppUpdates(this);
+        return appUpdates;
     }
 
     public AlarmAudioGate audioGate() {

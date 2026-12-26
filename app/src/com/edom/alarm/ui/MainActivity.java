@@ -137,9 +137,11 @@ public class MainActivity extends Activity {
 
         // Header Settings Button and Version
         TextView tvAppVersion = findViewById(R.id.tv_app_version);
-        if (tvAppVersion != null) {
-            tvAppVersion.setText(AppVersionUtils.getFormattedVersion(this));
-        }
+        String version = AppVersionUtils.getFormattedVersion(this);
+        tvAppVersion.setText(version);
+        View versionEntry = findViewById(R.id.app_version_entry);
+        versionEntry.setContentDescription(getString(R.string.updates_entry, getString(R.string.app_name), version));
+        versionEntry.setOnClickListener(v -> AppUpdateActivity.open(this));
 
         findViewById(R.id.btn_settings).setOnClickListener(v -> {
             new SettingsDialog(MainActivity.this, languageChanged -> {

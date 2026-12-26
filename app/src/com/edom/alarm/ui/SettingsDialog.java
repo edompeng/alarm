@@ -236,11 +236,11 @@ public class SettingsDialog extends AlarmDialog {
             layoutOem.setVisibility(View.GONE);
         }
 
-        // Version display
+        View.OnClickListener openUpdates = v -> AppUpdateActivity.open(mActivity);
+        findViewById(R.id.btn_updates).setOnClickListener(openUpdates);
         TextView tvSettingsVersion = findViewById(R.id.tv_settings_version);
-        if (tvSettingsVersion != null) {
-            tvSettingsVersion.setText(AppVersionUtils.getFormattedVersion(mActivity));
-        }
+        tvSettingsVersion.setText(AppVersionUtils.getFormattedVersion(mActivity));
+        tvSettingsVersion.setOnClickListener(openUpdates);
 
         // Buttons
         findViewById(R.id.btn_cancel_settings).setOnClickListener(v -> dismiss());

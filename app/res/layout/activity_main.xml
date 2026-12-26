@@ -11,7 +11,9 @@
             android:importantForAccessibility="no" android:src="@drawable/ic_alarm" />
         <LinearLayout
             android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:layout_marginStart="10dp" android:orientation="vertical">
+            android:id="@+id/app_version_entry" android:minHeight="48dp"
+            android:gravity="center_vertical" android:background="?android:attr/selectableItemBackground"
+            android:focusable="true" android:layout_marginStart="10dp" android:orientation="vertical">
             <TextView
                 style="@style/SectionHeading" android:layout_width="match_parent"
                 android:minHeight="30dp" android:maxLines="1" android:autoSizeTextType="uniform"
