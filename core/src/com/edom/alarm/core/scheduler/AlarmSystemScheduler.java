@@ -20,16 +20,13 @@ public final class AlarmSystemScheduler implements AlarmRegistrationGateway {
 
     private final Context context;
     private final AlarmManager alarmManager;
-    private final AlarmScheduleStore store;
     private final AlarmCapabilityEvaluator capabilityEvaluator;
 
     public AlarmSystemScheduler(
             Context context,
-            AlarmScheduleStore store,
             AlarmCapabilityEvaluator capabilityEvaluator) {
         this.context = context.getApplicationContext();
         this.alarmManager = context.getSystemService(AlarmManager.class);
-        this.store = store;
         this.capabilityEvaluator = capabilityEvaluator;
     }
 
@@ -52,8 +49,8 @@ public final class AlarmSystemScheduler implements AlarmRegistrationGateway {
         }
 
         try {
-            // Durable occurrence identity must exist before AlarmManager can deliver it.
-            store.save(alarm);
+            // Callers persist the occurrence before registration. Rewriting a snapshot
+            // here could overwrite a newer claim and forces a disk write per alarm.
             PendingIntent operation =
                     triggerPendingIntent(alarm, PendingIntent.FLAG_UPDATE_CURRENT);
             if (mode == RegistrationMode.EXACT_ALARM_CLOCK) {
@@ -118,7 +115,8 @@ public final class AlarmSystemScheduler implements AlarmRegistrationGateway {
         }
         long advanceAtMs = triggerAtMs - minutes * 60L * 1000L;
         if (advanceAtMs <= System.currentTimeMillis()) {
-            cancelAdvanceNotification(alarm.id);
+            // An already displayed reminder for this same occurrence is still valid.
+            cancelPendingAdvance(alarm.id);
             return;
         }
         PendingIntent operation = advancePendingIntent(
@@ -128,6 +126,11 @@ public final class AlarmSystemScheduler implements AlarmRegistrationGateway {
 
     @Override
     public void cancelAdvanceNotification(long alarmId) {
+        cancelPendingAdvance(alarmId);
+        AdvanceNotificationManager.cancelAdvanceNotification(context, alarmId);
+    }
+
+    private void cancelPendingAdvance(long alarmId) {
         if (alarmManager == null) {
             return;
         }

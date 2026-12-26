@@ -8,6 +8,7 @@ import android.widget.BaseAdapter;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +30,7 @@ public class AlarmListAdapter extends BaseAdapter {
         public List<String> skippedDates;
         /** Durable next trigger; 0 when the alarm has no scheduled occurrence. */
         public long nextTriggerAtMs;
+        StoredAlarm original;
 
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
                               int repeatMode, int daysBitmask, String label) {

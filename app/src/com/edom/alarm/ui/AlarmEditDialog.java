@@ -19,7 +19,7 @@ public class AlarmEditDialog extends Dialog {
 
     public interface OnAlarmSavedListener {
         void onAlarmSaved(AlarmListAdapter.AlarmItemModel item);
-        void onAlarmDeleted(long alarmId);
+        void onAlarmDeleted(AlarmListAdapter.AlarmItemModel item);
     }
 
     private final AlarmListAdapter.AlarmItemModel mExistingItem;
@@ -95,10 +95,16 @@ public class AlarmEditDialog extends Dialog {
 
             mBtnDelete.setVisibility(View.VISIBLE);
             mBtnDelete.setOnClickListener(v -> {
-                if (mListener != null) {
-                    mListener.onAlarmDeleted(mExistingItem.id);
-                }
-                dismiss();
+                new android.app.AlertDialog.Builder(getContext())
+                        .setTitle(R.string.delete_alarm)
+                        .setMessage(R.string.delete_alarm_confirm)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.delete, (dialog, which) -> {
+                            if (mListener != null) {
+                                mListener.onAlarmDeleted(mExistingItem);
+                            }
+                            dismiss();
+                        }).show();
             });
         } else {
             tvTitle.setText(R.string.add_alarm_title);
@@ -179,6 +185,7 @@ public class AlarmEditDialog extends Dialog {
     }
 
     private void saveAlarm() {
+        mTpTime.clearFocus();
         int hour = mTpTime.getHour();
         int minute = mTpTime.getMinute();
         String label = mEtLabel.getText().toString().trim();
@@ -196,7 +203,9 @@ public class AlarmEditDialog extends Dialog {
             repeatMode = 1;
             daysBitmask = getDaysBitmask();
             if (daysBitmask == 0) {
-                repeatMode = 0; // Fallback to once if no days toggled
+                android.widget.Toast.makeText(getContext(), R.string.choose_repeat_days,
+                        android.widget.Toast.LENGTH_SHORT).show();
+                return;
             }
         } else {
             repeatMode = 0; // Ring once
@@ -208,13 +217,17 @@ public class AlarmEditDialog extends Dialog {
 
         AlarmListAdapter.AlarmItemModel item = new AlarmListAdapter.AlarmItemModel(
                 id, hour, minute, isEnabled, repeatMode, daysBitmask, label,
-                mExistingItem != null && mExistingItem.isQuickNap,
+                // Choosing a clock time or repeat pattern converts a duration into
+                // a regular alarm. Label/sound-only edits preserve nap seconds.
+                mExistingItem != null && mExistingItem.isQuickNap && repeatMode == 0
+                        && hour == mExistingItem.hour && minute == mExistingItem.minute,
                 mSelectedRingtoneUri,
                 mSelectedRingtoneTitle,
                 mSwVibrate.isChecked(),
                 mExistingItem != null ? mExistingItem.skippedDates : new java.util.ArrayList<>()
         );
 
+        item.original = mExistingItem == null ? null : mExistingItem.original;
         if (mListener != null) {
             mListener.onAlarmSaved(item);
         }

@@ -35,7 +35,7 @@ public final class AlarmApplication extends Application {
         nextOccurrenceCalculator = new DefaultNextOccurrenceCalculator(
                 date -> HolidaySyncManager.isStatutoryWorkday(this, date.toString()));
         capabilityEvaluator = new AlarmCapabilityEvaluator(this);
-        registrationGateway = new AlarmSystemScheduler(this, alarmStore, capabilityEvaluator);
+        registrationGateway = new AlarmSystemScheduler(this, capabilityEvaluator);
         reconciler = new AlarmScheduleReconciler(
                 alarmStore,
                 nextOccurrenceCalculator,

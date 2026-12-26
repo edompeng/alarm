@@ -101,11 +101,10 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     /**
      * Replaces the currently scheduled occurrence with a durable snooze occurrence.
      *
-     * <p>The active service validates the command's occurrence before entering this store
-     * boundary. The persisted record may already contain the following recurring occurrence, so
-     * this mutation intentionally keys by alarm ID and serializes with claim/reconcile writes.
+     * <p>The record may already point at the next recurring occurrence, or the user
+     * may have edited the schedule while ringing. Validate the claim under the lock.
      */
-    StoredAlarm createSnoozedOccurrence(long alarmId, long nowMs) {
+    StoredAlarm createSnoozedOccurrence(long alarmId, String occurrenceId, long nowMs) {
         synchronized (PREFERENCES_LOCK) {
             AlarmDocument document = readAlarmDocument();
             persistUpgradeIfNeeded(document);
@@ -113,6 +112,9 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 StoredAlarm alarm = document.alarms.get(i);
                 if (alarm.id != alarmId) {
                     continue;
+                }
+                if (!AlarmDeliveryPolicy.ownsClaim(alarm, occurrenceId)) {
+                    return null;
                 }
                 try {
                     JSONObject persisted = document.json.getJSONObject(i);
@@ -126,8 +128,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                             "snooze_max_count",
                             "snoozeMaxCount",
                             DEFAULT_SNOOZE_MAX_COUNT);
-                    int currentCount = readSnoozeSetting(
-                            persisted, "snooze_count", "snoozeCount", 0);
+                    int currentCount = alarm.snoozeCount;
                     if (intervalMinutes < 1 || intervalMinutes > 60
                             || maximumCount < -1 || (maximumCount >= 0
                             && currentCount >= maximumCount)) {
@@ -137,10 +138,8 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                     long triggerAtMs = Math.addExact(
                             nowMs, Math.multiplyExact(intervalMinutes, 60L * 1000L));
                     StoredAlarm snoozed = AlarmDeliveryPolicy.createNextOccurrence(
-                            alarm.withEnabled(true), triggerAtMs);
+                            alarm.withEnabled(true), triggerAtMs).withSnoozeCount(currentCount + 1);
                     JSONObject updatedJson = encodeAlarm(snoozed, persisted);
-                    updatedJson.put("snooze_count", currentCount + 1);
-                    updatedJson.remove("snoozeCount");
                     commitJson(ALARMS_KEY, replaceAlarmAt(document.json, i, updatedJson));
                     return decodeAlarm(updatedJson);
                 } catch (JSONException | ArithmeticException exception) {
@@ -151,18 +150,13 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         }
     }
 
-    /** Applies the completed-occurrence lifecycle and resets its per-ring snooze counter. */
-    void completeRingingOccurrence(long alarmId) {
-        completeRingingOccurrence(alarmId, false);
-    }
-
     /**
      * Applies the completed-occurrence lifecycle and resets its per-ring snooze counter.
      *
      * @param deleteExpired when true a finished one-time alarm is removed instead of being
      *                      kept as a disabled record (Quick Naps are always removed).
      */
-    void completeRingingOccurrence(long alarmId, boolean deleteExpired) {
+    void completeRingingOccurrence(long alarmId, String occurrenceId, boolean deleteExpired) {
         synchronized (PREFERENCES_LOCK) {
             AlarmDocument document = readAlarmDocument();
             persistUpgradeIfNeeded(document);
@@ -170,6 +164,9 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 StoredAlarm alarm = document.alarms.get(i);
                 if (alarm.id != alarmId) {
                     continue;
+                }
+                if (!AlarmDeliveryPolicy.ownsClaim(alarm, occurrenceId)) {
+                    return;
                 }
                 if (alarm.quickNap || (deleteExpired && alarm.repeatMode == 0)) {
                     RemovalResult result = removeAlarm(document.json, alarmId);
@@ -180,11 +177,10 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 }
                 try {
                     JSONObject persisted = document.json.getJSONObject(i);
-                    persisted.put("snooze_count", 0);
-                    persisted.remove("snoozeCount");
                     StoredAlarm completed = alarm.repeatMode == 0
                             ? alarm.withEnabled(false) : alarm;
-                    JSONObject updatedJson = encodeAlarm(completed, persisted);
+                    JSONObject updatedJson = encodeAlarm(
+                            completed.withSnoozeCount(0).withClaimedOccurrence(""), persisted);
                     commitJson(ALARMS_KEY, replaceAlarmAt(document.json, i, updatedJson));
                     return;
                 } catch (JSONException exception) {
@@ -372,7 +368,8 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 json.optString("occurrence_id", ""),
                 json.optString("last_claimed_occurrence_id", ""),
                 parseMissedState(json.optString("missed_state", MissedState.NONE.name())),
-                json.toString());
+                json.toString()).withSnoozeCount(
+                        json.optInt("snooze_count", json.optInt("snoozeCount", 0)));
     }
 
     private static void validateAlarmFields(int hour, int minute, int repeatMode) {
@@ -508,6 +505,8 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             json.put("occurrence_id", alarm.occurrenceId);
             json.put("last_claimed_occurrence_id", alarm.lastClaimedOccurrenceId);
             json.put("missed_state", alarm.missedState.name());
+            json.put("snooze_count", alarm.snoozeCount);
+            json.remove("snoozeCount");
             return json;
         } catch (JSONException exception) {
             throw new IllegalArgumentException("Invalid alarm source JSON", exception);

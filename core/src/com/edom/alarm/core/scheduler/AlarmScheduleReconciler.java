@@ -75,17 +75,29 @@ public final class AlarmScheduleReconciler {
                     continue;
                 }
 
-                if (alarm.nextTriggerAtMs <= nowMs || alarm.occurrenceId.isEmpty()) {
+                if (alarm.nextTriggerAtMs <= nowMs || alarm.occurrenceId.isEmpty()
+                        || needsCalendarRefresh(alarm, reason)) {
                     long nextTrigger = calculator.calculateNextTriggerAtMs(
                             alarm, Instant.ofEpochMilli(nowMs), zoneSupplier.get());
                     if (nextTrigger <= nowMs) {
+                        registrationGateway.cancel(alarm.id);
+                        registrationGateway.cancelAdvanceNotification(alarm.id);
+                        if (alarm.repeatMode == 0 && !alarm.quickNap) {
+                            // A skipped single occurrence has no implicit second date.
+                            store.save(alarm.withEnabled(false));
+                            continue;
+                        }
                         Registration failed = failedRegistration(alarm, "No future occurrence");
                         entries.add(failed);
                         failedAlarmIds.add(alarm.id);
                         continue;
                     }
-                    alarm = AlarmDeliveryPolicy.createNextOccurrence(alarm, nextTrigger);
-                    store.save(alarm);
+                    if (alarm.nextTriggerAtMs != nextTrigger || alarm.occurrenceId.isEmpty()) {
+                        alarm = AlarmDeliveryPolicy.createNextOccurrence(alarm, nextTrigger)
+                                .withClaimedOccurrence(alarm.lastClaimedOccurrenceId);
+                        store.save(alarm);
+                        registrationGateway.cancelAdvanceNotification(alarm.id);
+                    }
                 }
 
                 Registration result = registrationGateway.schedule(alarm);
@@ -101,6 +113,19 @@ public final class AlarmScheduleReconciler {
             }
         }
         return new ReconcileReport(reason, true, entries, failedAlarmIds, nowMs);
+    }
+
+    private boolean needsCalendarRefresh(StoredAlarm alarm, ReconcileReason reason) {
+        // Naps and snoozes are duration-based. Reinterpreting them as local clock
+        // alarms would silently replace a pending snooze with tomorrow's ring.
+        if (alarm.quickNap || alarm.isSnoozed()) {
+            return false;
+        }
+        return reason == ReconcileReason.TIMEZONE_CHANGED
+                || reason == ReconcileReason.TIME_CHANGED
+                || (alarm.repeatMode == 2 && (reason == ReconcileReason.HOLIDAY_RULES_CHANGED
+                        || reason == ReconcileReason.PACKAGE_REPLACED
+                        || reason == ReconcileReason.APP_LAUNCH));
     }
 
     private StoredAlarm applyExpiredPolicy(StoredAlarm alarm, long nowMs) {
@@ -139,8 +164,10 @@ public final class AlarmScheduleReconciler {
             store.applyMissedTransition(outcome, exhausted, false);
             return exhausted;
         }
-        StoredAlarm advanced = AlarmDeliveryPolicy.createNextOccurrence(alarm, nextTrigger);
+        StoredAlarm advanced = AlarmDeliveryPolicy.createNextOccurrence(alarm, nextTrigger)
+                .withSnoozeCount(0);
         store.applyMissedTransition(outcome, advanced, false);
+        registrationGateway.cancelAdvanceNotification(alarm.id);
         return advanced;
     }
 

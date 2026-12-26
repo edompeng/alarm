@@ -39,13 +39,18 @@ public final class DefaultNextOccurrenceCalculator implements NextOccurrenceCalc
         int lastOffset = alarm.repeatMode == 0 ? 1 : MAX_SEARCH_DAYS;
         for (int offset = 0; offset <= lastOffset; offset++) {
             LocalDate candidateDate = startDate.plusDays(offset);
-            if (!matchesRecurrence(alarm, candidateDate)
-                    || alarm.skippedDates.contains(candidateDate.toString())) {
+            if (!matchesRecurrence(alarm, candidateDate)) {
                 continue;
             }
             ZonedDateTime candidate = ZonedDateTime.of(
                     LocalDateTime.of(candidateDate, alarmTime), zoneId);
             if (candidate.toInstant().isAfter(now)) {
+                if (alarm.skippedDates.contains(candidateDate.toString())) {
+                    if (alarm.repeatMode == 0) {
+                        return 0L;
+                    }
+                    continue;
+                }
                 return candidate.toInstant().toEpochMilli();
             }
         }

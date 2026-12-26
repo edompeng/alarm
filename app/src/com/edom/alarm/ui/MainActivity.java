@@ -24,10 +24,8 @@ import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
  * Main dashboard for Android Smart Alarm.
@@ -46,6 +44,7 @@ public class MainActivity extends Activity {
     private AlarmScheduleStore mAlarmStore;
     private AlarmProtectionPresenter mProtectionPresenter;
 
+    private boolean mFirstResume = true;
     private static final long COUNTDOWN_REFRESH_INTERVAL_MS = 30_000L;
     private final Handler mCountdownHandler = new Handler(Looper.getMainLooper());
     private final Runnable mCountdownRefresh = new Runnable() {
@@ -113,7 +112,7 @@ public class MainActivity extends Activity {
                     updateNapButtons();
                     rescheduleAllAdvanceNotifications();
                 }
-            }, this::reconcileAndPresent).show();
+            }, this::onHolidayRulesUpdated).show();
         });
 
         // Quick Nap Buttons
@@ -133,21 +132,20 @@ public class MainActivity extends Activity {
         mAdapter = new AlarmListAdapter(this);
         mAdapter.setOnAlarmToggleListener((item, isChecked) -> {
             if (!isChecked && item.isQuickNap) {
-                // Quick Nap toggled off: auto-destruct and remove from list and storage
-                cancelAlarmInSystem(item);
-                mAlarms.remove(item);
-                saveAlarms();
-                updateView();
+                if (!isCurrent(item)) {
+                    return;
+                }
+                removeAlarm(item.id);
                 Toast.makeText(this, R.string.toast_nap_cancelled, Toast.LENGTH_SHORT).show();
                 return;
             }
-
-            if (isChecked) {
-                scheduleAlarmInSystem(item);
-            } else {
-                cancelAlarmInSystem(item);
+            if (isChecked && item.repeatMode == 0) {
+                // Explicitly re-enabling a skipped one-shot starts a new cycle.
+                item.skippedDates.clear();
             }
-            saveAlarms();
+            if (!saveAlarm(item)) {
+                return;
+            }
             String formattedTime = String.format("%02d:%02d", item.hour, item.minute);
             int toastRes = isChecked ? R.string.toast_alarm_enabled : R.string.toast_alarm_disabled;
             Toast.makeText(this, getString(toastRes, formattedTime), Toast.LENGTH_SHORT).show();
@@ -183,7 +181,7 @@ public class MainActivity extends Activity {
                                 new AlertDialog.Builder(MainActivity.this)
                                         .setTitle(getString(R.string.delete_alarm))
                                         .setMessage(R.string.delete_alarm_confirm)
-                                        .setPositiveButton(getString(R.string.confirm), (d, w) -> deleteAlarmById(item.id))
+                                        .setPositiveButton(getString(R.string.confirm), (d, w) -> deleteAlarm(item))
                                         .setNegativeButton(getString(R.string.cancel), null)
                                         .show();
                             }
@@ -201,22 +199,23 @@ public class MainActivity extends Activity {
 
         loadNapPresets();
         updateNapButtons();
-        loadAlarms();
         ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_LAUNCH);
         loadAlarms();
         mProtectionPresenter.present(report);
         mProtectionPresenter.presentPendingMissedOutcomes();
-        HolidaySyncManager.checkAndSyncAuto(this, this::reconcileAndPresent);
+        HolidaySyncManager.checkAndSyncAuto(this, this::onHolidayRulesUpdated);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (mApplication != null && mProtectionPresenter != null) {
+        if (mFirstResume) {
+            mFirstResume = false;
+        } else {
             reconcileAndPresent();
         }
         mCountdownHandler.removeCallbacks(mCountdownRefresh);
-        mCountdownHandler.post(mCountdownRefresh);
+        mCountdownHandler.postDelayed(mCountdownRefresh, COUNTDOWN_REFRESH_INTERVAL_MS);
     }
 
     @Override
@@ -321,42 +320,24 @@ public class MainActivity extends Activity {
                 new ArrayList<>()
         );
 
-        mAlarms.add(napItem);
-        sortAlarms();
-        saveAlarms();
-        StoredAlarm persistedNap = mAlarmStore.findById(napItem.id);
-        if (persistedNap != null) {
-            mAlarmStore.save(persistedNap.withOccurrence(cal.getTimeInMillis(), 1L));
+        StoredAlarm nap = toStoredAlarm(napItem, null).withOccurrence(cal.getTimeInMillis(), 1L);
+        mAlarmStore.save(nap);
+        reconcileAndPresent();
+        for (int index = 0; index < mAlarms.size(); index++) {
+            if (mAlarms.get(index).id == nap.id) {
+                mAlarmListView.setSelection(index);
+                break;
+            }
         }
-        scheduleAlarmInSystem(napItem);
-        updateView();
-
-        int napIndex = mAlarms.indexOf(napItem);
-        if (napIndex >= 0) {
-            mAlarmListView.setSelection(napIndex);
-        }
-
         Toast.makeText(this, getString(R.string.toast_nap_scheduled, String.format("%02d:%02d", hour, minute)), Toast.LENGTH_SHORT).show();
     }
 
     private final AlarmEditDialog.OnAlarmSavedListener mSavedListener = new AlarmEditDialog.OnAlarmSavedListener() {
         @Override
         public void onAlarmSaved(AlarmListAdapter.AlarmItemModel item) {
-            boolean isNew = true;
-            for (int i = 0; i < mAlarms.size(); i++) {
-                if (mAlarms.get(i).id == item.id) {
-                    mAlarms.set(i, item);
-                    isNew = false;
-                    break;
-                }
+            if (!saveAlarm(item)) {
+                return;
             }
-            if (isNew) {
-                mAlarms.add(item);
-            }
-            sortAlarms();
-            saveAlarms();
-            scheduleAlarmInSystem(item);
-            updateView();
 
             // Report the schedule that was actually persisted (holidays, repeat mode,
             // and skip dates included) instead of a hand-rolled next-day estimate.
@@ -375,22 +356,16 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public void onAlarmDeleted(long alarmId) {
-            deleteAlarmById(alarmId);
+        public void onAlarmDeleted(AlarmListAdapter.AlarmItemModel item) {
+            deleteAlarm(item);
         }
     };
 
-    private void deleteAlarmById(long alarmId) {
-        for (int i = 0; i < mAlarms.size(); i++) {
-            AlarmListAdapter.AlarmItemModel item = mAlarms.get(i);
-            if (item.id == alarmId) {
-                cancelAlarmInSystem(item);
-                mAlarms.remove(i);
-                break;
-            }
+    private void deleteAlarm(AlarmListAdapter.AlarmItemModel item) {
+        if (!isCurrent(item)) {
+            return;
         }
-        saveAlarms();
-        updateView();
+        removeAlarm(item.id);
         Toast.makeText(this, R.string.toast_delete_success, Toast.LENGTH_SHORT).show();
     }
 
@@ -407,26 +382,23 @@ public class MainActivity extends Activity {
                 break;
             }
         }
-        if (target == null) {
+        if (target == null || !isCurrent(target)) {
             return;
         }
         target.skippedDates = new ArrayList<>(skippedDates);
         if (!hasFutureRing
                 && (target.isQuickNap || ExpiredAlarmPolicy.shouldDeleteExpired(this))) {
             // Nothing can ring anymore: honor the "delete expired alarms" policy.
-            cancelAlarmInSystem(target);
-            mAlarms.remove(target);
-            saveAlarms();
-            updateView();
+            removeAlarm(target.id);
             Toast.makeText(this, R.string.toast_alarm_deleted_no_dates, Toast.LENGTH_SHORT).show();
             return;
         }
         if (!hasFutureRing) {
             target.isEnabled = false;
         }
-        saveAlarms();
-        scheduleAlarmInSystem(target);
-        updateView();
+        if (!saveAlarm(target)) {
+            return;
+        }
         Toast.makeText(this,
                 hasFutureRing ? R.string.toast_skips_saved : R.string.toast_alarm_disabled_no_dates,
                 Toast.LENGTH_SHORT).show();
@@ -441,17 +413,39 @@ public class MainActivity extends Activity {
         updateView();
     }
 
-    private void saveAlarms() {
-        Set<Long> retainedIds = new HashSet<>();
-        for (AlarmListAdapter.AlarmItemModel item : mAlarms) {
-            retainedIds.add(item.id);
-            mAlarmStore.save(toStoredAlarm(item, mAlarmStore.findById(item.id)));
+    private void removeAlarm(long id) {
+        mAlarmStore.delete(id);
+        cancelAlarmInSystem(id);
+        reconcileAndPresent();
+    }
+
+    private boolean isCurrent(AlarmListAdapter.AlarmItemModel item) {
+        StoredAlarm existing = mAlarmStore.findById(item.id);
+        StoredAlarm original = item.original;
+        boolean current = original == null ? existing == null : existing != null
+                && existing.enabled == original.enabled
+                && existing.occurrenceId.equals(original.occurrenceId)
+                && existing.lastClaimedOccurrenceId.equals(original.lastClaimedOccurrenceId);
+        if (!current) {
+            // The alarm may have rung, been snoozed, or been removed while editing.
+            loadAlarms();
+            Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+            return false;
         }
-        for (StoredAlarm existing : mAlarmStore.loadAll()) {
-            if (!retainedIds.contains(existing.id)) {
-                mAlarmStore.delete(existing.id);
-            }
+        return true;
+    }
+
+    private boolean saveAlarm(AlarmListAdapter.AlarmItemModel item) {
+        if (!isCurrent(item)) {
+            return false;
         }
+        StoredAlarm updated = toStoredAlarm(item, item.original);
+        mAlarmStore.save(updated);
+        if (!updated.enabled || updated.occurrenceId.isEmpty()) {
+            cancelAlarmInSystem(updated.id);
+        }
+        reconcileAndPresent();
+        return true;
     }
 
     private void sortAlarms() {
@@ -473,18 +467,17 @@ public class MainActivity extends Activity {
         reconcileAndPresent();
     }
 
-    private void scheduleAlarmInSystem(AlarmListAdapter.AlarmItemModel item) {
-        if (!item.isEnabled) {
-            cancelAlarmInSystem(item);
-            return;
-        }
-        mAlarmStore.save(toStoredAlarm(item, mAlarmStore.findById(item.id)));
-        reconcileAndPresent();
+    private void cancelAlarmInSystem(long id) {
+        mApplication.registrationGateway().cancel(id);
+        mApplication.registrationGateway().cancelAdvanceNotification(id);
     }
 
-    private void cancelAlarmInSystem(AlarmListAdapter.AlarmItemModel item) {
-        mApplication.registrationGateway().cancel(item.id);
-        mApplication.registrationGateway().cancelAdvanceNotification(item.id);
+    private void onHolidayRulesUpdated() {
+        ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED);
+        if (!isFinishing() && !isDestroyed()) {
+            loadAlarms();
+            mProtectionPresenter.present(report);
+        }
     }
 
     private void reconcileAndPresent() {
@@ -498,6 +491,7 @@ public class MainActivity extends Activity {
                 alarm.id, alarm.hour, alarm.minute, alarm.enabled, alarm.repeatMode,
                 alarm.daysBitmask, alarm.label, alarm.quickNap, alarm.ringtoneUri,
                 alarm.ringtoneTitle, alarm.vibrateEnabled, new ArrayList<>(alarm.skippedDates));
+        item.original = alarm;
         item.nextTriggerAtMs = alarm.nextTriggerAtMs;
         return item;
     }
@@ -530,6 +524,7 @@ public class MainActivity extends Activity {
                 scheduleChanged ? "" : existing.occurrenceId,
                 scheduleChanged ? "" : existing.lastClaimedOccurrenceId,
                 existing == null ? MissedState.NONE : existing.missedState,
-                existing == null ? "" : existing.sourceJson);
+                existing == null ? "" : existing.sourceJson)
+                .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount);
     }
 }

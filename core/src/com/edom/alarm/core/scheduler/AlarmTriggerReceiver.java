@@ -92,7 +92,6 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
             return;
         }
         application.registrationGateway().cancelAdvanceNotification(alarmId);
-        AdvanceNotificationManager.cancelAdvanceNotification(application, alarmId);
         transitionClaimedOccurrence(application, claimed);
         try {
             application.serviceHandoff().start(claimed);
@@ -134,7 +133,6 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         if (!isCurrentOccurrence(alarm, occurrenceId, triggerAtMs)) {
             return;
         }
-        AdvanceNotificationManager.cancelAdvanceNotification(application, alarmId);
         application.registrationGateway().cancelAdvanceNotification(alarmId);
         if (alarm.repeatMode == 0) {
             application.registrationGateway().cancel(alarmId);
@@ -170,7 +168,8 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
             application.registrationGateway().cancel(alarm.id);
             return;
         }
-        StoredAlarm next = AlarmDeliveryPolicy.createNextOccurrence(alarm, nextTriggerAtMs);
+        StoredAlarm next = AlarmDeliveryPolicy.createNextOccurrence(alarm, nextTriggerAtMs)
+                .withClaimedOccurrence(alarm.lastClaimedOccurrenceId);
         application.alarmStore().save(next);
         Registration registration = application.registrationGateway().schedule(next);
         if (registration.isRegistered()) {

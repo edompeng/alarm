@@ -110,6 +110,13 @@ public final class NextOccurrenceCalculatorTest {
 
     AlarmDeliveryTestSupport.assertEquals(
         0L, trigger, "a skipped one-shot occurrence is not replaced by another date");
+    AlarmDeliveryTestSupport.assertEquals(
+        0L, calculator.calculateNextTriggerAtMs(oneShot, Instant.parse("2026-06-08T07:00:00Z"), UTC),
+        "skipping today's future one-shot must not silently schedule tomorrow");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-06-09T09:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(oneShot, Instant.parse("2026-06-08T09:00:00Z"), UTC),
+        "a past skip does not block the next one-shot");
   }
 
   private static void resolvesOneShotToTomorrowWhenTodayHasPassed() {

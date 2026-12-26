@@ -160,4 +160,6 @@
     <string name="ring_in_days_hours_minutes">%1$d d %2$d h %3$d min</string>
     <string name="app_version_default">1.0.0</string>
     <string name="about_version">v%1$s</string>
+    <string name="alarm_changed_retry">This alarm has changed. Check the list and try again.</string>
+    <string name="choose_repeat_days">Select at least one day to repeat.</string>
 </resources>

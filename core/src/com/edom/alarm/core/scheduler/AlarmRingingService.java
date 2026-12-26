@@ -66,11 +66,12 @@ public final class AlarmRingingService extends Service {
         if (ACTION_STOP.equals(intent.getAction()) || ACTION_DISMISS.equals(intent.getAction())
                 || ACTION_SNOOZE.equals(intent.getAction())) {
             if (isActiveCommand(intent)) {
-                if (ACTION_SNOOZE.equals(intent.getAction()) && !scheduleSnooze(activeAlarmId)) {
+                if (ACTION_SNOOZE.equals(intent.getAction())
+                        && !scheduleSnooze(activeAlarmId, activeOccurrenceId)) {
                     return START_NOT_STICKY;
                 }
                 if (ACTION_DISMISS.equals(intent.getAction())) {
-                    completeActiveOccurrence(activeAlarmId);
+                    completeActiveOccurrence(activeAlarmId, activeOccurrenceId);
                 }
                 stopSelf();
             } else if (handleClaimedOccurrenceCommand(intent)) {
@@ -286,7 +287,7 @@ public final class AlarmRingingService extends Service {
                 && activeOccurrenceId.equals(intent.getStringExtra(EXTRA_OCCURRENCE_ID));
     }
 
-    private boolean scheduleSnooze(long alarmId) {
+    private boolean scheduleSnooze(long alarmId, String occurrenceId) {
         AlarmApplication application = AlarmApplication.from(this);
         if (!(application.alarmStore() instanceof SharedPreferencesAlarmScheduleStore)) {
             Log.e(TAG, "Alarm store does not support an atomic snooze transition");
@@ -294,13 +295,18 @@ public final class AlarmRingingService extends Service {
         }
         SharedPreferencesAlarmScheduleStore store =
                 (SharedPreferencesAlarmScheduleStore) application.alarmStore();
-        StoredAlarm snoozed = store.createSnoozedOccurrence(alarmId, System.currentTimeMillis());
+        StoredAlarm claimed = store.findById(alarmId);
+        if (!AlarmDeliveryPolicy.ownsClaim(claimed, occurrenceId)) {
+            return false;
+        }
+        StoredAlarm snoozed = store.createSnoozedOccurrence(
+                alarmId, occurrenceId, System.currentTimeMillis());
         if (snoozed == null) {
             Log.i(TAG, "Snooze rejected for alarm " + alarmId);
             return false;
         }
-        application.registrationGateway().cancelAdvanceNotification(alarmId);
-        Registration registration = application.registrationGateway().schedule(snoozed);
+        Registration registration = AlarmDeliveryPolicy.registerSnooze(
+                store, application.registrationGateway(), claimed, snoozed, System.currentTimeMillis());
         if (!registration.isRegistered()) {
             Log.e(TAG, "Failed to register snooze for alarm " + alarmId
                     + ": " + registration.failureMessage);
@@ -309,17 +315,20 @@ public final class AlarmRingingService extends Service {
         return true;
     }
 
-    private void completeActiveOccurrence(long alarmId) {
+    private void completeActiveOccurrence(long alarmId, String occurrenceId) {
         AlarmApplication application = AlarmApplication.from(this);
         boolean deleteExpired = ExpiredAlarmPolicy.shouldDeleteExpired(this);
         if (application.alarmStore() instanceof SharedPreferencesAlarmScheduleStore) {
             ((SharedPreferencesAlarmScheduleStore) application.alarmStore())
-                    .completeRingingOccurrence(alarmId, deleteExpired);
+                    .completeRingingOccurrence(alarmId, occurrenceId, deleteExpired);
         } else {
             StoredAlarm alarm = application.alarmStore().findById(alarmId);
-            if (alarm != null && (alarm.quickNap || (deleteExpired && alarm.repeatMode == 0))) {
+            if (!AlarmDeliveryPolicy.ownsClaim(alarm, occurrenceId)) {
+                return;
+            }
+            if (alarm.quickNap || (deleteExpired && alarm.repeatMode == 0)) {
                 application.alarmStore().delete(alarmId);
-            } else if (alarm != null && alarm.repeatMode == 0) {
+            } else if (alarm.repeatMode == 0) {
                 application.alarmStore().save(alarm.withEnabled(false));
             }
         }
@@ -341,14 +350,17 @@ public final class AlarmRingingService extends Service {
             return false;
         }
         StoredAlarm alarm = AlarmApplication.from(this).alarmStore().findById(alarmId);
-        if (alarm == null || !occurrenceId.equals(alarm.lastClaimedOccurrenceId)) {
+        if (!AlarmDeliveryPolicy.ownsClaim(alarm, occurrenceId)) {
             return false;
         }
-        cancelRingingNotification(alarmId);
         if (ACTION_SNOOZE.equals(intent.getAction())) {
-            return scheduleSnooze(alarmId);
+            if (!scheduleSnooze(alarmId, occurrenceId)) {
+                return false;
+            }
+        } else {
+            completeActiveOccurrence(alarmId, occurrenceId);
         }
-        completeActiveOccurrence(alarmId);
+        cancelRingingNotification(alarmId);
         return true;
     }
 
@@ -364,7 +376,7 @@ public final class AlarmRingingService extends Service {
             if (sessionToken != activeSessionToken || activeAlarmId < 0L) {
                 return;
             }
-            completeActiveOccurrence(activeAlarmId);
+            completeActiveOccurrence(activeAlarmId, activeOccurrenceId);
             stopSelf();
         };
         mainHandler.postDelayed(timeoutAction, SAFETY_TIMEOUT_MS);
@@ -432,7 +444,7 @@ public final class AlarmRingingService extends Service {
                     return;
                 }
                 Log.i(TAG, "Power button pressed; dismissing alarm " + alarmId);
-                completeActiveOccurrence(alarmId);
+                completeActiveOccurrence(alarmId, activeOccurrenceId);
                 stopSelf();
             }
         };

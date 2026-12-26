@@ -55,6 +55,75 @@ public final class AlarmReconciliationPolicyTest {
         AlarmDeliveryTestSupport.assertEquals(1L, second.entries.size(),
                 "report has one entry for every remaining enabled alarm");
         deletesExpiredAlarmsWhenConfigured();
+        refreshesClockSchedulesWithoutMovingTimers();
+        handlesSkippedOneShotWithoutAMissedOutcome();
+        restoresClaimIfSnoozeRegistrationFails();
+    }
+
+    private static void restoresClaimIfSnoozeRegistrationFails() {
+        FakeStore store = new FakeStore();
+        FakeGateway gateway = new FakeGateway();
+        gateway.failAlarmId = 7L;
+        StoredAlarm claimed = alarm(7L, 1, 90_000L, "tomorrow")
+                .withClaimedOccurrence("today").withSnoozeCount(1);
+        StoredAlarm snoozed = claimed.withOccurrence(5_000L, 2L).withSnoozeCount(2);
+        store.save(snoozed);
+        Registration result = AlarmDeliveryPolicy.registerSnooze(
+                store, gateway, claimed, snoozed, 1_000L);
+        StoredAlarm restored = store.findById(7L);
+        AlarmDeliveryTestSupport.assertFalse(result.isRegistered(), "snooze failure is reported");
+        AlarmDeliveryTestSupport.assertEquals("tomorrow", restored.occurrenceId,
+                "failed snooze restores the next regular occurrence");
+        AlarmDeliveryTestSupport.assertEquals(1L, restored.snoozeCount, "failed snooze costs no try");
+        AlarmDeliveryTestSupport.assertTrue(AlarmDeliveryPolicy.ownsClaim(restored, "today"),
+                "dismiss remains usable after a failed snooze");
+        AlarmDeliveryTestSupport.assertEquals("tomorrow", gateway.identities.get(1),
+                "gateway retries the original date after a rejected replacement");
+    }
+
+    private static void refreshesClockSchedulesWithoutMovingTimers() {
+        FakeStore store = new FakeStore();
+        store.save(alarm(1L, 0, 2_000L, "once"));
+        store.save(alarm(2L, 1, 2_000L, "daily"));
+        store.save(alarm(3L, 2, 2_000L, "workday"));
+        store.save(alarm(4L, 2, 2_000L, "snooze").withSnoozeCount(1));
+        store.save(new StoredAlarm(5L, 8, 0, true, 0, 0, "Nap", true, null, "",
+                true, Collections.emptySet(), 2_000L, 1L, "nap", "", MissedState.NONE, ""));
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, (alarm, now, zone) -> 4_000L, gateway, () -> 1_000L, () -> ZoneId.of("UTC"));
+        reconciler.reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED);
+        AlarmDeliveryTestSupport.assertEquals(4_000L, store.findById(3L).nextTriggerAtMs,
+                "calendar sync replaces an already scheduled statutory alarm");
+        AlarmDeliveryTestSupport.assertEquals("daily", store.findById(2L).occurrenceId,
+                "non-statutory alarm is unaffected by calendar sync");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(3L), gateway.cancelledReminders,
+                "only the changed workday loses its visible and pending advance reminder");
+        String workdayId = store.findById(3L).occurrenceId;
+        reconciler.reconcile(ReconcileReason.TIMEZONE_CHANGED);
+        AlarmDeliveryTestSupport.assertEquals(4_000L, store.findById(1L).nextTriggerAtMs,
+                "one-shot is recalculated in the new zone");
+        AlarmDeliveryTestSupport.assertEquals(4_000L, store.findById(2L).nextTriggerAtMs,
+                "recurring alarm is recalculated in the new zone");
+        AlarmDeliveryTestSupport.assertEquals(workdayId, store.findById(3L).occurrenceId,
+                "unchanged dates retain the same identity");
+        AlarmDeliveryTestSupport.assertEquals("snooze", store.findById(4L).occurrenceId,
+                "calendar changes do not replace an active snooze");
+        AlarmDeliveryTestSupport.assertEquals("nap", store.findById(5L).occurrenceId,
+                "a nap is a duration, independent of the clock zone");
+    }
+
+    private static void handlesSkippedOneShotWithoutAMissedOutcome() {
+        FakeStore store = new FakeStore();
+        store.save(alarm(6L, 0, 0L, ""));
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, (alarm, now, zone) -> 0L, new FakeGateway(), () -> 1_000L,
+                () -> ZoneId.of("UTC"), alarm -> true);
+        ReconcileReport report = reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertFalse(store.findById(6L).enabled,
+                "a skipped one-shot is kept disabled");
+        AlarmDeliveryTestSupport.assertTrue(store.outcomes.isEmpty() && report.entries.isEmpty(),
+                "skips are neither registration failures nor missed alarms");
     }
 
     /** With "delete expired alarms" enabled the record is removed after being recorded. */
@@ -85,6 +154,7 @@ public final class AlarmReconciliationPolicyTest {
 
     private static final class FakeGateway implements AlarmRegistrationGateway {
         private long failAlarmId = -1L;
+        private final List<Long> cancelledReminders = new ArrayList<>();
         private final List<String> identities = new ArrayList<>();
 
         @Override
@@ -105,7 +175,9 @@ public final class AlarmReconciliationPolicyTest {
         public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
 
         @Override
-        public void cancelAdvanceNotification(long alarmId) {}
+        public void cancelAdvanceNotification(long alarmId) {
+            cancelledReminders.add(alarmId);
+        }
     }
 
     private static final class FakeStore implements AlarmScheduleStore {

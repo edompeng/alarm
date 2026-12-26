@@ -112,6 +112,26 @@ public final class AlarmDeliveryPolicy {
                 ClaimResult.CLAIMED, alarm.withClaimedOccurrence(payloadOccurrenceId));
     }
 
+    public static boolean ownsClaim(StoredAlarm alarm, String occurrenceId) {
+        return alarm != null && occurrenceId != null && !occurrenceId.isEmpty()
+                && occurrenceId.equals(alarm.lastClaimedOccurrenceId);
+    }
+
+    /** A failed replacement must not leave an unregistered snooze in durable state. */
+    static Registration registerSnooze(AlarmScheduleStore store, AlarmRegistrationGateway gateway,
+            StoredAlarm claimed, StoredAlarm snoozed, long nowMs) {
+        gateway.cancelAdvanceNotification(claimed.id);
+        Registration result = gateway.schedule(snoozed);
+        if (!result.isRegistered()) {
+            store.save(claimed);
+            if (claimed.enabled && claimed.nextTriggerAtMs > nowMs
+                    && gateway.schedule(claimed).isRegistered()) {
+                gateway.scheduleAdvanceNotification(claimed, claimed.nextTriggerAtMs);
+            }
+        }
+        return result;
+    }
+
     public static ExpirationDecision expireOccurrence(StoredAlarm alarm, long nowMs) {
         if (alarm == null || alarm.nextTriggerAtMs <= 0L || alarm.nextTriggerAtMs > nowMs) {
             return new ExpirationDecision(ExpirationAction.NONE, MissedState.NONE);

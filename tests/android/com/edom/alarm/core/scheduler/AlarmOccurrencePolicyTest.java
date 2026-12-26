@@ -67,6 +67,17 @@ public final class AlarmOccurrencePolicyTest {
         first.updatedAlarm.lastClaimedOccurrenceId,
         "claim is persisted in the decision state");
 
+    StoredAlarm following = AlarmDeliveryPolicy.createNextOccurrence(first.updatedAlarm, 2_000L)
+        .withClaimedOccurrence(current.occurrenceId);
+    AlarmDeliveryTestSupport.assertTrue(
+        AlarmDeliveryPolicy.ownsClaim(following, current.occurrenceId),
+        "an active ring can be controlled after the next date has been scheduled");
+    AlarmDeliveryTestSupport.assertFalse(
+        AlarmDeliveryPolicy.ownsClaim(following.withClaimedOccurrence(""), current.occurrenceId),
+        "a stale dismiss cannot delete a new or edited alarm");
+    AlarmDeliveryTestSupport.assertFalse(
+        AlarmDeliveryPolicy.ownsClaim(current, ""), "empty claim cannot authorize a command");
+
     AlarmDeliveryPolicy.ClaimDecision duplicate =
         AlarmDeliveryPolicy.claimOccurrence(first.updatedAlarm, current.occurrenceId, false);
     AlarmDeliveryTestSupport.assertEquals(
