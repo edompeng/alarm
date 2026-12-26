@@ -253,6 +253,11 @@ echo "--> Compiling resources with AAPT2..."
 "${BUILD_TOOLS}/aapt2" compile --dir "${REPO_ROOT}/app/res" -o "${BUILD_TMP}/compiled_res.zip"
 
 # 2. Link Resources and Generate R.java
+link_flags=(--auto-add-overlay)
+if [[ "${BUILD_MODE}" == debug ]]; then
+  # The device tests read the debug app's own preferences through run-as.
+  link_flags+=(--debug-mode)
+fi
 echo "--> Linking resources and generating R.java..."
 "${BUILD_TOOLS}/aapt2" link -I "${PLATFORM_JAR}" \
   --manifest "${REPO_ROOT}/app/AndroidManifest.xml" \
@@ -264,7 +269,7 @@ echo "--> Linking resources and generating R.java..."
   --java "${BUILD_TMP}/gen" \
   -o "${BUILD_TMP}/app_unaligned.apk" \
   "${BUILD_TMP}/compiled_res.zip" \
-  --auto-add-overlay
+  "${link_flags[@]}"
 
 # 3. Compile Java Sources
 echo "--> Compiling Java sources..."

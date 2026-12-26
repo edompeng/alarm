@@ -177,6 +177,10 @@ jobs:
           fi
           "${tools}/zipalign" -c 4 "${universal}"
           metadata="$("${tools}/aapt" dump badging "${universal}")"
+          if grep -q '^application-debuggable' <<< "${metadata}"; then
+            echo "::error::Refusing to distribute a debuggable APK."
+            exit 1
+          fi
           expected="package: name='com.edom.alarm' versionCode='${APP_VERSION_CODE}' versionName='${APP_VERSION_NAME}'"
           [[ "${metadata}" == "${expected}"* ]] || { echo "::error::APK package or version mismatch"; exit 1; }
           [[ "$(wc -l < SHA256SUMS.txt)" -eq 4 ]]

@@ -21,7 +21,6 @@ else
     ADB="/opt/homebrew/bin/adb"
 fi
 PACKAGE_NAME="com.edom.alarm"
-APK_PATH="${REPO_ROOT}/bazel-bin/app/alarm_debug_apk.apk"
 BASELINE_DIR="${REPO_ROOT}/build/verification/alarm-delivery/baseline-emulator"
 SAFE_SERIAL="${SERIAL//[^A-Za-z0-9_.-]/_}"
 BASELINE_FILE="${BASELINE_DIR}/${SAFE_SERIAL}-$(date +%Y%m%dT%H%M%S).txt"
@@ -33,6 +32,8 @@ PASSED_TESTS=0
 FAILED_TESTS=0
 UNVERIFIED_TESTS=0
 BUILD_READY=0
+SDK_LEVEL=0
+umask 077
 
 mkdir -p "${BASELINE_DIR}"
 {
@@ -85,7 +86,7 @@ run_delivery_case() {
     if "$@"; then
         echo "PASSED"
         PASSED_TESTS=$((PASSED_TESTS + 1))
-        record_case "PASS" "${name}" "real registered-alarm evidence retained"
+        record_case "PASS" "${name}" "case checks completed"
     else
         local result=$?
         if [ "${result}" -eq 2 ]; then
@@ -116,94 +117,6 @@ run_diagnostic() {
     fi
 }
 
-tap_resource() {
-    local target="$1"
-    local xml_path="${2:-/data/local/tmp/tap_dump.xml}"
-    local coords=""
-
-    for _ in 1 2 3; do
-        "${ADB}" -s "${SERIAL}" shell rm -f "${xml_path}" > /dev/null 2>&1 || true
-        "${ADB}" -s "${SERIAL}" shell uiautomator dump "${xml_path}" > /dev/null 2>&1 || true
-        coords=$("${ADB}" -s "${SERIAL}" shell cat "${xml_path}" 2>/dev/null | python3 -c "
-import xml.etree.ElementTree as ET, re, sys
-try:
-    content = sys.stdin.read()
-    if not content:
-        sys.exit(1)
-    root = ET.fromstring(content)
-    for n in root.iter('node'):
-        rid = n.attrib.get('resource-id', '')
-        txt = n.attrib.get('text', '')
-        if '${target}' in rid or re.search(r'${target}', rid, re.I) or re.search(r'${target}', txt, re.I):
-            m = re.search(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', n.attrib.get('bounds', ''))
-            if m:
-                x1, y1, x2, y2 = map(int, m.groups())
-                print(f'{(x1 + x2) // 2} {(y1 + y2) // 2}')
-                sys.exit(0)
-except Exception:
-    pass
-sys.exit(1)
-" 2>/dev/null || echo "")
-
-        if [ -n "${coords}" ]; then
-            break
-        fi
-        sleep 0.5
-    done
-
-    if [ -n "${coords}" ]; then
-        local cx cy
-        read -r cx cy <<< "${coords}"
-        "${ADB}" -s "${SERIAL}" shell input tap "${cx}" "${cy}"
-        return 0
-    fi
-    return 1
-}
-
-long_press_resource() {
-    local target="$1"
-    local xml_path="${2:-/data/local/tmp/long_press_dump.xml}"
-    local coords=""
-
-    for _ in 1 2 3; do
-        sleep 0.5
-        "${ADB}" -s "${SERIAL}" shell rm -f "${xml_path}" > /dev/null 2>&1 || true
-        "${ADB}" -s "${SERIAL}" shell uiautomator dump "${xml_path}" > /dev/null 2>&1 || true
-        coords=$("${ADB}" -s "${SERIAL}" shell cat "${xml_path}" 2>/dev/null | python3 -c "
-import xml.etree.ElementTree as ET, re, sys
-try:
-    content = sys.stdin.read()
-    if not content:
-        sys.exit(1)
-    root = ET.fromstring(content)
-    for n in root.iter('node'):
-        rid = n.attrib.get('resource-id', '')
-        txt = n.attrib.get('text', '')
-        if '${target}' in rid or re.search(r'${target}', rid, re.I) or re.search(r'${target}', txt, re.I):
-            m = re.search(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', n.attrib.get('bounds', ''))
-            if m:
-                x1, y1, x2, y2 = map(int, m.groups())
-                print(f'{(x1 + x2) // 2} {(y1 + y2) // 2}')
-                sys.exit(0)
-except Exception:
-    pass
-sys.exit(1)
-" 2>/dev/null || echo "")
-
-        if [ -n "${coords}" ]; then
-            break
-        fi
-    done
-
-    if [ -n "${coords}" ]; then
-        local cx cy
-        read -r cx cy <<< "${coords}"
-        "${ADB}" -s "${SERIAL}" shell input swipe "${cx}" "${cy}" "${cx}" "${cy}" 1200
-        return 0
-    fi
-    return 1
-}
-
 echo "========================================================================"
 echo " Starting Smart Alarm Automated Emulator Verification Pipeline"
 echo " Target Device: ${SERIAL}"
@@ -215,51 +128,31 @@ if [ "$("${ADB}" -s "${SERIAL}" get-state 2>/dev/null || true)" != "device" ]; t
     exit 2
 fi
 
+source "${SCRIPT_DIR}/verification_common.sh"
+require_clean_target emulator
+
 # Step 1: Device Connectivity & Online Status
 test_device_online() {
-    "${ADB}" -s "${SERIAL}" root > /dev/null 2>&1 || true
-    sleep 1
-    "${ADB}" -s "${SERIAL}" shell settings put system accelerometer_rotation 0 > /dev/null 2>&1 || true
-    "${ADB}" -s "${SERIAL}" shell settings put system user_rotation 1 > /dev/null 2>&1 || true
     local state
     state=$("${ADB}" -s "${SERIAL}" get-state 2>/dev/null || echo "offline")
     [ "${state}" = "device" ]
 }
-run_step "Checking emulator connectivity and device state" test_device_online
+require_step "Checking emulator connectivity and device state" test_device_online
 
 # Step 2: Android SDK Version Verification (Android 11+ / API 30+)
 test_sdk_version() {
     local sdk
     sdk=$("${ADB}" -s "${SERIAL}" shell getprop ro.build.version.sdk | tr -d '\r')
     echo -n "(API Level: ${sdk}) "
-    [ "${sdk}" -ge 30 ]
+    [[ "${sdk}" =~ ^[0-9]+$ ]] && [[ "${sdk}" -ge 30 ]] || return 1
+    SDK_LEVEL="${sdk}"
 }
-run_step "Verifying Android SDK version >= 30 (Android 11+)" test_sdk_version
+require_step "Verifying Android SDK version >= 30 (Android 11+)" test_sdk_version
 
-# Step 3: Build APK
-test_build_apk() {
-    if bash "${SCRIPT_DIR}/build_apk.sh" > /dev/null && [ -f "${APK_PATH}" ]; then
-        BUILD_READY=1
-        return 0
-    fi
-    return 1
-}
-run_step "Compiling and signing debug APK" test_build_apk
-
-# Step 4: Install APK on Emulator
-test_install_apk() {
-    [ "${BUILD_READY}" -eq 1 ] || return 1
-    "${ADB}" -s "${SERIAL}" uninstall "${PACKAGE_NAME}" > /dev/null 2>&1 || true
-    "${ADB}" -s "${SERIAL}" install -r -t "${APK_PATH}" > /dev/null
-}
-run_step "Installing application APK on emulator" test_install_apk
-
-# Step 5: Grant Runtime Permissions
-test_grant_permissions() {
-    [ "${BUILD_READY}" -eq 1 ] || return 1
-    "${ADB}" -s "${SERIAL}" shell pm grant "${PACKAGE_NAME}" android.permission.POST_NOTIFICATIONS
-}
-run_step "Granting POST_NOTIFICATIONS runtime permission" test_grant_permissions
+# Steps 3-5 must succeed before exercising any alarm or changing its state.
+require_step "Compiling and signing debug APK" test_build_apk
+require_step "Installing application APK on emulator" test_install_apk
+require_step "Granting POST_NOTIFICATIONS runtime permission" test_grant_permissions
 
 # Step 6: Launch MainActivity & Verify Focused Window
 test_launch_main_activity() {
@@ -267,9 +160,9 @@ test_launch_main_activity() {
     result=$("${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" 2>&1)
     echo "${result}" | grep -q "Starting:" || return 1
     sleep 1
-    "${ADB}" -s "${SERIAL}" shell dumpsys window 2>/dev/null | grep -q "${PACKAGE_NAME}/.ui.MainActivity"
+    "${ADB}" -s "${SERIAL}" shell dumpsys window 2>/dev/null | grep -F "${PACKAGE_NAME}/.ui.MainActivity" > /dev/null
 }
-run_step "Launching MainActivity and asserting top-level window" test_launch_main_activity
+require_step "Launching MainActivity and asserting top-level window" test_launch_main_activity
 
 # Step 7: Simulate Quick Nap UI Flow
 test_quick_nap_flow() {
@@ -350,53 +243,16 @@ run_step "Asserting app-private SharedPreferences store access" test_app_private
 
 # Step 15: Verify a clean install remains empty until the user creates an alarm.
 test_empty_alarm_list() {
-    "${ADB}" -s "${SERIAL}" shell am start -W -n "${PACKAGE_NAME}/.ui.MainActivity" > /dev/null
-    sleep 1
-    local dump=""
-    for _ in 1 2 3; do
-        tap_resource "button1|CONFIRM|Confirm|确定" || true
-        sleep 0.5
-        "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump.xml > /dev/null 2>&1 || true
-        dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump.xml 2>/dev/null || true)
-        if echo "${dump}" | grep -q "com.edom.alarm:id/tv_empty_alarms" && \
-                ! echo "${dump}" | grep -q "com.edom.alarm:id/sw_alarm_enabled"; then
-            return 0
-        fi
-        sleep 1
-    done
-    return 1
+    open_test_app && alarm_ui has tv_empty_alarms
 }
 run_step "Asserting clean install has no synthetic default alarms" test_empty_alarm_list
 
 # Step 16: Test TimePicker Creation Dialog & Card Switch Toggle Flow
 test_alarm_creation_and_toggle() {
-    "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" --activity-clear-top > /dev/null
-    sleep 1
-    tap_resource "button1|CONFIRM|Confirm|确定" || true
-    sleep 0.5
-    tap_resource "btn_add_alarm" || "${ADB}" -s "${SERIAL}" shell input tap 540 2164
-    sleep 1
-
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_dialog.xml > /dev/null
-    local dialog_dump
-    dialog_dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_dialog.xml)
-    if ! echo "${dialog_dump}" | grep -q "com.edom.alarm:id/btn_save_alarm"; then
-        return 1
-    fi
-
-    tap_resource "btn_save_alarm" "/data/local/tmp/uidump_dialog.xml" || "${ADB}" -s "${SERIAL}" shell input tap 672 2033
-    sleep 1
-
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_list.xml > /dev/null
-    local list_dump
-    list_dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_list.xml)
-    echo "${list_dump}" | grep -q "com.edom.alarm:id/sw_alarm_enabled" || return 1
-    tap_resource "sw_alarm_enabled" "/data/local/tmp/uidump_list.xml" || "${ADB}" -s "${SERIAL}" shell input tap 928 666
-    sleep 0.5
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_list_off.xml > /dev/null
-    tap_resource "sw_alarm_enabled" "/data/local/tmp/uidump_list_off.xml" || return 1
-    sleep 0.5
-    "${ADB}" -s "${SERIAL}" shell dumpsys alarm | grep -q "com.edom.alarm.ACTION_ALARM_TRIGGER"
+    create_daily_alarm || return 1
+    alarm_ui tap sw_alarm_enabled checked || return 1
+    alarm_ui tap sw_alarm_enabled unchecked || return 1
+    alarm_ui has sw_alarm_enabled checked
 }
 run_step "Testing TimePicker creation dialog and card switch toggle flow" test_alarm_creation_and_toggle
 
@@ -410,156 +266,27 @@ run_step "Verifying real AlarmManager.setAlarmClock() background OS registration
 
 # Step 18: In-List Quick Nap Card Creation & Auto-Destruction Lifecycle
 test_quick_nap_lifecycle() {
-    "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" --activity-clear-top > /dev/null
-    sleep 1
-    tap_resource "button1|CONFIRM|Confirm|确定" || true
-    sleep 0.5
-    # Tap 15m Quick Nap button dynamically
-    tap_resource "btn_nap_15" || "${ADB}" -s "${SERIAL}" shell input tap 168 882
-    sleep 1
-    local nap_dump=""
-    for _ in 1 2 3; do
-        "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_nap_check.xml > /dev/null 2>&1 || true
-        nap_dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_nap_check.xml 2>/dev/null || true)
-        if echo "${nap_dump}" | grep -E -q "(Quick Nap|快速午休)"; then
-            break
-        fi
-        sleep 1
-    done
-    if ! echo "${nap_dump}" | grep -E -q "(Quick Nap|快速午休)"; then
-        "${ADB}" -s "${SERIAL}" shell input swipe 540 1000 540 400 300
-        sleep 1
-        "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_nap_check.xml > /dev/null 2>&1 || true
-        nap_dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_nap_check.xml 2>/dev/null || true)
-    fi
-    if ! echo "${nap_dump}" | grep -E -q "(Quick Nap|快速午休)"; then
-        return 1
-    fi
-    # Find switch for Quick Nap specifically and toggle off to trigger auto-destruction
-    local nap_sw_coords
-    nap_sw_coords=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_nap_check.xml 2>/dev/null | python3 -c "
-import xml.etree.ElementTree as ET, re, sys
-try:
-    content = sys.stdin.read()
-    if content:
-        root = ET.fromstring(content)
-        for card in root.iter('node'):
-            if 'card_alarm_root' in card.attrib.get('resource-id', ''):
-                has_nap = any('Quick Nap' in n.attrib.get('text', '') or '快速午休' in n.attrib.get('text', '') for n in card.iter('node'))
-                if has_nap:
-                    for sw in card.iter('node'):
-                        if 'sw_alarm_enabled' in sw.attrib.get('resource-id', ''):
-                            m = re.search(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', sw.attrib.get('bounds', ''))
-                            if m:
-                                x1, y1, x2, y2 = map(int, m.groups())
-                                print(f'{(x1 + x2) // 2} {(y1 + y2) // 2}')
-                                sys.exit(0)
-except Exception:
-    pass
-sys.exit(1)
-" 2>/dev/null || echo "")
-
-    if [ -n "${nap_sw_coords}" ]; then
-        local nx ny
-        read -r nx ny <<< "${nap_sw_coords}"
-        "${ADB}" -s "${SERIAL}" shell input tap "${nx}" "${ny}"
-    else
-        tap_resource "sw_alarm_enabled" "/data/local/tmp/uidump_nap_check.xml"
-    fi
-    sleep 1
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_nap_removed.xml > /dev/null
-    local removed_dump
-    removed_dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_nap_removed.xml)
-    ! echo "${removed_dump}" | grep -E -q "(Quick Nap|快速午休)"
+    # Only the switch belonging to the new nap may be toggled. The dashboard
+    # always contains a Quick Nap heading, even after its last card is removed.
+    open_test_app && alarm_ui tap btn_nap_15 && alarm_ui tap nap_switch checked \
+        && alarm_ui has alarms_title single && alarm_ui has sw_alarm_enabled checked
 }
 run_step "Verifying in-list Quick Nap countdown card creation and auto-destruction" test_quick_nap_lifecycle
 
 # Step 19: Long-Press Context Menu & Vacation Mode Monthly Calendar Skip
 test_vacation_calendar_skip_flow() {
-    "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" --activity-clear-top > /dev/null
-    sleep 1
-    tap_resource "button1|CONFIRM|Confirm|确定" || true
-    sleep 0.5
-    long_press_resource "card_alarm_root" || "${ADB}" -s "${SERIAL}" shell input swipe 540 1200 540 1200 1200
-    sleep 1
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_ctx.xml > /dev/null
-    local ctx_dump
-    ctx_dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_ctx.xml)
-    if ! echo "${ctx_dump}" | grep -E -q "(Vacation|休假|跳过|Skip)"; then
-        return 1
-    fi
-    # Tap first item in context menu: Skip Multiple Days / Vacation Mode
-    tap_resource "Skip Multiple Days|Vacation" "/data/local/tmp/uidump_ctx.xml" || "${ADB}" -s "${SERIAL}" shell input tap 540 1135
-    sleep 1
-
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_cal_view.xml > /dev/null
-    local cal_dump
-    cal_dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_cal_view.xml)
-    if ! echo "${cal_dump}" | grep -q "com.edom.alarm:id/gv_calendar_days"; then
-        return 1
-    fi
-
-    # Select day cell 15
-    tap_resource "^15$" || "${ADB}" -s "${SERIAL}" shell input tap 407 1231
-    sleep 0.5
-    # Tap Save Skips button
-    tap_resource "btn_save_calendar" || "${ADB}" -s "${SERIAL}" shell input tap 862 1539
-    sleep 1
-
-    # Confirm in SkipConfirmationDialog if displayed
-    tap_resource "button1|CONFIRM|Confirm|确定" || true
-    sleep 1
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_skip_badge.xml > /dev/null
-    local badge_dump
-    badge_dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_skip_badge.xml)
-    echo "${badge_dump}" | grep -E -q "(Vacation|skipped|已跳过)"
+    # Tomorrow may be in a different month. The 15th of next month is
+    # always a selectable future date for the daily alarm we just created.
+    open_test_app && open_test_calendar && alarm_ui tap btn_next_month \
+        && alarm_ui tap 'text:15' && alarm_ui tap btn_save_calendar \
+        && alarm_ui tap button1 && alarm_ui has tv_alarm_vacation
 }
 run_step "Verifying long-press Vacation Mode calendar date selection and badge" test_vacation_calendar_skip_flow
 
 # Step 20: Settings Dialog & Dynamic Language Switching
 test_settings_and_language_switch() {
-    "${ADB}" -s "${SERIAL}" shell input keyevent 4 > /dev/null 2>&1 || true
-    sleep 0.5
-    "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" --activity-clear-top > /dev/null
-    sleep 1
-    # Dismiss any lingering heads-up notification banner so btn_settings is accessible
-    "${ADB}" -s "${SERIAL}" shell input swipe 500 200 500 50 100 > /dev/null 2>&1 || true
-    sleep 0.5
-    tap_resource "btn_settings" || "${ADB}" -s "${SERIAL}" shell input tap 975 240
-    sleep 1.5
-
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_settings.xml > /dev/null
-    local sdump
-    sdump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_settings.xml)
-    if ! echo "${sdump}" | grep -q "com.edom.alarm:id/rg_language"; then
-        "${ADB}" -s "${SERIAL}" shell input swipe 500 200 500 50 100 > /dev/null 2>&1 || true
-        sleep 0.5
-        tap_resource "btn_settings" || "${ADB}" -s "${SERIAL}" shell input tap 975 240
-        sleep 1.5
-        "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_settings.xml > /dev/null
-        sdump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_settings.xml)
-        if ! echo "${sdump}" | grep -q "com.edom.alarm:id/rg_language"; then
-            return 1
-        fi
-    fi
-
-    # Tap English language option
-    tap_resource "rb_lang_en" "/data/local/tmp/uidump_settings.xml" || "${ADB}" -s "${SERIAL}" shell input tap 808 464
-    sleep 0.5
-
-    # Scroll down to bottom of Settings to tap Save
-    for _ in 1 2 3; do
-        "${ADB}" -s "${SERIAL}" shell input swipe 540 1800 540 400 300
-        sleep 0.3
-    done
-
-    # Tap Save button
-    tap_resource "btn_save_settings" || "${ADB}" -s "${SERIAL}" shell input tap 821 2120
-    sleep 1
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_language_result.xml > /dev/null
-    local language_dump
-    language_dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_language_result.xml)
-    echo "${language_dump}" | grep -E -q "(Smart Alarm|Quick Nap|Settings)"
+    open_test_app && alarm_ui tap btn_settings && alarm_ui tap rb_lang_en \
+        && alarm_ui tap btn_save_settings && alarm_ui has 'text:Smart Alarm'
 }
 run_step "Verifying Application Settings dialog and dynamic language switching" test_settings_and_language_switch
 
@@ -576,7 +303,7 @@ run_diagnostic "Injecting advance-notification and skip broadcasts" test_advance
 
 # Step 22: Process Kill / Swiped From Recents Wakeup Resilience
 test_process_kill_wakeup() {
-    "${ADB}" -s "${SERIAL}" shell am force-stop "${PACKAGE_NAME}"
+    "${ADB}" -s "${SERIAL}" shell am force-stop --user current "${PACKAGE_NAME}"
     sleep 1
 
     # Trigger alarm broadcast with FLAG_RECEIVER_FOREGROUND (0x10000000)
@@ -593,34 +320,16 @@ run_diagnostic "Force-stop plus injected broadcast sequence" test_process_kill_w
 
 # Step 23: Customized Quick Nap Slots (Minutes & Hours)
 test_nap_slot_customization() {
-    "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" --activity-clear-top > /dev/null
-    sleep 1
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_nap_check2.xml > /dev/null
-    local dump
-    dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_nap_check2.xml)
-    echo "${dump}" | grep -q "com.edom.alarm:id/btn_nap_15" && \
-    echo "${dump}" | grep -q "com.edom.alarm:id/btn_nap_60"
+    open_test_app && alarm_ui has btn_nap_15 && alarm_ui has btn_nap_60
 }
-run_step "Testing customizable Quick Nap preset slots and labels" test_nap_slot_customization
+run_step "Verifying Quick Nap preset controls" test_nap_slot_customization
 
 # Step 24: Vacation Calendar Layout (Sunday First & Header)
 test_vacation_calendar_layout() {
-    "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" --activity-clear-top > /dev/null
-    sleep 1
-    if ! tap_resource "tv_alarm_vacation"; then
-        "${ADB}" -s "${SERIAL}" shell input swipe 400 600 400 600 1200
-        sleep 1
-        tap_resource "Skip Multiple Days|Vacation" || "${ADB}" -s "${SERIAL}" shell input tap 540 1135
-        sleep 1
-    fi
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_cal_layout.xml > /dev/null
-    local cal_dump
-    cal_dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_cal_layout.xml)
-    "${ADB}" -s "${SERIAL}" shell input keyevent 4 # BACK
-    sleep 0.5
-    echo "${cal_dump}" | grep -q "com.edom.alarm:id/layout_calendar_header" && \
-    echo "${cal_dump}" | grep -q "com.edom.alarm:id/btn_prev_month" && \
-    echo "${cal_dump}" | grep -q "com.edom.alarm:id/btn_next_month"
+    open_test_app && alarm_ui tap tv_alarm_vacation || return 1
+    alarm_ui has layout_calendar_header week && alarm_ui has btn_prev_month \
+        && alarm_ui has btn_next_month || return 1
+    "${ADB}" -s "${SERIAL}" shell input keyevent 4
 }
 run_step "Verifying Vacation Calendar Sunday-first layout and 7-column header" test_vacation_calendar_layout
 
@@ -633,20 +342,8 @@ run_step "Validating statutory holiday generator output against HolidaySyncModel
 
 # Step 26: Vacation Calendar Clear Skips Button Presence
 test_clear_skips_button() {
-    "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" --activity-clear-top > /dev/null
-    sleep 1
-    if ! tap_resource "tv_alarm_vacation"; then
-        "${ADB}" -s "${SERIAL}" shell input swipe 400 600 400 600 1200
-        sleep 1
-        tap_resource "Skip Multiple Days|Vacation" || "${ADB}" -s "${SERIAL}" shell input tap 540 1135
-        sleep 1
-    fi
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_clear_skips.xml > /dev/null
-    local dump
-    dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_clear_skips.xml)
-    "${ADB}" -s "${SERIAL}" shell input keyevent 4 # BACK
-    sleep 0.5
-    echo "${dump}" | grep -q "com.edom.alarm:id/btn_clear_calendar"
+    open_test_app && alarm_ui tap tv_alarm_vacation && alarm_ui has btn_clear_calendar || return 1
+    "${ADB}" -s "${SERIAL}" shell input keyevent 4
 }
 run_step "Verifying 'Clear Skips' action button in VacationCalendarDialog" test_clear_skips_button
 
@@ -671,11 +368,11 @@ has_real_registered_alarm() {
 test_shared_preferences_json_fixture() {
     [ "${BUILD_READY}" -eq 1 ] || return 2
     local prefs
-    prefs=$("${ADB}" -s "${SERIAL}" shell "run-as ${PACKAGE_NAME} ls shared_prefs 2>/dev/null || ls /data/data/${PACKAGE_NAME}/shared_prefs" 2>/dev/null || true)
+    prefs=$("${ADB}" -s "${SERIAL}" shell "run-as ${PACKAGE_NAME} ls shared_prefs" 2>/dev/null || true)
     [ -n "${prefs}" ] || return 2
     local fixture
     fixture=$("${ADB}" -s "${SERIAL}" shell \
-        "run-as ${PACKAGE_NAME} cat shared_prefs/smart_alarm_prefs.xml 2>/dev/null || cat /data/data/${PACKAGE_NAME}/shared_prefs/smart_alarm_prefs.xml" 2>/dev/null || true)
+        "run-as ${PACKAGE_NAME} cat shared_prefs/smart_alarm_prefs.xml" 2>/dev/null || true)
     [ -n "${fixture}" ] || return 2
     printf '%s\n' "${fixture}" > "${BASELINE_DIR}/${SAFE_SERIAL}-shared-prefs.xml"
     echo "${fixture}" | grep -q "alarms_list"
@@ -703,7 +400,7 @@ test_capability_probes() {
         echo "sdk=$("${ADB}" -s "${SERIAL}" shell getprop ro.build.version.sdk | tr -d '\r')"
         "${ADB}" -s "${SERIAL}" shell cmd appops get "${PACKAGE_NAME}" SCHEDULE_EXACT_ALARM 2>&1 || true
         "${ADB}" -s "${SERIAL}" shell cmd appops get "${PACKAGE_NAME}" USE_FULL_SCREEN_INTENT 2>&1 || true
-        "${ADB}" -s "${SERIAL}" shell dumpsys notification --noredact 2>&1 | grep "${PACKAGE_NAME}" || true
+        "${ADB}" -s "${SERIAL}" shell dumpsys notification 2>&1 | grep "${PACKAGE_NAME}" || true
     } > "${BASELINE_DIR}/${SAFE_SERIAL}-capabilities.txt"
     [ -s "${BASELINE_DIR}/${SAFE_SERIAL}-capabilities.txt" ]
 }
@@ -711,10 +408,10 @@ test_capability_probes() {
 test_real_receiver_to_service_handoff() {
     has_real_registered_alarm || return 2
     [ "${DELIVERY_WAIT_SECONDS}" -gt 0 ] || return 2
-    "${ADB}" -s "${SERIAL}" logcat -c
+    local started
+    started=$(verification_log_start) || return 2
     sleep "${DELIVERY_WAIT_SECONDS}"
-    "${ADB}" -s "${SERIAL}" logcat -d -v threadtime > \
-        "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt"
+    capture_delivery_log "${started}" "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt" || return 1
     grep -q "AlarmTriggerReceiver" "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt" && \
         grep -q "AlarmRingingService" "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt"
 }
@@ -724,13 +421,14 @@ test_real_delivery_after_exit_state() {
     has_real_registered_alarm || return 2
     [ "${DELIVERY_WAIT_SECONDS}" -gt 0 ] || return 2
 
-    "${ADB}" -s "${SERIAL}" logcat -c
+    local started
+    started=$(verification_log_start) || return 2
     case "${state_name}" in
         background)
             "${ADB}" -s "${SERIAL}" shell input keyevent 3 > /dev/null
             ;;
         process-kill)
-            "${ADB}" -s "${SERIAL}" shell am kill "${PACKAGE_NAME}" > /dev/null
+            "${ADB}" -s "${SERIAL}" shell am kill --user current "${PACKAGE_NAME}" > /dev/null
             ;;
         recents-removal)
             local task_id
@@ -741,22 +439,22 @@ test_real_delivery_after_exit_state() {
             ;;
         doze)
             [ "${ALLOW_DEVICE_IDLE_TEST:-0}" = "1" ] || return 2
-            "${ADB}" -s "${SERIAL}" shell cmd deviceidle force-idle > /dev/null
-            "${ADB}" -s "${SERIAL}" shell dumpsys deviceidle get deep | grep -q "IDLE" || return 1
+            begin_idle_test || return 2
+            "${ADB}" -s "${SERIAL}" shell dumpsys deviceidle get deep | tr -d '\r' | grep -Fxq "IDLE" || { end_idle_test; return 1; }
             ;;
         *) return 1 ;;
     esac
 
     sleep "${DELIVERY_WAIT_SECONDS}"
-    "${ADB}" -s "${SERIAL}" logcat -d -v threadtime > \
-        "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt"
+    end_idle_test || return 1
+    capture_delivery_log "${started}" "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt" || return 1
     grep -q "AlarmTriggerReceiver" "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt" && \
         grep -q "AlarmRingingService" "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt"
 }
 
 test_force_stop_relaunch_reconciliation() {
     has_real_registered_alarm || return 2
-    "${ADB}" -s "${SERIAL}" shell am force-stop "${PACKAGE_NAME}"
+    "${ADB}" -s "${SERIAL}" shell am force-stop --user current "${PACKAGE_NAME}"
     "${ADB}" -s "${SERIAL}" shell am start -W -n "${PACKAGE_NAME}/.ui.MainActivity" > /dev/null
     has_real_registered_alarm
 }
@@ -764,12 +462,12 @@ test_force_stop_relaunch_reconciliation() {
 test_capability_revoke_banner_and_restore() {
     [ "${ALLOW_CAPABILITY_REVOCATION:-0}" = "1" ] || return 2
     has_real_registered_alarm || return 2
-    "${ADB}" -s "${SERIAL}" shell cmd appops set "${PACKAGE_NAME}" SCHEDULE_EXACT_ALARM deny
+    begin_exact_revocation || return 2
     "${ADB}" -s "${SERIAL}" shell am start -W -n "${PACKAGE_NAME}/.ui.MainActivity" > /dev/null || true
     "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/alarm_delivery_banner.xml > /dev/null
     local dump
     dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/alarm_delivery_banner.xml 2>/dev/null || true)
-    "${ADB}" -s "${SERIAL}" shell cmd appops set "${PACKAGE_NAME}" SCHEDULE_EXACT_ALARM default || true
+    end_exact_revocation || return 1
     echo "${dump}" | grep -Eqi "limited|protection|受限|保护"
 }
 
@@ -781,7 +479,7 @@ test_stale_duplicate_expired_and_missed_ack() {
 }
 
 cleanup_delivery_state() {
-    "${ADB}" -s "${SERIAL}" shell cmd deviceidle unforce > /dev/null 2>&1 || true
+    end_idle_test || return 1
     "${ADB}" -s "${SERIAL}" shell input keyevent 3 > /dev/null 2>&1 || true
     return 0
 }

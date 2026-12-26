@@ -21,7 +21,6 @@ else
     ADB="/opt/homebrew/bin/adb"
 fi
 PACKAGE_NAME="com.edom.alarm"
-APK_PATH="${REPO_ROOT}/bazel-bin/app/alarm_debug_apk.apk"
 BASELINE_DIR="${REPO_ROOT}/build/verification/alarm-delivery/baseline-device"
 SAFE_SERIAL="${SERIAL//[^A-Za-z0-9_.-]/_}"
 BASELINE_FILE="${BASELINE_DIR}/${SAFE_SERIAL}-$(date +%Y%m%dT%H%M%S).txt"
@@ -33,6 +32,8 @@ PASSED_TESTS=0
 FAILED_TESTS=0
 UNVERIFIED_TESTS=0
 BUILD_READY=0
+SDK_LEVEL=0
+umask 077
 
 mkdir -p "${BASELINE_DIR}"
 {
@@ -59,7 +60,7 @@ run_step() {
             "Verifying device hardware and Android version >= 11"|\
             "Compiling and signing debug APK"|\
             "Installing debug APK on physical device"|\
-            "Granting POST_NOTIFICATIONS and SCHEDULE_EXACT_ALARM privileges") ;;
+            "Granting POST_NOTIFICATIONS runtime permission") ;;
             *)
                 record_case "SKIPPED" "${name}" "ALARM_DELIVERY_BASELINE_ONLY=1"
                 return 0
@@ -85,7 +86,7 @@ run_delivery_case() {
     if "$@"; then
         echo "PASSED"
         PASSED_TESTS=$((PASSED_TESTS + 1))
-        record_case "PASS" "${name}" "real registered-alarm evidence retained"
+        record_case "PASS" "${name}" "case checks completed"
     else
         local result=$?
         if [ "${result}" -eq 2 ]; then
@@ -127,6 +128,9 @@ if [ "$("${ADB}" -s "${SERIAL}" get-state 2>/dev/null || true)" != "device" ]; t
     exit 2
 fi
 
+source "${SCRIPT_DIR}/verification_common.sh"
+require_clean_target device
+
 # Step 1: Physical Device Online & Authorized
 test_device_online() {
     local state
@@ -134,7 +138,7 @@ test_device_online() {
     echo -n "(State: ${state}) "
     [ "${state}" = "device" ]
 }
-run_step "Checking physical device connectivity and authorization" test_device_online
+require_step "Checking physical device connectivity and authorization" test_device_online
 
 # Step 2: Query Device Hardware & OS Info
 test_device_info() {
@@ -144,36 +148,15 @@ test_device_info() {
     release=$("${ADB}" -s "${SERIAL}" shell getprop ro.build.version.release | tr -d '\r')
     sdk=$("${ADB}" -s "${SERIAL}" shell getprop ro.build.version.sdk | tr -d '\r')
     echo -n "(${brand} ${model}, Android ${release}, API ${sdk}) "
-    [ "${sdk}" -ge 30 ]
+    [[ "${sdk}" =~ ^[0-9]+$ ]] && [[ "${sdk}" -ge 30 ]] || return 1
+    SDK_LEVEL="${sdk}"
 }
-run_step "Verifying device hardware and Android version >= 11" test_device_info
+require_step "Verifying device hardware and Android version >= 11" test_device_info
 
-# Step 3: Build Release APK
-test_build_apk() {
-    if bash "${SCRIPT_DIR}/build_apk.sh" > /dev/null && [ -f "${APK_PATH}" ]; then
-        BUILD_READY=1
-        return 0
-    fi
-    return 1
-}
-run_step "Compiling and signing debug APK" test_build_apk
-
-# Step 4: Install Release APK
-test_install_apk() {
-    [ "${BUILD_READY}" -eq 1 ] || return 1
-    # Direct ADB installation must either succeed or report its normal failure;
-    # this script never taps a package installer or supplies account credentials.
-    "${ADB}" -s "${SERIAL}" install -r -d "${APK_PATH}" | grep -q "Success"
-}
-run_step "Installing debug APK on physical device" test_install_apk
-
-# Step 5: Grant Runtime Permissions & Exact Alarm
-test_grant_permissions() {
-    [ "${BUILD_READY}" -eq 1 ] || return 1
-    "${ADB}" -s "${SERIAL}" shell pm grant "${PACKAGE_NAME}" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
-    "${ADB}" -s "${SERIAL}" shell cmd appops set "${PACKAGE_NAME}" SCHEDULE_EXACT_ALARM allow 2>/dev/null || true
-}
-run_step "Granting POST_NOTIFICATIONS and SCHEDULE_EXACT_ALARM privileges" test_grant_permissions
+# Steps 3-5 must succeed before exercising any alarm or changing its state.
+require_step "Compiling and signing debug APK" test_build_apk
+require_step "Installing debug APK on physical device" test_install_apk
+require_step "Granting POST_NOTIFICATIONS runtime permission" test_grant_permissions
 
 # Step 6: Cold Launch MainActivity
 test_launch_main() {
@@ -182,9 +165,9 @@ test_launch_main() {
     result=$("${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" 2>&1)
     echo "${result}" | grep -q "Starting:" || return 1
     sleep 1
-    "${ADB}" -s "${SERIAL}" shell dumpsys window 2>/dev/null | grep -q "${PACKAGE_NAME}/.ui.MainActivity"
+    "${ADB}" -s "${SERIAL}" shell dumpsys window 2>/dev/null | grep -F "${PACKAGE_NAME}/.ui.MainActivity" > /dev/null
 }
-run_step "Launching MainActivity and asserting top-level window focus" test_launch_main
+require_step "Launching MainActivity and asserting top-level window focus" test_launch_main
 
 # Step 7: OriginOS / Vivo Whitelist Intent Verification
 test_oem_intent() {
@@ -212,7 +195,7 @@ run_step "Executing and validating scripts/generate_holiday_config.py" test_holi
 # Step 9: Killed-Process Wakeup on OriginOS (FLAG_INCLUDE_STOPPED_PACKAGES)
 test_killed_app_wakeup() {
     # 1. Force stop package completely (entering FLAG_STOPPED state)
-    "${ADB}" -s "${SERIAL}" shell am force-stop "${PACKAGE_NAME}"
+    "${ADB}" -s "${SERIAL}" shell am force-stop --user current "${PACKAGE_NAME}"
     sleep 1
 
     # 2. Assert package is in stopped state
@@ -242,23 +225,9 @@ run_diagnostic "Force-stop plus injected RingingActivity sequence" test_killed_a
 
 # Step 10: Vacation Calendar & Clear Skips Verification
 test_vacation_and_clear_skips() {
-    "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" --activity-clear-top > /dev/null
-    sleep 1
-    # Long press first alarm card to open context menu
-    "${ADB}" -s "${SERIAL}" shell input swipe 400 600 400 600 1200
-    sleep 1
-    # Tap first item (Vacation Mode)
-    "${ADB}" -s "${SERIAL}" shell input tap 400 470
-    sleep 1
-
-    # Dump UI hierarchy to check Clear Skips button
-    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/uidump_device_cal.xml > /dev/null 2>&1 || true
-    local dump
-    dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/uidump_device_cal.xml 2>/dev/null || echo "")
-    "${ADB}" -s "${SERIAL}" shell input keyevent 4 # BACK
-    sleep 0.5
-
-    echo "${dump}" | grep -q "com.edom.alarm:id/btn_clear_calendar"
+    # The clean-install guard guarantees there is no pre-existing test alarm.
+    create_daily_alarm && open_test_calendar && alarm_ui has btn_clear_calendar || return 1
+    "${ADB}" -s "${SERIAL}" shell input keyevent 4
 }
 run_step "Testing Vacation Calendar UI and 'Clear Skips' button on device" test_vacation_and_clear_skips
 
@@ -319,7 +288,7 @@ test_capability_probes() {
         echo "sdk=$("${ADB}" -s "${SERIAL}" shell getprop ro.build.version.sdk | tr -d '\r')"
         "${ADB}" -s "${SERIAL}" shell cmd appops get "${PACKAGE_NAME}" SCHEDULE_EXACT_ALARM 2>&1 || true
         "${ADB}" -s "${SERIAL}" shell cmd appops get "${PACKAGE_NAME}" USE_FULL_SCREEN_INTENT 2>&1 || true
-        "${ADB}" -s "${SERIAL}" shell dumpsys notification --noredact 2>&1 | grep "${PACKAGE_NAME}" || true
+        "${ADB}" -s "${SERIAL}" shell dumpsys notification 2>&1 | grep "${PACKAGE_NAME}" || true
     } > "${BASELINE_DIR}/${SAFE_SERIAL}-capabilities.txt"
     [ -s "${BASELINE_DIR}/${SAFE_SERIAL}-capabilities.txt" ]
 }
@@ -328,10 +297,10 @@ test_real_receiver_to_service_handoff() {
     test_supported_oem || return 2
     has_real_registered_alarm || return 2
     [ "${DELIVERY_WAIT_SECONDS}" -gt 0 ] || return 2
-    "${ADB}" -s "${SERIAL}" logcat -c
+    local started
+    started=$(verification_log_start) || return 2
     sleep "${DELIVERY_WAIT_SECONDS}"
-    "${ADB}" -s "${SERIAL}" logcat -d -v threadtime > \
-        "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt"
+    capture_delivery_log "${started}" "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt" || return 1
     grep -q "AlarmTriggerReceiver" "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt" && \
         grep -q "AlarmRingingService" "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt"
 }
@@ -342,10 +311,11 @@ test_real_oem_delivery_after_exit_state() {
     has_real_registered_alarm || return 2
     [ "${DELIVERY_WAIT_SECONDS}" -gt 0 ] || return 2
 
-    "${ADB}" -s "${SERIAL}" logcat -c
+    local started
+    started=$(verification_log_start) || return 2
     case "${state_name}" in
         background) "${ADB}" -s "${SERIAL}" shell input keyevent 3 > /dev/null ;;
-        process-kill) "${ADB}" -s "${SERIAL}" shell am kill "${PACKAGE_NAME}" > /dev/null ;;
+        process-kill) "${ADB}" -s "${SERIAL}" shell am kill --user current "${PACKAGE_NAME}" > /dev/null ;;
         recents-removal)
             local task_id
             task_id=$("${ADB}" -s "${SERIAL}" shell dumpsys activity activities 2>/dev/null | \
@@ -355,15 +325,15 @@ test_real_oem_delivery_after_exit_state() {
             ;;
         doze)
             [ "${ALLOW_DEVICE_IDLE_TEST:-0}" = "1" ] || return 2
-            "${ADB}" -s "${SERIAL}" shell cmd deviceidle force-idle > /dev/null
-            "${ADB}" -s "${SERIAL}" shell dumpsys deviceidle get deep | grep -q "IDLE" || return 1
+            begin_idle_test || return 2
+            "${ADB}" -s "${SERIAL}" shell dumpsys deviceidle get deep | tr -d '\r' | grep -Fxq "IDLE" || { end_idle_test; return 1; }
             ;;
         *) return 1 ;;
     esac
 
     sleep "${DELIVERY_WAIT_SECONDS}"
-    "${ADB}" -s "${SERIAL}" logcat -d -v threadtime > \
-        "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt"
+    end_idle_test || return 1
+    capture_delivery_log "${started}" "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt" || return 1
     grep -q "AlarmTriggerReceiver" "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt" && \
         grep -q "AlarmRingingService" "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt"
 }
@@ -371,7 +341,7 @@ test_real_oem_delivery_after_exit_state() {
 test_force_stop_then_explicit_relaunch() {
     test_supported_oem || return 2
     has_real_registered_alarm || return 2
-    "${ADB}" -s "${SERIAL}" shell am force-stop "${PACKAGE_NAME}"
+    "${ADB}" -s "${SERIAL}" shell am force-stop --user current "${PACKAGE_NAME}"
     "${ADB}" -s "${SERIAL}" shell am start -W -n "${PACKAGE_NAME}/.ui.MainActivity" > /dev/null
     has_real_registered_alarm
 }
@@ -380,12 +350,12 @@ test_capability_revoke_banner_and_restore() {
     [ "${ALLOW_CAPABILITY_REVOCATION:-0}" = "1" ] || return 2
     test_supported_oem || return 2
     has_real_registered_alarm || return 2
-    "${ADB}" -s "${SERIAL}" shell cmd appops set "${PACKAGE_NAME}" SCHEDULE_EXACT_ALARM deny
+    begin_exact_revocation || return 2
     "${ADB}" -s "${SERIAL}" shell am start -W -n "${PACKAGE_NAME}/.ui.MainActivity" > /dev/null || true
     "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/alarm_delivery_banner.xml > /dev/null
     local dump
     dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/alarm_delivery_banner.xml 2>/dev/null || true)
-    "${ADB}" -s "${SERIAL}" shell cmd appops set "${PACKAGE_NAME}" SCHEDULE_EXACT_ALARM default || true
+    end_exact_revocation || return 1
     echo "${dump}" | grep -Eqi "limited|protection|受限|保护"
 }
 
@@ -397,7 +367,7 @@ test_stale_duplicate_expired_and_missed_ack() {
 }
 
 cleanup_delivery_state() {
-    "${ADB}" -s "${SERIAL}" shell cmd deviceidle unforce > /dev/null 2>&1 || true
+    end_idle_test || return 1
     "${ADB}" -s "${SERIAL}" shell input keyevent 3 > /dev/null 2>&1 || true
     return 0
 }
