@@ -96,7 +96,9 @@ jobs:
 
       - name: Run Bazel C++ Unit Tests
         run: |
-          bazel test --keep_going //...
+          # Genrules need the same JDK as the direct APK build. D8 resolves java
+          # from PATH, while the build script prefers JAVA_HOME for javac.
+          bazel test --keep_going --action_env=JAVA_HOME="${JAVA_HOME}" //...
 
       - name: Restore Release Signing Material
         id: signing

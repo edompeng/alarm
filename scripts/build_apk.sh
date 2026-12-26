@@ -125,6 +125,8 @@ fi
 JAVAC_BIN="javac"
 if [ -n "${JAVA_HOME:-}" ] && [ -x "${JAVA_HOME}/bin/javac" ]; then
   JAVAC_BIN="${JAVA_HOME}/bin/javac"
+  # Android build-tools launch java from PATH, independent of JAVA_HOME.
+  export PATH="${JAVA_HOME}/bin:${PATH}"
 fi
 
 KEYTOOL_BIN="keytool"
