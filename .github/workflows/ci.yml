@@ -183,7 +183,12 @@ jobs:
           fi
           expected="package: name='com.edom.alarm' versionCode='${APP_VERSION_CODE}' versionName='${APP_VERSION_NAME}'"
           [[ "${metadata}" == "${expected}"* ]] || { echo "::error::APK package or version mismatch"; exit 1; }
-          [[ "$(wc -l < SHA256SUMS.txt)" -eq 4 ]]
+          jq -e --arg name "${APP_VERSION_NAME}" --argjson code "${APP_VERSION_CODE}" \
+            --arg digest "$(sha256sum "${universal}" | cut -d' ' -f1)" \
+            --argjson size "$(wc -c < "${universal}")" \
+            '.packageName == "com.edom.alarm" and .versionName == $name and .versionCode == $code
+              and .sizeBytes == $size and .sha256 == $digest' update.json
+          [[ "$(wc -l < SHA256SUMS.txt)" -eq 5 ]]
           sha256sum --check --strict SHA256SUMS.txt
 
       - name: Upload Android Release Assets
@@ -193,6 +198,7 @@ jobs:
           name: release-assets-android
           path: |
             dist/SmartAlarm-v${{ needs.init-version.outputs.version }}-android-*.apk
+            dist/update.json
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -256,4 +262,5 @@ jobs:
           make_latest: true
           files: |
             release-dist/SmartAlarm-v*.apk
+            release-dist/update.json
             release-dist/SHA256SUMS.txt
