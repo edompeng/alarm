@@ -8,9 +8,11 @@ import android.widget.BaseAdapter;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 public class AlarmListAdapter extends BaseAdapter {
@@ -53,6 +55,39 @@ public class AlarmListAdapter extends BaseAdapter {
             this.ringtoneTitle = ringtoneTitle != null ? ringtoneTitle : "Default Alarm Sound";
             this.vibrateEnabled = vibrateEnabled;
             this.skippedDates = skippedDates != null ? new ArrayList<>(skippedDates) : new ArrayList<>();
+        }
+
+        /** Both the editor preview and save path must preserve the same occurrence. */
+        StoredAlarm toStoredAlarm() {
+            StoredAlarm existing = original;
+            boolean scheduleChanged = existing == null
+                    || existing.hour != hour
+                    || existing.minute != minute
+                    || existing.enabled != isEnabled
+                    || existing.repeatMode != repeatMode
+                    || existing.daysBitmask != daysBitmask
+                    || existing.quickNap != isQuickNap
+                    || !existing.skippedDates.equals(new LinkedHashSet<>(skippedDates));
+            return new StoredAlarm(
+                    id,
+                    hour,
+                    minute,
+                    isEnabled,
+                    repeatMode,
+                    daysBitmask,
+                    label,
+                    isQuickNap,
+                    ringtoneUri,
+                    ringtoneTitle,
+                    vibrateEnabled,
+                    new LinkedHashSet<>(skippedDates),
+                    scheduleChanged ? 0L : existing.nextTriggerAtMs,
+                    existing == null ? 0L : existing.occurrenceGeneration,
+                    scheduleChanged ? "" : existing.occurrenceId,
+                    scheduleChanged ? "" : existing.lastClaimedOccurrenceId,
+                    existing == null ? MissedState.NONE : existing.missedState,
+                    existing == null ? "" : existing.sourceJson)
+                    .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount);
         }
     }
 

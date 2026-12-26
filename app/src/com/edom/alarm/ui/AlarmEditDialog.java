@@ -10,8 +10,12 @@ import android.widget.RadioGroup;
 import android.widget.TextView;
 import android.widget.TimePicker;
 import android.widget.ToggleButton;
+import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Calendar;
 
 public class AlarmEditDialog extends AlarmDialog {
@@ -28,7 +32,10 @@ public class AlarmEditDialog extends AlarmDialog {
     private EditText mEtLabel;
     private RadioGroup mRgRepeat;
     private LinearLayout mLayoutCustomDays;
-    private ToggleButton mTbMon, mTbTue, mTbWed, mTbThu, mTbFri, mTbSat, mTbSun;
+    private ToggleButton[] mDayButtons;
+    private TextView mPreview;
+    private boolean mApplyingPreset;
+    private final Runnable mRefreshPreview = this::updatePreview;
     private TextView mTvRingtoneName;
     private Button mBtnPickRingtone;
     private android.widget.Switch mSwVibrate;
@@ -59,13 +66,13 @@ public class AlarmEditDialog extends AlarmDialog {
         mBtnPickRingtone = findViewById(R.id.btn_pick_ringtone);
         mSwVibrate = findViewById(R.id.sw_alarm_vibrate);
 
-        mTbMon = findViewById(R.id.tb_mon);
-        mTbTue = findViewById(R.id.tb_tue);
-        mTbWed = findViewById(R.id.tb_wed);
-        mTbThu = findViewById(R.id.tb_thu);
-        mTbFri = findViewById(R.id.tb_fri);
-        mTbSat = findViewById(R.id.tb_sat);
-        mTbSun = findViewById(R.id.tb_sun);
+        mPreview = findViewById(R.id.tv_schedule_preview);
+        // Persisted bit zero is Sunday, independent of the Monday-first visual order.
+        mDayButtons = new ToggleButton[] {
+                findViewById(R.id.tb_sun), findViewById(R.id.tb_mon), findViewById(R.id.tb_tue),
+                findViewById(R.id.tb_wed), findViewById(R.id.tb_thu), findViewById(R.id.tb_fri),
+                findViewById(R.id.tb_sat)
+        };
 
         mTpTime.setIs24HourView(true);
 
@@ -123,13 +130,19 @@ public class AlarmEditDialog extends AlarmDialog {
         mBtnPickRingtone.setOnClickListener(v -> showRingtonePickerDialog());
 
         mRgRepeat.setOnCheckedChangeListener((group, checkedId) -> {
-            if (checkedId == R.id.rb_repeat_custom) {
-                mLayoutCustomDays.setVisibility(View.VISIBLE);
-            } else {
-                mLayoutCustomDays.setVisibility(View.GONE);
-            }
+            mLayoutCustomDays.setVisibility(checkedId == R.id.rb_repeat_custom
+                    ? View.VISIBLE : View.GONE);
+            updatePreview();
         });
-
+        findViewById(R.id.btn_repeat_weekdays).setOnClickListener(v -> setDaysBitmask(0x3E));
+        findViewById(R.id.btn_repeat_weekends).setOnClickListener(v -> setDaysBitmask(0x41));
+        findViewById(R.id.btn_repeat_daily).setOnClickListener(v -> setDaysBitmask(0x7F));
+        for (ToggleButton day : mDayButtons) {
+            day.setOnCheckedChangeListener((button, checked) -> {
+                if (!mApplyingPreset) updatePreview();
+            });
+        }
+        mTpTime.setOnTimeChangedListener((picker, hour, minute) -> updatePreview());
         findViewById(R.id.btn_cancel_alarm).setOnClickListener(v -> dismiss());
         findViewById(R.id.btn_save_alarm).setOnClickListener(v -> saveAlarm());
     }
@@ -184,8 +197,48 @@ public class AlarmEditDialog extends AlarmDialog {
                 .show();
     }
 
-    private void saveAlarm() {
-        mTpTime.clearFocus();
+    @Override
+    protected void onStart() {
+        super.onStart();
+        updatePreview();
+    }
+
+    @Override
+    protected void onStop() {
+        mPreview.removeCallbacks(mRefreshPreview);
+        super.onStop();
+    }
+
+    private void updatePreview() {
+        long now = System.currentTimeMillis();
+        mPreview.removeCallbacks(mRefreshPreview);
+        mPreview.postDelayed(mRefreshPreview, 60_000L - now % 60_000L);
+        AlarmListAdapter.AlarmItemModel draft = readDraft();
+        if (draft == null) {
+            mPreview.setText(R.string.choose_repeat_days);
+            return;
+        }
+        StoredAlarm alarm = draft.toStoredAlarm();
+        if (!alarm.enabled) {
+            mPreview.setText(R.string.edit_disabled);
+            return;
+        }
+        long trigger = alarm.nextTriggerAtMs;
+        if (trigger <= 0L || alarm.occurrenceId.isEmpty()) {
+            trigger = AlarmApplication.from(getContext()).nextOccurrenceCalculator()
+                    .calculateNextTriggerAtMs(alarm, Instant.ofEpochMilli(now), ZoneId.systemDefault());
+        }
+        if (trigger <= now) {
+            mPreview.setText(trigger == 0L ? R.string.edit_skipped : R.string.alarm_changed_retry);
+            return;
+        }
+        String when = RingCountdownFormatter.date(getContext(), now, trigger)
+                + " " + RingCountdownFormatter.time(getContext(), trigger);
+        mPreview.setText(getContext().getString(R.string.next_ring_summary,
+                getContext().getString(R.string.next_alarm), when));
+    }
+
+    private AlarmListAdapter.AlarmItemModel readDraft() {
         int hour = mTpTime.getHour();
         int minute = mTpTime.getMinute();
         String label = mEtLabel.getText().toString().trim();
@@ -203,12 +256,8 @@ public class AlarmEditDialog extends AlarmDialog {
             repeatMode = 1;
             daysBitmask = getDaysBitmask();
             if (daysBitmask == 0) {
-                android.widget.Toast.makeText(getContext(), R.string.choose_repeat_days,
-                        android.widget.Toast.LENGTH_SHORT).show();
-                return;
+                return null;
             }
-        } else {
-            repeatMode = 0; // Ring once
         }
 
         long id = mExistingItem != null ? mExistingItem.id : System.currentTimeMillis();
@@ -228,6 +277,17 @@ public class AlarmEditDialog extends AlarmDialog {
         );
 
         item.original = mExistingItem == null ? null : mExistingItem.original;
+        return item;
+    }
+
+    private void saveAlarm() {
+        mTpTime.clearFocus();
+        AlarmListAdapter.AlarmItemModel item = readDraft();
+        if (item == null) {
+            android.widget.Toast.makeText(getContext(), R.string.choose_repeat_days,
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (mListener != null) {
             mListener.onAlarmSaved(item);
         }
@@ -236,23 +296,18 @@ public class AlarmEditDialog extends AlarmDialog {
 
     private int getDaysBitmask() {
         int mask = 0;
-        if (mTbSun.isChecked()) mask |= (1 << 0);
-        if (mTbMon.isChecked()) mask |= (1 << 1);
-        if (mTbTue.isChecked()) mask |= (1 << 2);
-        if (mTbWed.isChecked()) mask |= (1 << 3);
-        if (mTbThu.isChecked()) mask |= (1 << 4);
-        if (mTbFri.isChecked()) mask |= (1 << 5);
-        if (mTbSat.isChecked()) mask |= (1 << 6);
+        for (int i = 0; i < mDayButtons.length; i++) {
+            if (mDayButtons[i].isChecked()) mask |= (1 << i);
+        }
         return mask;
     }
 
     private void setDaysBitmask(int mask) {
-        mTbSun.setChecked((mask & (1 << 0)) != 0);
-        mTbMon.setChecked((mask & (1 << 1)) != 0);
-        mTbTue.setChecked((mask & (1 << 2)) != 0);
-        mTbWed.setChecked((mask & (1 << 3)) != 0);
-        mTbThu.setChecked((mask & (1 << 4)) != 0);
-        mTbFri.setChecked((mask & (1 << 5)) != 0);
-        mTbSat.setChecked((mask & (1 << 6)) != 0);
+        mApplyingPreset = true;
+        for (int i = 0; i < mDayButtons.length; i++) {
+            mDayButtons[i].setChecked((mask & (1 << i)) != 0);
+        }
+        mApplyingPreset = false;
+        if (isShowing()) updatePreview();
     }
 }

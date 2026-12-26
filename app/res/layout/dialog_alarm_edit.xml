@@ -66,180 +66,75 @@
 
                 <RadioButton
                     android:id="@+id/rb_repeat_once"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:minHeight="44dp"
                     android:text="@string/repeat_once_default"
                     android:checked="true" />
 
                 <RadioButton
                     android:id="@+id/rb_repeat_workdays"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:minHeight="44dp"
                     android:text="@string/repeat_statutory_workdays" />
 
                 <RadioButton
                     android:id="@+id/rb_repeat_custom"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:minHeight="44dp"
                     android:text="@string/repeat_custom_days" />
             </RadioGroup>
 
-            <!-- Custom Days Row (Mon - Sun) -->
             <LinearLayout
                 android:id="@+id/layout_custom_days"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:weightSum="7"
+                android:orientation="vertical"
                 android:visibility="gone"
-                android:layout_marginBottom="16dp">
+                android:layout_marginBottom="12dp">
 
-                <ToggleButton
-                    android:background="@drawable/bg_weekday"
-                    android:layout_marginHorizontal="1dp"
-                    android:textColor="@color/day_text"
-                    android:textAllCaps="false"
-                    android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="10sp"
-                    android:autoSizeMaxTextSize="15sp"
-                    android:id="@+id/tb_mon"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:minWidth="0dp"
-                    android:paddingStart="0dp"
-                    android:paddingEnd="0dp"
-                    android:textOn="@string/day_mon_short"
-                    android:textOff="@string/day_mon_short"
-                    android:text="@string/day_mon_short"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="horizontal" android:baselineAligned="false"
+                    android:layout_marginBottom="8dp">
+                    <Button
+                        android:id="@+id/btn_repeat_weekdays" style="@style/AlarmButton.Repeat"
+                        android:text="@string/repeat_mon_to_fri" />
+                    <Button
+                        android:id="@+id/btn_repeat_weekends" style="@style/AlarmButton.Repeat"
+                        android:layout_marginStart="6dp" android:text="@string/repeat_weekends" />
+                    <Button
+                        android:id="@+id/btn_repeat_daily" style="@style/AlarmButton.Repeat"
+                        android:layout_marginStart="6dp" android:text="@string/repeat_every_day" />
+                </LinearLayout>
 
-                <ToggleButton
-                    android:background="@drawable/bg_weekday"
-                    android:layout_marginHorizontal="1dp"
-                    android:textColor="@color/day_text"
-                    android:textAllCaps="false"
-                    android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="10sp"
-                    android:autoSizeMaxTextSize="15sp"
-                    android:id="@+id/tb_tue"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:minWidth="0dp"
-                    android:paddingStart="0dp"
-                    android:paddingEnd="0dp"
-                    android:textOn="@string/day_tue_short"
-                    android:textOff="@string/day_tue_short"
-                    android:text="@string/day_tue_short"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <ToggleButton
-                    android:background="@drawable/bg_weekday"
-                    android:layout_marginHorizontal="1dp"
-                    android:textColor="@color/day_text"
-                    android:textAllCaps="false"
-                    android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="10sp"
-                    android:autoSizeMaxTextSize="15sp"
-                    android:id="@+id/tb_wed"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:minWidth="0dp"
-                    android:paddingStart="0dp"
-                    android:paddingEnd="0dp"
-                    android:textOn="@string/day_wed_short"
-                    android:textOff="@string/day_wed_short"
-                    android:text="@string/day_wed_short"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <ToggleButton
-                    android:background="@drawable/bg_weekday"
-                    android:layout_marginHorizontal="1dp"
-                    android:textColor="@color/day_text"
-                    android:textAllCaps="false"
-                    android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="10sp"
-                    android:autoSizeMaxTextSize="15sp"
-                    android:id="@+id/tb_thu"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:minWidth="0dp"
-                    android:paddingStart="0dp"
-                    android:paddingEnd="0dp"
-                    android:textOn="@string/day_thu_short"
-                    android:textOff="@string/day_thu_short"
-                    android:text="@string/day_thu_short"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <ToggleButton
-                    android:background="@drawable/bg_weekday"
-                    android:layout_marginHorizontal="1dp"
-                    android:textColor="@color/day_text"
-                    android:textAllCaps="false"
-                    android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="10sp"
-                    android:autoSizeMaxTextSize="15sp"
-                    android:id="@+id/tb_fri"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:minWidth="0dp"
-                    android:paddingStart="0dp"
-                    android:paddingEnd="0dp"
-                    android:textOn="@string/day_fri_short"
-                    android:textOff="@string/day_fri_short"
-                    android:text="@string/day_fri_short"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <ToggleButton
-                    android:background="@drawable/bg_weekday"
-                    android:layout_marginHorizontal="1dp"
-                    android:textColor="@color/day_text"
-                    android:textAllCaps="false"
-                    android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="10sp"
-                    android:autoSizeMaxTextSize="15sp"
-                    android:id="@+id/tb_sat"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:minWidth="0dp"
-                    android:paddingStart="0dp"
-                    android:paddingEnd="0dp"
-                    android:textOn="@string/day_sat_short"
-                    android:textOff="@string/day_sat_short"
-                    android:text="@string/day_sat_short"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <ToggleButton
-                    android:background="@drawable/bg_weekday"
-                    android:layout_marginHorizontal="1dp"
-                    android:textColor="@color/day_text"
-                    android:textAllCaps="false"
-                    android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="10sp"
-                    android:autoSizeMaxTextSize="15sp"
-                    android:id="@+id/tb_sun"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:minWidth="0dp"
-                    android:paddingStart="0dp"
-                    android:paddingEnd="0dp"
-                    android:textOn="@string/day_sun_short"
-                    android:textOff="@string/day_sun_short"
-                    android:text="@string/day_sun_short"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="horizontal" android:baselineAligned="false">
+                    <ToggleButton
+                        android:id="@+id/tb_mon" style="@style/WeekdayToggle"
+                        android:textOn="@string/day_mon_short" android:textOff="@string/day_mon_short" />
+                    <ToggleButton
+                        android:id="@+id/tb_tue" style="@style/WeekdayToggle"
+                        android:textOn="@string/day_tue_short" android:textOff="@string/day_tue_short" />
+                    <ToggleButton
+                        android:id="@+id/tb_wed" style="@style/WeekdayToggle"
+                        android:textOn="@string/day_wed_short" android:textOff="@string/day_wed_short" />
+                    <ToggleButton
+                        android:id="@+id/tb_thu" style="@style/WeekdayToggle"
+                        android:textOn="@string/day_thu_short" android:textOff="@string/day_thu_short" />
+                    <ToggleButton
+                        android:id="@+id/tb_fri" style="@style/WeekdayToggle"
+                        android:textOn="@string/day_fri_short" android:textOff="@string/day_fri_short" />
+                    <ToggleButton
+                        android:id="@+id/tb_sat" style="@style/WeekdayToggle"
+                        android:textOn="@string/day_sat_short" android:textOff="@string/day_sat_short" />
+                    <ToggleButton
+                        android:id="@+id/tb_sun" style="@style/WeekdayToggle"
+                        android:textOn="@string/day_sun_short" android:textOff="@string/day_sun_short" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- Ringtone / Sound Picker Row -->
@@ -301,6 +196,13 @@
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
+
+    <TextView
+        android:id="@+id/tv_schedule_preview"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingVertical="6dp" android:gravity="center"
+        android:fontFamily="sans-serif-medium" android:textSize="14sp"
+        android:textColor="@color/primary" android:accessibilityLiveRegion="polite" />
 
     <!-- Action Buttons Pinned at Bottom -->
     <LinearLayout

@@ -205,4 +205,6 @@
     <string name="nap_expired">Nap ended · choose a new duration above</string>
     <string name="nap_preset_invalid">Check the duration of this preset before starting a nap.</string>
     <string name="registration_not_saved">Alarm saved, but the system could not schedule it. Check the warning on the home screen.</string>
+    <string name="edit_disabled">This alarm will stay off after saving.</string>
+    <string name="edit_skipped">No upcoming ring with these skip dates.</string>
 </resources>

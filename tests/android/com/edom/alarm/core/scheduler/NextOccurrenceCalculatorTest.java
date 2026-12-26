@@ -23,6 +23,7 @@ public final class NextOccurrenceCalculatorTest {
 
   private static void runAll() {
     resolvesCustomDayBitmaskUsingSundayAsBitZero();
+    checksPresetWeekBoundaries();
     appliesStatutoryHolidaysAndMakeupWorkdays();
     skipsExplicitlySkippedDates();
     doesNotRollOverASkippedOneShotAlarm();
@@ -44,6 +45,30 @@ public final class NextOccurrenceCalculatorTest {
         Instant.parse("2026-06-08T09:00:00Z").toEpochMilli(),
         trigger,
         "bit one selects Monday when bit zero is Sunday");
+  }
+
+  private static void checksPresetWeekBoundaries() {
+    NextOccurrenceCalculator calculator = new DefaultNextOccurrenceCalculator(new FakeHolidayCalendar());
+    Instant saturday = Instant.parse("2026-12-26T11:58:00Z");
+    StoredAlarm workweek = alarm(1, 0x3e, false, Collections.emptySet(), 12, 0);
+    StoredAlarm weekends = alarm(1, 0x41, false, Collections.emptySet(), 12, 0);
+    StoredAlarm daily = alarm(1, 0x7f, false, Collections.emptySet(), 12, 0);
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-12-28T12:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(workweek, saturday, UTC),
+        "Mon-Fri ignores the weekend, independently of the statutory calendar");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-12-26T12:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(weekends, saturday, UTC),
+        "Saturday matches a weekend preset");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-12-27T12:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(weekends, saturday.plusSeconds(120), UTC),
+        "Sunday follows an elapsed Saturday alarm");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-12-27T12:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(daily, saturday.plusSeconds(120), UTC),
+        "daily includes Sunday");
   }
 
   private static void appliesStatutoryHolidaysAndMakeupWorkdays() {

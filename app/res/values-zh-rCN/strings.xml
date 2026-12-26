@@ -205,4 +205,6 @@
     <string name="nap_expired">小憩已到时，可在上方重新选择时长</string>
     <string name="nap_preset_invalid">请先检查这个档位的小憩时长。</string>
     <string name="registration_not_saved">闹钟已保存，但系统未能安排响铃。请查看首页提示。</string>
+    <string name="edit_disabled">当前闹钟已关闭，保存后仍保持关闭。</string>
+    <string name="edit_skipped">选中的响铃日期已跳过，没有可用的响铃时间。</string>
 </resources>

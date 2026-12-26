@@ -14,7 +14,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
-import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
@@ -26,7 +25,6 @@ import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
@@ -359,7 +357,7 @@ public class MainActivity extends Activity {
                 new ArrayList<>()
         );
 
-        StoredAlarm nap = toStoredAlarm(napItem, null).withOccurrence(triggerMs, 1L);
+        StoredAlarm nap = napItem.toStoredAlarm().withOccurrence(triggerMs, 1L);
         mAlarmStore.save(nap);
         if (!confirmRegistration(nap, reconcileAndPresent())) {
             return;
@@ -486,7 +484,7 @@ public class MainActivity extends Activity {
         if (!isCurrent(item)) {
             return false;
         }
-        StoredAlarm updated = toStoredAlarm(item, item.original);
+        StoredAlarm updated = item.toStoredAlarm();
         mAlarmStore.save(updated);
         if (!updated.enabled || updated.occurrenceId.isEmpty()) {
             cancelAlarmInSystem(updated.id);
@@ -577,37 +575,5 @@ public class MainActivity extends Activity {
         item.original = alarm;
         item.nextTriggerAtMs = alarm.nextTriggerAtMs;
         return item;
-    }
-
-    private StoredAlarm toStoredAlarm(
-            AlarmListAdapter.AlarmItemModel item, StoredAlarm existing) {
-        boolean scheduleChanged = existing == null
-                || existing.hour != item.hour
-                || existing.minute != item.minute
-                || existing.enabled != item.isEnabled
-                || existing.repeatMode != item.repeatMode
-                || existing.daysBitmask != item.daysBitmask
-                || existing.quickNap != item.isQuickNap
-                || !existing.skippedDates.equals(new LinkedHashSet<>(item.skippedDates));
-        return new StoredAlarm(
-                item.id,
-                item.hour,
-                item.minute,
-                item.isEnabled,
-                item.repeatMode,
-                item.daysBitmask,
-                item.label,
-                item.isQuickNap,
-                item.ringtoneUri,
-                item.ringtoneTitle,
-                item.vibrateEnabled,
-                new LinkedHashSet<>(item.skippedDates),
-                scheduleChanged ? 0L : existing.nextTriggerAtMs,
-                existing == null ? 0L : existing.occurrenceGeneration,
-                scheduleChanged ? "" : existing.occurrenceId,
-                scheduleChanged ? "" : existing.lastClaimedOccurrenceId,
-                existing == null ? MissedState.NONE : existing.missedState,
-                existing == null ? "" : existing.sourceJson)
-                .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount);
     }
 }
