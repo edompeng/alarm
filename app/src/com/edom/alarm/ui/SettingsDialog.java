@@ -259,10 +259,14 @@ public class SettingsDialog extends AlarmDialog {
             else if (advCheckId == R.id.rb_adv_45) selectedAdvMinutes = 45;
             else if (advCheckId == R.id.rb_adv_60) selectedAdvMinutes = 60;
 
-            int s1 = parseInt(etSlot1Val.getText().toString(), 15);
-            int s2 = parseInt(etSlot2Val.getText().toString(), 30);
-            int s3 = parseInt(etSlot3Val.getText().toString(), 45);
-            int s4 = parseInt(etSlot4Val.getText().toString(), 60);
+            int s1 = NapEditDialog.readDuration(etSlot1Val, spSlot1Unit);
+            if (s1 == 0) return;
+            int s2 = NapEditDialog.readDuration(etSlot2Val, spSlot2Unit);
+            if (s2 == 0) return;
+            int s3 = NapEditDialog.readDuration(etSlot3Val, spSlot3Unit);
+            if (s3 == 0) return;
+            int s4 = NapEditDialog.readDuration(etSlot4Val, spSlot4Unit);
+            if (s4 == 0) return;
 
             String u1 = spSlot1Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
             String u2 = spSlot2Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
@@ -339,14 +343,5 @@ public class SettingsDialog extends AlarmDialog {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
         spinner.setSelection(index);
-    }
-
-    private int parseInt(String str, int defaultVal) {
-        try {
-            int val = Integer.parseInt(str.trim());
-            return val > 0 ? val : defaultVal;
-        } catch (Exception e) {
-            return defaultVal;
-        }
     }
 }

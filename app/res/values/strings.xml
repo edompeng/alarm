@@ -199,4 +199,10 @@
     <string name="snooze_success">Snoozed until %1$s</string>
     <string name="alarm_at_time">Alarm · %1$s</string>
     <string name="ring_command_retry">Could not apply that action. Please try again.</string>
+    <string name="nap_title_number">Edit Quick Nap %1$d</string>
+    <string name="nap_invalid_minutes">Enter 1–%1$d minutes</string>
+    <string name="nap_invalid_hours">Enter 1–%1$d hours</string>
+    <string name="nap_expired">Nap ended · choose a new duration above</string>
+    <string name="nap_preset_invalid">Check the duration of this preset before starting a nap.</string>
+    <string name="registration_not_saved">Alarm saved, but the system could not schedule it. Check the warning on the home screen.</string>
 </resources>

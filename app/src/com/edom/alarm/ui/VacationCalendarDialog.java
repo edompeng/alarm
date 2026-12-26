@@ -174,6 +174,10 @@ public class VacationCalendarDialog extends AlarmDialog {
             return false;
         }
         if (date.equals(LocalDate.now()) && mAlarm != null) {
+            if (mAlarm.repeatMode == 0 && mAlarm.isEnabled && mAlarm.nextTriggerAtMs > 0L) {
+                // Durations can still be pending seconds into the displayed minute.
+                return mAlarm.nextTriggerAtMs > System.currentTimeMillis();
+            }
             return LocalTime.now().isBefore(LocalTime.of(mAlarm.hour, mAlarm.minute));
         }
         return true;

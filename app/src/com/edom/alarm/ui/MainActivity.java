@@ -19,6 +19,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
+import com.edom.alarm.core.scheduler.NapDuration;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 
@@ -325,18 +326,24 @@ public class MainActivity extends Activity {
     }
 
     private void triggerQuickNapBySlot(int slotIndex, int val, String unit) {
-        int minutes = SettingsDialog.UNIT_HOURS.equals(unit) ? val * 60 : val;
-        triggerQuickNap(minutes, val, unit);
-    }
-
-    private void triggerQuickNap(int minutes, int originalVal, String unit) {
+        boolean hours = SettingsDialog.UNIT_HOURS.equals(unit);
+        if ((!hours && !SettingsDialog.UNIT_MINUTES.equals(unit)) || !NapDuration.valid(val, hours)) {
+            Toast.makeText(this, R.string.nap_preset_invalid, Toast.LENGTH_LONG).show();
+            openNapEdit(slotIndex, val, unit);
+            return;
+        }
+        long nowMs = System.currentTimeMillis();
+        long triggerMs = NapDuration.triggerAt(nowMs, val, hours);
         Calendar cal = Calendar.getInstance();
-        cal.add(Calendar.MINUTE, minutes);
+        cal.setTimeInMillis(triggerMs);
         int hour = cal.get(Calendar.HOUR_OF_DAY);
         int minute = cal.get(Calendar.MINUTE);
 
-        long id = System.currentTimeMillis();
-        String unitLabel = formatNapButtonText(originalVal, unit);
+        long id = nowMs;
+        while (mAlarmStore.findById(id) != null) {
+            id++;
+        }
+        String unitLabel = formatNapButtonText(val, unit);
         AlarmListAdapter.AlarmItemModel napItem = new AlarmListAdapter.AlarmItemModel(
                 id,
                 hour,
@@ -352,16 +359,23 @@ public class MainActivity extends Activity {
                 new ArrayList<>()
         );
 
-        StoredAlarm nap = toStoredAlarm(napItem, null).withOccurrence(cal.getTimeInMillis(), 1L);
+        StoredAlarm nap = toStoredAlarm(napItem, null).withOccurrence(triggerMs, 1L);
         mAlarmStore.save(nap);
-        reconcileAndPresent();
+        if (!confirmRegistration(nap, reconcileAndPresent())) {
+            return;
+        }
         for (int index = 0; index < mAlarms.size(); index++) {
             if (mAlarms.get(index).id == nap.id) {
-                mAlarmListView.setSelection(index + mAlarmListView.getHeaderViewsCount());
+                int position = index + mAlarmListView.getHeaderViewsCount();
+                if (position > mAlarmListView.getLastVisiblePosition()) {
+                    mAlarmListView.setSelection(position);
+                }
                 break;
             }
         }
-        Toast.makeText(this, getString(R.string.toast_nap_scheduled, String.format("%02d:%02d", hour, minute)), Toast.LENGTH_SHORT).show();
+        String when = RingCountdownFormatter.date(this, nowMs, triggerMs)
+                + " " + RingCountdownFormatter.time(this, triggerMs);
+        Toast.makeText(this, getString(R.string.toast_nap_scheduled, when), Toast.LENGTH_SHORT).show();
     }
 
     private final AlarmEditDialog.OnAlarmSavedListener mSavedListener = new AlarmEditDialog.OnAlarmSavedListener() {
@@ -477,12 +491,27 @@ public class MainActivity extends Activity {
         if (!updated.enabled || updated.occurrenceId.isEmpty()) {
             cancelAlarmInSystem(updated.id);
         }
-        reconcileAndPresent();
+        return confirmRegistration(updated, reconcileAndPresent());
+    }
+
+    private boolean confirmRegistration(StoredAlarm alarm, ReconcileReport report) {
+        if (alarm.enabled && (!report.completed || report.failedAlarmIds.contains(alarm.id))) {
+            mAlarmListView.setSelection(0);
+            Toast.makeText(this, R.string.registration_not_saved, Toast.LENGTH_LONG).show();
+            return false;
+        }
         return true;
     }
 
     private void sortAlarms() {
-        Collections.sort(mAlarms, (a, b) -> Integer.compare(a.hour * 60 + a.minute, b.hour * 60 + b.minute));
+        // Include the date and pending snooze so the first enabled row matches the dashboard.
+        Collections.sort(mAlarms, (a, b) -> {
+            long first = a.isEnabled && a.nextTriggerAtMs > 0L ? a.nextTriggerAtMs : Long.MAX_VALUE;
+            long second = b.isEnabled && b.nextTriggerAtMs > 0L ? b.nextTriggerAtMs : Long.MAX_VALUE;
+            int byTrigger = Long.compare(first, second);
+            return byTrigger != 0 ? byTrigger
+                    : Integer.compare(a.hour * 60 + a.minute, b.hour * 60 + b.minute);
+        });
     }
 
     private void updateView() {
@@ -533,10 +562,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void reconcileAndPresent() {
+    private ReconcileReport reconcileAndPresent() {
         ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_RESUME);
         loadAlarms();
         mProtectionPresenter.present(report);
+        return report;
     }
 
     private AlarmListAdapter.AlarmItemModel toViewModel(StoredAlarm alarm) {

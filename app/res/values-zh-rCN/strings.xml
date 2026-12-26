@@ -199,4 +199,10 @@
     <string name="snooze_success">将在 %1$s 再次响铃</string>
     <string name="alarm_at_time">闹钟 · %1$s</string>
     <string name="ring_command_retry">操作未成功，请重试。</string>
+    <string name="nap_title_number">修改小憩档位 %1$d</string>
+    <string name="nap_invalid_minutes">请输入 1 至 %1$d 分钟</string>
+    <string name="nap_invalid_hours">请输入 1 至 %1$d 小时</string>
+    <string name="nap_expired">小憩已到时，可在上方重新选择时长</string>
+    <string name="nap_preset_invalid">请先检查这个档位的小憩时长。</string>
+    <string name="registration_not_saved">闹钟已保存，但系统未能安排响铃。请查看首页提示。</string>
 </resources>

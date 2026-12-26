@@ -155,7 +155,13 @@ public class AlarmListAdapter extends BaseAdapter {
 
         // Format recurrence summary
         holder.tvRepeat.setVisibility(View.VISIBLE);
-        if (snoozed) {
+        boolean elapsedNap = item.isQuickNap && !item.isEnabled;
+        // A ringing nap retains its claim until dismissal. Re-enabling it as
+        // a duration without a future trigger would display a phantom alarm.
+        holder.swEnabled.setEnabled(!elapsedNap);
+        if (elapsedNap) {
+            holder.tvRepeat.setText(R.string.nap_expired);
+        } else if (snoozed) {
             holder.tvRepeat.setText(mContext.getString(R.string.snoozed_until, time));
         } else if (item.isQuickNap) {
             holder.tvRepeat.setVisibility(View.GONE);

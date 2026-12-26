@@ -31,7 +31,9 @@
 
         <EditText
             android:id="@+id/et_nap_duration"
-            android:layout_width="65dp"
+            android:layout_width="86dp"
+            android:selectAllOnFocus="true"
+            android:minHeight="48dp"
             android:layout_height="wrap_content"
             android:inputType="number"
             android:text="15"
@@ -49,6 +51,7 @@
             android:id="@+id/sp_nap_unit"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:layout_weight="1" />
     </LinearLayout>
 

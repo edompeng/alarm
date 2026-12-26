@@ -3,11 +3,10 @@ package com.edom.alarm.ui;
 import android.content.Context;
 import android.os.Bundle;
 import android.widget.ArrayAdapter;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Spinner;
 import android.widget.TextView;
-import android.widget.Toast;
+import com.edom.alarm.core.scheduler.NapDuration;
 import com.edom.alarm.R;
 
 /**
@@ -39,7 +38,7 @@ public class NapEditDialog extends AlarmDialog {
         setContentView(R.layout.dialog_nap_edit);
 
         TextView tvTitle = findViewById(R.id.tv_nap_edit_title);
-        tvTitle.setText(getContext().getString(R.string.nap_edit_title) + " - " + getContext().getString(R.string.nap_slot_1).replace("1", String.valueOf(mSlotIndex)));
+        tvTitle.setText(getContext().getString(R.string.nap_title_number, mSlotIndex));
 
         EditText etDuration = findViewById(R.id.et_nap_duration);
         etDuration.setText(String.valueOf(mCurrentVal));
@@ -56,21 +55,30 @@ public class NapEditDialog extends AlarmDialog {
         findViewById(R.id.btn_cancel_nap_edit).setOnClickListener(v -> dismiss());
 
         findViewById(R.id.btn_save_nap_edit).setOnClickListener(v -> {
-            String valStr = etDuration.getText().toString().trim();
-            int val;
-            try {
-                val = Integer.parseInt(valStr);
-                if (val <= 0) val = 15;
-            } catch (Exception e) {
-                val = 15;
-            }
-
-            String unit = spUnit.getSelectedItemPosition() == 1 ? SettingsDialog.UNIT_HOURS : SettingsDialog.UNIT_MINUTES;
+            int val = readDuration(etDuration, spUnit);
+            if (val == 0) return;
+            String unit = spUnit.getSelectedItemPosition() == 1
+                    ? SettingsDialog.UNIT_HOURS : SettingsDialog.UNIT_MINUTES;
 
             if (mListener != null) {
                 mListener.onNapSlotUpdated(mSlotIndex, val, unit);
             }
             dismiss();
         });
+    }
+
+    static int readDuration(EditText field, Spinner unit) {
+        boolean hours = unit.getSelectedItemPosition() == 1;
+        int value = NapDuration.parse(field.getText().toString(), hours);
+        if (value == 0) {
+            field.requestFocus();
+            field.setError(field.getContext().getString(
+                    hours ? R.string.nap_invalid_hours : R.string.nap_invalid_minutes,
+                    hours ? NapDuration.MAX_HOURS : NapDuration.MAX_MINUTES));
+            field.selectAll();
+        } else {
+            field.setError(null);
+        }
+        return value;
     }
 }
