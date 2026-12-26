@@ -67,6 +67,11 @@ if [ -z "${BASE_VERSION}" ]; then
   BASE_VERSION="1.0.0"
 fi
 
+if [[ ! "${BASE_VERSION}" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]]; then
+  echo "error: base tag contains unsupported characters" >&2
+  exit 2
+fi
+
 # Always stamp the live build time (China Standard Time, second precision) so every
 # push produces a new version/tag instead of reusing the previous release timestamp.
 DATE_TIME="$(TZ='Asia/Shanghai' date +'%Y%m%d%H%M%S')"

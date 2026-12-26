@@ -225,7 +225,7 @@ if [ -n "${OUTPUT_PATH}" ]; then
 fi
 
 # Signing-only mode: re-sign an existing APK with the resolved signing material.
-# Used by package_releases.sh so every ABI artifact shares the universal signer.
+# Retained for callers that already have an aligned APK.
 if [ "${SIGN_ONLY}" = true ]; then
   [ -f "${INPUT_APK}" ] || {
     echo "error: input APK does not exist: ${INPUT_APK}" >&2

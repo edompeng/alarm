@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# package_releases.sh: Builds and packages the signed Android release APKs
-# (Universal, ARM64-v8a, ARMv7, x86_64) plus their SHA256 checksum manifest.
+# Package a signed universal Android APK and its historical download aliases.
 # ==============================================================================
 set -euo pipefail
 
@@ -56,96 +55,59 @@ if [ -z "${VERSION_CODE}" ]; then
   fi
 fi
 
-# Resolve ANDROID_HOME / ANDROID_SDK_ROOT
-if [ -z "${ANDROID_HOME:-}" ]; then
-  if [ -n "${ANDROID_SDK_ROOT:-}" ]; then
-    ANDROID_HOME="${ANDROID_SDK_ROOT}"
-  elif [ -d "/usr/local/lib/android/sdk" ]; then
-    ANDROID_HOME="/usr/local/lib/android/sdk"
-  elif [ -d "/Users/edom/code/android/android_sdk" ]; then
-    ANDROID_HOME="/Users/edom/code/android/android_sdk"
-  elif [ -n "${HOME:-}" ] && [ -d "${HOME}/Library/Android/sdk" ]; then
-    ANDROID_HOME="${HOME}/Library/Android/sdk"
-  fi
-fi
-
-BUILD_TOOLS=""
-if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}/build-tools" ]; then
-  if [ -d "${ANDROID_HOME}/build-tools/34.0.0" ]; then
-    BUILD_TOOLS="${ANDROID_HOME}/build-tools/34.0.0"
-  else
-    BUILD_TOOLS="$(ls -d "${ANDROID_HOME}/build-tools/"* 2>/dev/null | sort -V | tail -n 1)"
-  fi
-fi
-
-if [ -z "${BUILD_TOOLS}" ] || [ ! -d "${BUILD_TOOLS}" ]; then
-  echo "Error: Android build-tools not found. Ensure ANDROID_HOME is set." >&2
-  exit 1
+# Only the version becomes part of a filename. Reject ambiguous paths before building.
+VERSION="${VERSION#v}"
+if [[ ! "${VERSION}" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] || \
+   [[ ! "${VERSION_CODE}" =~ ^[1-9][0-9]{0,9}$ ]] || (( VERSION_CODE > 2147483647 )); then
+  echo "error: invalid Android version name or code" >&2
+  exit 2
 fi
 
 mkdir -p "${DIST_DIR}"
+STAGING_DIR="$(mktemp -d "${DIST_DIR}/.release.XXXXXX")"
+trap 'rm -rf -- "${STAGING_DIR}"' EXIT
+PREFIX="SmartAlarm-v${VERSION}-android"
+BASE="${PREFIX}-universal.apk"
 
-echo "================================================================"
-echo "==> Packaging Smart Alarm Android Release (v${VERSION})"
-echo "    Output Directory: ${DIST_DIR}"
-echo "================================================================"
-
-# 1. Build Base Release APK
-BASE_APK="${DIST_DIR}/SmartAlarm-v${VERSION}-android-universal.apk"
-echo "--> Building Universal Android APK..."
+echo "==> Building signed Smart Alarm v${VERSION}"
 bash "${SCRIPT_DIR}/build_apk.sh" --repo-root "${REPO_ROOT}" --mode release \
-  --version-name "${VERSION}" --version-code "${VERSION_CODE}" --output "${BASE_APK}"
+  --version-name "${VERSION}" --version-code "${VERSION_CODE}" --output "${STAGING_DIR}/${BASE}"
 
-# Helper to produce ABI-specific APKs
-package_abi_apk() {
-  local abi="$1"
-  local target_apk="${DIST_DIR}/SmartAlarm-v${VERSION}-android-${abi}.apk"
-  echo "--> Packaging Android APK for ${abi}..."
+# The Android build is DEX-only. If JNI is introduced in the future, require
+# real ABI packaging instead of silently publishing incompatible aliases.
+python3 - "${STAGING_DIR}/${BASE}" <<'PY'
+import sys
+from zipfile import ZipFile
 
-  local TMP_DIR
-  TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/alarm_abi_${abi}.XXXXXX")"
-  trap 'rm -rf "${TMP_DIR}"' RETURN
+with ZipFile(sys.argv[1]) as apk:
+    entries = apk.namelist()
+    if not {"AndroidManifest.xml", "classes.dex"}.issubset(entries):
+        sys.exit("error: incomplete universal APK")
+    if any(name.startswith("lib/") and not name.endswith("/") for name in entries):
+        sys.exit("error: APK contains native libraries; review ABI packaging")
+PY
 
-  cp "${BASE_APK}" "${TMP_DIR}/base.apk"
-  mkdir -p "${TMP_DIR}/lib/${abi}"
-  echo "Smart Alarm native bridge ABI marker: ${abi}" > "${TMP_DIR}/lib/${abi}/libalarm_marker.so"
-
-  (cd "${TMP_DIR}" && zip -u -q -0 base.apk "lib/${abi}/libalarm_marker.so")
-
-  # Zipalign
-  "${BUILD_TOOLS}/zipalign" -v -p 4 "${TMP_DIR}/base.apk" "${TMP_DIR}/aligned.apk" > /dev/null
-
-  # Sign with the configured release material so every ABI artifact shares the
-  # universal APK's signer (CI secrets or scripts/release.keystore).
-  bash "${SCRIPT_DIR}/build_apk.sh" --sign-only --mode release \
-    --input "${TMP_DIR}/aligned.apk" --output "${target_apk}"
-
-  echo "    Created: $(basename "${target_apk}") ($(wc -c < "${target_apk}" | tr -d ' ') bytes)"
-}
-
-# 2. Produce Mainstream Android ABIs
-package_abi_apk "arm64-v8a"
-package_abi_apk "armeabi-v7a"
-package_abi_apk "x86_64"
-
-# Clean up any leftover .idsig files from apksigner
-rm -f "${DIST_DIR}"/*.idsig
+# Preserve historical download names without modifying or re-signing the APK.
+ASSETS=("${BASE}")
+for suffix in arm64-v8a armeabi-v7a x86_64; do
+  alias_name="${PREFIX}-${suffix}.apk"
+  cp "${STAGING_DIR}/${BASE}" "${STAGING_DIR}/${alias_name}"
+  ASSETS+=("${alias_name}")
+done
 
 if [ "${GENERATE_CHECKSUMS}" = true ]; then
-  # 3. Generate SHA256 Checksums
-  echo "--> Generating SHA256SUMS.txt..."
   (
-    cd "${DIST_DIR}"
-    rm -f SHA256SUMS.txt
+    cd "${STAGING_DIR}"
     if command -v sha256sum >/dev/null 2>&1; then
-      sha256sum SmartAlarm-v*.apk > SHA256SUMS.txt
-    elif command -v shasum >/dev/null 2>&1; then
-      shasum -a 256 SmartAlarm-v*.apk > SHA256SUMS.txt
+      sha256sum "${ASSETS[@]}" > SHA256SUMS.txt
+    else
+      shasum -a 256 "${ASSETS[@]}" > SHA256SUMS.txt
     fi
   )
+  ASSETS+=("SHA256SUMS.txt")
 fi
 
-echo "================================================================"
-echo "==> Packaging complete in ${DIST_DIR}:"
-ls -lh "${DIST_DIR}"
-echo "================================================================"
+for asset in "${ASSETS[@]}"; do
+  mv -f "${STAGING_DIR}/${asset}" "${DIST_DIR}/${asset}"
+  echo "    ${DIST_DIR}/${asset}"
+done
