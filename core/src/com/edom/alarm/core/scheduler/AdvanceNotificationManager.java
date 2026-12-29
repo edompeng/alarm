@@ -7,7 +7,6 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Build;
 import com.edom.alarm.R;
 import com.edom.alarm.ui.MainActivity;
 
@@ -42,23 +41,13 @@ public class AdvanceNotificationManager {
                 .build());
         skipIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
 
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
 
         PendingIntent skipPendingIntent = PendingIntent.getBroadcast(
                 context,
                 AlarmDeliveryPolicy.deterministicRequestCode(alarmId),
                 skipIntent,
                 flags);
-
-        Notification.Builder builder;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder = new Notification.Builder(context, CHANNEL_ID_ADVANCE);
-        } else {
-            builder = new Notification.Builder(context);
-        }
 
         String title = context.getString(R.string.upcoming_alarm) + ": " + alarmTimeStr;
         String content = String.format(
@@ -68,7 +57,12 @@ public class AdvanceNotificationManager {
         PendingIntent open = PendingIntent.getActivity(context,
                 AlarmDeliveryPolicy.deterministicRequestCode(alarmId),
                 new Intent(context, MainActivity.class), flags);
-        builder.setContentTitle(title)
+        // Existing channels can retain their original sound. Only a group summary may
+        // alert, and each reminder is a standalone child with no summary posted.
+        Notification.Builder builder = new Notification.Builder(context, CHANNEL_ID_ADVANCE)
+                .setGroup(CHANNEL_ID_ADVANCE + ":" + alarmId)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+                .setContentTitle(title)
                 .setContentIntent(open)
                 .setTimeoutAfter(Math.max(1L, triggerAtMs - System.currentTimeMillis()))
                 .setContentText(content)
@@ -96,16 +90,16 @@ public class AdvanceNotificationManager {
     }
 
     private static void ensureChannel(Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID_ADVANCE,
-                    context.getString(R.string.advance_notification_channel),
-                    NotificationManager.IMPORTANCE_DEFAULT);
-            channel.setDescription(context.getString(R.string.advance_notification_channel_description));
-            NotificationManager nm = context.getSystemService(NotificationManager.class);
-            if (nm != null) {
-                nm.createNotificationChannel(channel);
-            }
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID_ADVANCE,
+                context.getString(R.string.advance_notification_channel),
+                NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription(context.getString(R.string.advance_notification_channel_description));
+        channel.setSound(null, null);
+        channel.enableVibration(false);
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null) {
+            nm.createNotificationChannel(channel);
         }
     }
 }

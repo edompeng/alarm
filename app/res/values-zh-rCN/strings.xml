@@ -15,7 +15,7 @@
     <string name="language_zh">简体中文</string>
     <string name="language_en">English</string>
     <string name="advance_notification">提前提醒通知</string>
-    <string name="advance_notif_summary">响铃前在通知栏发送提醒</string>
+    <string name="advance_notif_summary">响铃前仅在通知栏提醒，不发声、不振动</string>
     <string name="power_button_dismiss">按电源键关闭响铃</string>
     <string name="power_button_dismiss_summary">响铃界面按电源键（熄屏）即关闭本次响铃</string>
     <string name="delete_expired_alarms">自动删除失效闹钟</string>
@@ -77,7 +77,7 @@
     <string name="alarm_notification_channel">闹钟响铃</string>
     <string name="alarm_notification_channel_description">当前闹钟的声音与振动</string>
     <string name="advance_notification_channel">即将响铃提醒</string>
-    <string name="advance_notification_channel_description">响铃前的提前提醒通知，支持快捷关闭</string>
+    <string name="advance_notification_channel_description">静音显示即将响铃的闹钟，可跳过本次响铃</string>
     <string name="alarm_protection_limited">闹钟准时送达受限，需要配置权限</string>
     <string name="alarm_protection_exact_limited">请允许“闹钟和提醒”权限，以确保闹钟准时响铃。</string>
     <string name="alarm_protection_notification_limited">请允许发送通知，以便响铃提醒正常展示。</string>
