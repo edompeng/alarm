@@ -30,6 +30,10 @@
     <string name="nap_slot_2">Slot 2</string>
     <string name="nap_slot_3">Slot 3</string>
     <string name="nap_slot_4">Slot 4</string>
+    <string name="nap_slot_1_unit_desc">Slot 1 unit</string>
+    <string name="nap_slot_2_unit_desc">Slot 2 unit</string>
+    <string name="nap_slot_3_unit_desc">Slot 3 unit</string>
+    <string name="nap_slot_4_unit_desc">Slot 4 unit</string>
     <string name="unit_minutes">Minutes</string>
     <string name="unit_hours">Hours</string>
     <string name="unit_min_short">m</string>
@@ -108,6 +112,7 @@
     <!-- Alarm Edit Dialog -->
     <string name="set_alarm_time">Set Alarm Time</string>
     <string name="add_alarm_title">Add New Alarm</string>
+    <string name="alarm_label">Alarm Label</string>
     <string name="alarm_label_hint">Label (optional)</string>
     <string name="repeat_mode">Repeat Mode</string>
     <string name="repeat_once_default">Ring Once (Default)</string>
@@ -127,6 +132,13 @@
     <string name="day_fri_short">Fri</string>
     <string name="day_sat_short">Sat</string>
     <string name="day_sun_short">Sun</string>
+    <string name="day_mon_full">Monday</string>
+    <string name="day_tue_full">Tuesday</string>
+    <string name="day_wed_full">Wednesday</string>
+    <string name="day_thu_full">Thursday</string>
+    <string name="day_fri_full">Friday</string>
+    <string name="day_sat_full">Saturday</string>
+    <string name="day_sun_full">Sunday</string>
 
     <!-- Alarm Card Recurrence Text -->
     <string name="repeat_every_day">Every Day</string>
