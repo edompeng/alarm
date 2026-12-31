@@ -64,6 +64,12 @@
             android:label="@string/updates_title"
             android:parentActivityName=".ui.MainActivity" />
 
+        <activity
+            android:name=".ui.AlarmReliabilityActivity"
+            android:exported="false"
+            android:label="@string/alarm_reliability_title"
+            android:parentActivityName=".ui.MainActivity" />
+
         <!-- Device alarm tone selection and preview -->
         <activity
             android:name=".ui.RingtonePickerActivity"
