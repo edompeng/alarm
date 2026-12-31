@@ -1,11 +1,169 @@
 #!/usr/bin/env bash
-# Shared setup for the two destructive Android test matrices. Source after run_step.
+# Shared runner, safety guards, and delivery checks for Android verification matrices.
 FORCED_IDLE=0
 PREVIOUS_EXACT_MODE=''
 TEST_INSTALL_ATTEMPTED=0
 TEST_USER=''
 TEST_DIGEST=''
 TEST_VERSION=''
+DELIVERY_PREREQ_CHECK="${DELIVERY_PREREQ_CHECK:-}"
+
+init_verification_runner() {
+    local target_kind="$1"
+    local serial="$2"
+    local baseline_title="$3"
+    shift 3
+
+    TARGET_KIND="${target_kind}"
+    SERIAL="${serial}"
+    if [ -n "${ADB:-}" ]; then
+        ADB="${ADB}"
+    elif command -v adb > /dev/null 2>&1; then
+        ADB="$(command -v adb)"
+    else
+        ADB="/opt/homebrew/bin/adb"
+    fi
+    PACKAGE_NAME="com.edom.alarm"
+    BASELINE_DIR="${REPO_ROOT}/build/verification/alarm-delivery/baseline-${target_kind}"
+    SAFE_SERIAL="${SERIAL//[^A-Za-z0-9_.-]/_}"
+    BASELINE_FILE="${BASELINE_DIR}/${SAFE_SERIAL}-$(date +%Y%m%dT%H%M%S).txt"
+    DELIVERY_WAIT_SECONDS="${ALARM_DELIVERY_WAIT_SECONDS:-0}"
+    BASELINE_ONLY="${ALARM_DELIVERY_BASELINE_ONLY:-0}"
+    DELIVERY_PREREQ_CHECK=''
+    BASELINE_ALLOWED_STEPS=()
+
+    TOTAL_TESTS=0
+    PASSED_TESTS=0
+    FAILED_TESTS=0
+    UNVERIFIED_TESTS=0
+    BUILD_READY=0
+    SDK_LEVEL=0
+    umask 077
+
+    mkdir -p "${BASELINE_DIR}"
+    {
+        echo "${baseline_title}"
+        echo "serial=${SERIAL}"
+        echo "started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        local line
+        for line in "$@"; do
+            echo "${line}"
+        done
+        echo "component_injection_rule=diagnostic only; never acceptance evidence"
+    } > "${BASELINE_FILE}"
+}
+
+record_case() {
+    local state="$1"
+    local name="$2"
+    local detail="$3"
+    printf '%s | %s | %s\n' "${state}" "${name}" "${detail}" | tee -a "${BASELINE_FILE}"
+}
+
+run_step() {
+    local name="$1"
+    shift
+    if [ "${BASELINE_ONLY:-0}" = "1" ]; then
+        local allowed=0 step
+        for step in "${BASELINE_ALLOWED_STEPS[@]+"${BASELINE_ALLOWED_STEPS[@]}"}"; do
+            if [ "${name}" = "${step}" ]; then
+                allowed=1
+                break
+            fi
+        done
+        if [ "${allowed}" -eq 0 ]; then
+            record_case "SKIPPED" "${name}" "ALARM_DELIVERY_BASELINE_ONLY=1"
+            return 0
+        fi
+    fi
+    TOTAL_TESTS=$((TOTAL_TESTS + 1))
+    echo -n "[TEST ${TOTAL_TESTS}] ${name}... "
+    if "$@"; then
+        echo "PASSED"
+        PASSED_TESTS=$((PASSED_TESTS + 1))
+    else
+        echo "FAILED"
+        FAILED_TESTS=$((FAILED_TESTS + 1))
+    fi
+}
+
+run_delivery_case() {
+    local name="$1"
+    shift
+    TOTAL_TESTS=$((TOTAL_TESTS + 1))
+    echo -n "[DELIVERY ${TOTAL_TESTS}] ${name}... "
+    if "$@"; then
+        echo "PASSED"
+        PASSED_TESTS=$((PASSED_TESTS + 1))
+        record_case "PASS" "${name}" "case checks completed"
+    else
+        local result=$?
+        if [ "${result}" -eq 2 ]; then
+            local detail="prerequisite, API, or controllable occurrence unavailable"
+            if [ "${TARGET_KIND:-}" = "device" ]; then
+                detail="prerequisite, OEM behavior, or controllable occurrence unavailable"
+            fi
+            echo "UNVERIFIED"
+            UNVERIFIED_TESTS=$((UNVERIFIED_TESTS + 1))
+            record_case "UNVERIFIED" "${name}" "${detail}"
+        else
+            echo "FAILED"
+            FAILED_TESTS=$((FAILED_TESTS + 1))
+            record_case "FAIL" "${name}" "real registered-alarm assertion failed"
+        fi
+    fi
+}
+
+run_diagnostic() {
+    local name="$1"
+    shift
+    if [ "${BASELINE_ONLY:-0}" = "1" ]; then
+        record_case "SKIPPED" "${name}" "ALARM_DELIVERY_BASELINE_ONLY=1 excludes injected diagnostics"
+        return 0
+    fi
+    if "$@"; then
+        echo "[DIAGNOSTIC] ${name}: component entry point responded (not an acceptance pass)"
+        record_case "DIAGNOSTIC" "${name}" "injected component execution only"
+    else
+        echo "[DIAGNOSTIC] ${name}: component entry point unavailable (not an acceptance failure)"
+        record_case "DIAGNOSTIC" "${name}" "injected component execution unavailable"
+    fi
+}
+
+require_online_target() {
+    local matrix_label="$1"
+    local target_label="${2:-${TARGET_KIND:-device}}"
+    if [ "$("${ADB}" -s "${SERIAL}" get-state 2>/dev/null || true)" != "device" ]; then
+        record_case "UNVERIFIED" "${matrix_label}" "serial is unavailable or unauthorized"
+        echo "==> UNVERIFIED: ${target_label} ${SERIAL} is unavailable; baseline: ${BASELINE_FILE}"
+        exit 2
+    fi
+}
+
+finish_verification_run() {
+    local title="$1"
+    local upper_label="$2"
+    echo "========================================================================"
+    echo " ${title}"
+    echo " Target Device: ${SERIAL}"
+    echo " Total Tests:   ${TOTAL_TESTS}"
+    echo " Passed Tests:  ${PASSED_TESTS}"
+    echo " Failed Tests:  ${FAILED_TESTS}"
+    echo " Unverified:    ${UNVERIFIED_TESTS}"
+    echo " Baseline:      ${BASELINE_FILE}"
+    echo "========================================================================"
+
+    if [ "${FAILED_TESTS}" -eq 0 ] && [ "${UNVERIFIED_TESTS}" -eq 0 ]; then
+        echo "==> ALL ${upper_label} TESTS PASSED SUCCESSFULLY!"
+        exit 0
+    elif [ "${FAILED_TESTS}" -eq 0 ]; then
+        echo "==> ${upper_label} TESTS INCOMPLETE: UNVERIFIED CASES REMAIN."
+        exit 2
+    else
+        echo "==> SOME ${upper_label} TESTS FAILED!"
+        exit 1
+    fi
+}
 
 verification_target_is_clean() {
     local kind="$1" kernel boot
@@ -195,4 +353,152 @@ create_daily_alarm() {
 open_test_calendar() {
     alarm_ui hold tv_alarm_time && alarm_ui tap 'text:(Vacation Mode|休假模式).*' \
         && alarm_ui has gv_calendar_days
+}
+
+# Shared delivery acceptance checks. A package/component injection is diagnostic
+# only; PASS requires an existing AlarmManager operation and receiver-to-service
+# evidence after the selected exit state.
+check_delivery_prerequisite() {
+    if [ -n "${DELIVERY_PREREQ_CHECK:-}" ]; then
+        "${DELIVERY_PREREQ_CHECK}" || return 2
+    fi
+}
+
+capture_alarm_dump() {
+    "${ADB}" -s "${SERIAL}" shell dumpsys alarm 2>/dev/null | tr -d '\r' \
+        > "${BASELINE_DIR}/${SAFE_SERIAL}-dumpsys-alarm.txt"
+    "${ADB}" -s "${SERIAL}" shell dumpsys activity intents 2>/dev/null | tr -d '\r' \
+        >> "${BASELINE_DIR}/${SAFE_SERIAL}-dumpsys-alarm.txt"
+}
+
+has_real_registered_alarm() {
+    [ "${BUILD_READY}" -eq 1 ] || return 2
+    capture_alarm_dump
+    local dump_file="${BASELINE_DIR}/${SAFE_SERIAL}-dumpsys-alarm.txt"
+    grep -q "${PACKAGE_NAME}" "${dump_file}" && \
+        grep -q "com.edom.alarm.ACTION_ALARM_TRIGGER" "${dump_file}" && \
+        grep -q "AlarmTriggerReceiver" "${dump_file}"
+}
+
+test_shared_preferences_json_fixture() {
+    [ "${BUILD_READY}" -eq 1 ] || return 2
+    local prefs
+    prefs=$("${ADB}" -s "${SERIAL}" shell "run-as ${PACKAGE_NAME} ls shared_prefs" 2>/dev/null || true)
+    [ -n "${prefs}" ] || return 2
+    local fixture
+    fixture=$("${ADB}" -s "${SERIAL}" shell \
+        "run-as ${PACKAGE_NAME} cat shared_prefs/smart_alarm_prefs.xml" 2>/dev/null || true)
+    [ -n "${fixture}" ] || return 2
+    printf '%s\n' "${fixture}" > "${BASELINE_DIR}/${SAFE_SERIAL}-shared-prefs.xml"
+    echo "${fixture}" | grep -q "alarms_list"
+}
+
+test_manifest_delivery_components() {
+    [ "${BUILD_READY}" -eq 1 ] || return 2
+    local package_dump
+    package_dump=$("${ADB}" -s "${SERIAL}" shell dumpsys package "${PACKAGE_NAME}" 2>/dev/null || true)
+    [ -n "${package_dump}" ] || return 2
+    printf '%s\n' "${package_dump}" > "${BASELINE_DIR}/${SAFE_SERIAL}-package.txt"
+    echo "${package_dump}" | grep -q "AlarmTriggerReceiver" && \
+        echo "${package_dump}" | grep -q "BootCompletedReceiver" && \
+        echo "${package_dump}" | grep -q "AlarmRingingService"
+}
+
+test_pending_intent_identity() {
+    has_real_registered_alarm || return 2
+    grep -q "alarm://trigger/" "${BASELINE_DIR}/${SAFE_SERIAL}-dumpsys-alarm.txt"
+}
+
+test_capability_probes() {
+    [ "${BUILD_READY}" -eq 1 ] || return 2
+    {
+        echo "sdk=$("${ADB}" -s "${SERIAL}" shell getprop ro.build.version.sdk | tr -d '\r')"
+        "${ADB}" -s "${SERIAL}" shell cmd appops get "${PACKAGE_NAME}" SCHEDULE_EXACT_ALARM 2>&1 || true
+        "${ADB}" -s "${SERIAL}" shell cmd appops get "${PACKAGE_NAME}" USE_FULL_SCREEN_INTENT 2>&1 || true
+        "${ADB}" -s "${SERIAL}" shell dumpsys notification 2>&1 | grep "${PACKAGE_NAME}" || true
+    } > "${BASELINE_DIR}/${SAFE_SERIAL}-capabilities.txt"
+    [ -s "${BASELINE_DIR}/${SAFE_SERIAL}-capabilities.txt" ]
+}
+
+test_real_receiver_to_service_handoff() {
+    check_delivery_prerequisite || return 2
+    has_real_registered_alarm || return 2
+    [ "${DELIVERY_WAIT_SECONDS}" -gt 0 ] || return 2
+    local started
+    started=$(verification_log_start) || return 2
+    sleep "${DELIVERY_WAIT_SECONDS}"
+    capture_delivery_log "${started}" "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt" || return 1
+    grep -q "AlarmTriggerReceiver" "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt" && \
+        grep -q "AlarmRingingService" "${BASELINE_DIR}/${SAFE_SERIAL}-receiver-service-logcat.txt"
+}
+
+test_real_delivery_after_exit_state() {
+    local state_name="$1"
+    check_delivery_prerequisite || return 2
+    has_real_registered_alarm || return 2
+    [ "${DELIVERY_WAIT_SECONDS}" -gt 0 ] || return 2
+
+    local started
+    started=$(verification_log_start) || return 2
+    case "${state_name}" in
+        background)
+            "${ADB}" -s "${SERIAL}" shell input keyevent 3 > /dev/null
+            ;;
+        process-kill)
+            "${ADB}" -s "${SERIAL}" shell am kill --user current "${PACKAGE_NAME}" > /dev/null
+            ;;
+        recents-removal)
+            local task_id
+            task_id=$("${ADB}" -s "${SERIAL}" shell dumpsys activity activities 2>/dev/null | \
+                sed -nE "s/.*Task\\{#([0-9]+).*${PACKAGE_NAME}.*/\\1/p" | head -n 1)
+            [ -n "${task_id}" ] || return 2
+            "${ADB}" -s "${SERIAL}" shell cmd activity remove-task "${task_id}" > /dev/null
+            ;;
+        doze)
+            [ "${ALLOW_DEVICE_IDLE_TEST:-0}" = "1" ] || return 2
+            begin_idle_test || return 2
+            "${ADB}" -s "${SERIAL}" shell dumpsys deviceidle get deep | tr -d '\r' | grep -Fxq "IDLE" || { end_idle_test; return 1; }
+            ;;
+        *) return 1 ;;
+    esac
+
+    sleep "${DELIVERY_WAIT_SECONDS}"
+    end_idle_test || return 1
+    capture_delivery_log "${started}" "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt" || return 1
+    grep -q "AlarmTriggerReceiver" "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt" && \
+        grep -q "AlarmRingingService" "${BASELINE_DIR}/${SAFE_SERIAL}-${state_name}-logcat.txt"
+}
+
+test_force_stop_relaunch_reconciliation() {
+    check_delivery_prerequisite || return 2
+    has_real_registered_alarm || return 2
+    "${ADB}" -s "${SERIAL}" shell am force-stop --user current "${PACKAGE_NAME}"
+    "${ADB}" -s "${SERIAL}" shell am start -W -n "${PACKAGE_NAME}/.ui.MainActivity" > /dev/null
+    has_real_registered_alarm
+}
+
+test_capability_revoke_banner_and_restore() {
+    [ "${ALLOW_CAPABILITY_REVOCATION:-0}" = "1" ] || return 2
+    check_delivery_prerequisite || return 2
+    has_real_registered_alarm || return 2
+    begin_exact_revocation || return 2
+    "${ADB}" -s "${SERIAL}" shell am start -W -n "${PACKAGE_NAME}/.ui.MainActivity" > /dev/null || true
+    "${ADB}" -s "${SERIAL}" shell uiautomator dump /data/local/tmp/alarm_delivery_banner.xml > /dev/null
+    local dump
+    dump=$("${ADB}" -s "${SERIAL}" shell cat /data/local/tmp/alarm_delivery_banner.xml 2>/dev/null || true)
+    end_exact_revocation || return 1
+    echo "${dump}" | grep -Eqi "limited|protection|受限|保护"
+}
+
+test_stale_duplicate_expired_and_missed_ack() {
+    # No injected payload is accepted as delivery proof. This case becomes runnable
+    # only when a controllable persisted fixture and real registered occurrence exist.
+    has_real_registered_alarm || return 2
+    return 2
+}
+
+cleanup_delivery_state() {
+    end_idle_test || return 1
+    "${ADB}" -s "${SERIAL}" shell input keyevent 3 > /dev/null 2>&1 || true
+    return 0
 }
