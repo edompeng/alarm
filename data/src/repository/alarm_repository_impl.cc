@@ -6,6 +6,29 @@
 
 namespace edom::alarm::data {
 
+static void BindCommonAlarmColumns(sqlite3_stmt* stmt, const AlarmEntity& alarm) {
+    sqlite3_bind_text(stmt, 1, alarm.label.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 2, alarm.hour);
+    sqlite3_bind_int(stmt, 3, alarm.minute);
+    sqlite3_bind_int(stmt, 4, alarm.is_enabled ? 1 : 0);
+    sqlite3_bind_int(stmt, 5, static_cast<int>(alarm.repeat_mode));
+    sqlite3_bind_int(stmt, 6, alarm.days_bitmask);
+    sqlite3_bind_int(stmt, 7, alarm.volume);
+    sqlite3_bind_int(stmt, 8, alarm.crescendo_seconds);
+    sqlite3_bind_text(stmt, 9, alarm.vibration_pattern.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 10, alarm.vibration_intensity);
+    sqlite3_bind_int(stmt, 11, alarm.force_speaker ? 1 : 0);
+    sqlite3_bind_text(stmt, 12, alarm.ringtone_type.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 13, alarm.ringtone_uri.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 14, alarm.ringtone_fallback_uri.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 15, alarm.snooze_interval_minutes);
+    sqlite3_bind_int(stmt, 16, alarm.snooze_max_count);
+    sqlite3_bind_text(stmt, 17, alarm.challenge_type.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 18, alarm.challenge_difficulty);
+    sqlite3_bind_int(stmt, 19, alarm.tts_enabled ? 1 : 0);
+    sqlite3_bind_int64(stmt, 20, alarm.next_trigger_time);
+}
+
 AlarmRepositoryImpl::AlarmRepositoryImpl(AlarmDatabaseHelper* db_helper) : db_helper_(db_helper) {}
 
 int64_t AlarmRepositoryImpl::InsertAlarm(const AlarmEntity& alarm) {
@@ -27,26 +50,7 @@ int64_t AlarmRepositoryImpl::InsertAlarm(const AlarmEntity& alarm) {
         return -1;
     }
 
-    sqlite3_bind_text(stmt, 1, alarm.label.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 2, alarm.hour);
-    sqlite3_bind_int(stmt, 3, alarm.minute);
-    sqlite3_bind_int(stmt, 4, alarm.is_enabled ? 1 : 0);
-    sqlite3_bind_int(stmt, 5, static_cast<int>(alarm.repeat_mode));
-    sqlite3_bind_int(stmt, 6, alarm.days_bitmask);
-    sqlite3_bind_int(stmt, 7, alarm.volume);
-    sqlite3_bind_int(stmt, 8, alarm.crescendo_seconds);
-    sqlite3_bind_text(stmt, 9, alarm.vibration_pattern.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 10, alarm.vibration_intensity);
-    sqlite3_bind_int(stmt, 11, alarm.force_speaker ? 1 : 0);
-    sqlite3_bind_text(stmt, 12, alarm.ringtone_type.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 13, alarm.ringtone_uri.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 14, alarm.ringtone_fallback_uri.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 15, alarm.snooze_interval_minutes);
-    sqlite3_bind_int(stmt, 16, alarm.snooze_max_count);
-    sqlite3_bind_text(stmt, 17, alarm.challenge_type.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 18, alarm.challenge_difficulty);
-    sqlite3_bind_int(stmt, 19, alarm.tts_enabled ? 1 : 0);
-    sqlite3_bind_int64(stmt, 20, alarm.next_trigger_time);
+    BindCommonAlarmColumns(stmt, alarm);
     sqlite3_bind_int64(stmt, 21, alarm.created_at);
     sqlite3_bind_int64(stmt, 22, alarm.updated_at);
 
@@ -78,26 +82,7 @@ bool AlarmRepositoryImpl::UpdateAlarm(const AlarmEntity& alarm) {
         return false;
     }
 
-    sqlite3_bind_text(stmt, 1, alarm.label.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 2, alarm.hour);
-    sqlite3_bind_int(stmt, 3, alarm.minute);
-    sqlite3_bind_int(stmt, 4, alarm.is_enabled ? 1 : 0);
-    sqlite3_bind_int(stmt, 5, static_cast<int>(alarm.repeat_mode));
-    sqlite3_bind_int(stmt, 6, alarm.days_bitmask);
-    sqlite3_bind_int(stmt, 7, alarm.volume);
-    sqlite3_bind_int(stmt, 8, alarm.crescendo_seconds);
-    sqlite3_bind_text(stmt, 9, alarm.vibration_pattern.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 10, alarm.vibration_intensity);
-    sqlite3_bind_int(stmt, 11, alarm.force_speaker ? 1 : 0);
-    sqlite3_bind_text(stmt, 12, alarm.ringtone_type.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 13, alarm.ringtone_uri.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 14, alarm.ringtone_fallback_uri.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 15, alarm.snooze_interval_minutes);
-    sqlite3_bind_int(stmt, 16, alarm.snooze_max_count);
-    sqlite3_bind_text(stmt, 17, alarm.challenge_type.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 18, alarm.challenge_difficulty);
-    sqlite3_bind_int(stmt, 19, alarm.tts_enabled ? 1 : 0);
-    sqlite3_bind_int64(stmt, 20, alarm.next_trigger_time);
+    BindCommonAlarmColumns(stmt, alarm);
     sqlite3_bind_int64(stmt, 21, alarm.updated_at);
     sqlite3_bind_int64(stmt, 22, alarm.id);
 
@@ -172,14 +157,14 @@ bool AlarmRepositoryImpl::GetAlarmById(int64_t alarm_id, AlarmEntity* out_alarm)
     return found;
 }
 
-bool AlarmRepositoryImpl::GetAllAlarms(std::vector<AlarmEntity>* out_alarms) {
-    if (!db_helper_ || !db_helper_->IsOpen() || !out_alarms) {
+static bool QueryAlarms(AlarmDatabaseHelper* db_helper, const char* sql,
+                        std::vector<AlarmEntity>* out_alarms) {
+    if (!db_helper || !db_helper->IsOpen() || !out_alarms) {
         return false;
     }
     out_alarms->clear();
-    const char* sql = "SELECT * FROM alarms ORDER BY hour ASC, minute ASC;";
     sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(db_helper_->GetDatabase(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
+    if (sqlite3_prepare_v2(db_helper->GetDatabase(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
         return false;
     }
     while (sqlite3_step(stmt) == SQLITE_ROW) {
@@ -191,23 +176,15 @@ bool AlarmRepositoryImpl::GetAllAlarms(std::vector<AlarmEntity>* out_alarms) {
     return true;
 }
 
+bool AlarmRepositoryImpl::GetAllAlarms(std::vector<AlarmEntity>* out_alarms) {
+    return QueryAlarms(db_helper_, "SELECT * FROM alarms ORDER BY hour ASC, minute ASC;",
+                       out_alarms);
+}
+
 bool AlarmRepositoryImpl::GetEnabledAlarms(std::vector<AlarmEntity>* out_alarms) {
-    if (!db_helper_ || !db_helper_->IsOpen() || !out_alarms) {
-        return false;
-    }
-    out_alarms->clear();
-    const char* sql = "SELECT * FROM alarms WHERE is_enabled = 1 ORDER BY next_trigger_time ASC;";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(db_helper_->GetDatabase(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
-        return false;
-    }
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        AlarmEntity alarm;
-        PopulateAlarmFromStmt(stmt, &alarm);
-        out_alarms->push_back(alarm);
-    }
-    sqlite3_finalize(stmt);
-    return true;
+    return QueryAlarms(db_helper_,
+                       "SELECT * FROM alarms WHERE is_enabled = 1 ORDER BY next_trigger_time ASC;",
+                       out_alarms);
 }
 
 bool AlarmRepositoryImpl::AddSkipDate(int64_t alarm_id, const std::string& skip_date) {

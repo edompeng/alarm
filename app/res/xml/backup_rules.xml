@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="sharedpref" path="smart_alarm_prefs.xml" />
+    <exclude domain="sharedpref" path="app_updates.xml" />
+    <exclude domain="root" path="cache" />
+    <exclude domain="root" path="code_cache" />
+</full-backup-content>

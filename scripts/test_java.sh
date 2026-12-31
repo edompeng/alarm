@@ -73,6 +73,8 @@ POLICY_SOURCES=(
   "core/src/com/edom/alarm/core/scheduler/NapDuration.java"
   "core/src/com/edom/alarm/core/scheduler/SnoozePolicy.java"
   "app/src/com/edom/alarm/ui/HolidayRules.java"
+  "app/src/com/edom/alarm/ui/HolidaySyncState.java"
+  "app/src/com/edom/alarm/ui/RingingSwipeGuard.java"
   "app/src/com/edom/alarm/ui/UpdateRelease.java"
   "app/src/com/edom/alarm/ui/VacationCalendarAccessibilityHelper.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmDeliveryModels.java"
@@ -83,6 +85,7 @@ POLICY_SOURCES=(
   "core/src/com/edom/alarm/core/scheduler/AlarmDeliveryPolicy.java"
   "core/src/com/edom/alarm/core/scheduler/DefaultNextOccurrenceCalculator.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmScheduleReconciler.java"
+  "core/src/com/edom/alarm/core/scheduler/AlarmBackupCodec.java"
 )
 
 JAVA_SOURCES=()

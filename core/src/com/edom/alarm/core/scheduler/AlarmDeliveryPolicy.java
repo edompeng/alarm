@@ -194,6 +194,40 @@ public final class AlarmDeliveryPolicy {
                 ? ProtectionLevel.FULL : ProtectionLevel.LIMITED;
     }
 
+    public static int countMissingCoreCapabilities(
+            CapabilitySnapshot capabilities, boolean ringChannelLimited) {
+        if (capabilities == null) {
+            return 3;
+        }
+        int missing = 0;
+        if (!capabilities.exactAlarmAvailable) {
+            missing++;
+        }
+        if (!capabilities.notificationsAvailable || ringChannelLimited) {
+            missing++;
+        }
+        if (!capabilities.fullScreenAvailable) {
+            missing++;
+        }
+        return missing;
+    }
+
+    public static int countRemainingSetupSteps(
+            CapabilitySnapshot capabilities,
+            boolean ringChannelLimited,
+            boolean batteryOptimizationIgnored) {
+        int missing = countMissingCoreCapabilities(capabilities, ringChannelLimited);
+        if (!batteryOptimizationIgnored) {
+            missing++;
+        }
+        return missing;
+    }
+
+    public static boolean shouldShowSetupWarning(
+            CapabilitySnapshot capabilities, boolean ringChannelLimited) {
+        return countMissingCoreCapabilities(capabilities, ringChannelLimited) > 0;
+    }
+
     public static boolean isForceStopGuidanceRequired(int apiLevel) {
         return apiLevel >= 30;
     }
