@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
@@ -15,22 +16,43 @@ final class HolidayRules {
     static final int MAX_BYTES = 1 << 20;
     final Set<String> holidays;
     final Set<String> workdays;
+    private final Set<LocalDate> holidayDates;
+    private final Set<LocalDate> workdayDates;
 
     HolidayRules(Set<String> holidays, Set<String> workdays) {
         this.holidays = Collections.unmodifiableSet(new HashSet<>(holidays));
         this.workdays = Collections.unmodifiableSet(new HashSet<>(workdays));
+        this.holidayDates = parseDates(this.holidays);
+        this.workdayDates = parseDates(this.workdays);
     }
 
     boolean isWorkday(LocalDate date) {
-        String key = date.toString();
-        if (workdays.contains(key)) {
+        if (workdayDates.contains(date)) {
             return true;
         }
-        if (holidays.contains(key)) {
+        if (holidayDates.contains(date)) {
             return false;
         }
         DayOfWeek day = date.getDayOfWeek();
         return day != DayOfWeek.SATURDAY && day != DayOfWeek.SUNDAY;
+    }
+
+    private static Set<LocalDate> parseDates(Set<String> rawDates) {
+        if (rawDates.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<LocalDate> parsed = new HashSet<>(rawDates.size());
+        for (String raw : rawDates) {
+            if (raw == null) {
+                continue;
+            }
+            try {
+                parsed.add(LocalDate.parse(raw));
+            } catch (DateTimeParseException ignored) {
+                // Ignore malformed persisted date strings.
+            }
+        }
+        return Collections.unmodifiableSet(parsed);
     }
 
     HolidayRules replaceYears(Set<String> years, HolidayRules replacement) {
