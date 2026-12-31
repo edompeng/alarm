@@ -38,8 +38,14 @@
                 android:layout_marginBottom="12dp" />
 
             <!-- Alarm Label Input -->
+            <TextView
+                style="@style/FormLabel"
+                android:text="@string/alarm_label"
+                android:labelFor="@+id/et_alarm_label"
+                android:layout_marginBottom="4dp" />
+
             <EditText
-                android:id="@+id/et_alarm_label"
+                android:id="@id/et_alarm_label"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:hint="@string/alarm_label_hint"
@@ -115,24 +121,31 @@
                     android:orientation="horizontal" android:baselineAligned="false">
                     <ToggleButton
                         android:id="@+id/tb_mon" style="@style/WeekdayToggle"
+                        android:contentDescription="@string/day_mon_full"
                         android:textOn="@string/day_mon_short" android:textOff="@string/day_mon_short" />
                     <ToggleButton
                         android:id="@+id/tb_tue" style="@style/WeekdayToggle"
+                        android:contentDescription="@string/day_tue_full"
                         android:textOn="@string/day_tue_short" android:textOff="@string/day_tue_short" />
                     <ToggleButton
                         android:id="@+id/tb_wed" style="@style/WeekdayToggle"
+                        android:contentDescription="@string/day_wed_full"
                         android:textOn="@string/day_wed_short" android:textOff="@string/day_wed_short" />
                     <ToggleButton
                         android:id="@+id/tb_thu" style="@style/WeekdayToggle"
+                        android:contentDescription="@string/day_thu_full"
                         android:textOn="@string/day_thu_short" android:textOff="@string/day_thu_short" />
                     <ToggleButton
                         android:id="@+id/tb_fri" style="@style/WeekdayToggle"
+                        android:contentDescription="@string/day_fri_full"
                         android:textOn="@string/day_fri_short" android:textOff="@string/day_fri_short" />
                     <ToggleButton
                         android:id="@+id/tb_sat" style="@style/WeekdayToggle"
+                        android:contentDescription="@string/day_sat_full"
                         android:textOn="@string/day_sat_short" android:textOff="@string/day_sat_short" />
                     <ToggleButton
                         android:id="@+id/tb_sun" style="@style/WeekdayToggle"
+                        android:contentDescription="@string/day_sun_full"
                         android:textOn="@string/day_sun_short" android:textOff="@string/day_sun_short" />
                 </LinearLayout>
             </LinearLayout>
@@ -184,12 +197,12 @@
                     android:layout_weight="1"
                     android:text="@string/vibrate_on_ring"
                     android:textStyle="bold"
-                    android:textColor="@color/text_primary" />
+                    android:textColor="@color/text_primary"
+                    android:labelFor="@+id/sw_alarm_vibrate" />
 
                 <Switch
-                    android:id="@+id/sw_alarm_vibrate"
+                    android:id="@id/sw_alarm_vibrate"
                     android:minHeight="48dp"
-                    android:contentDescription="@string/vibrate_on_ring"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:checked="true" />

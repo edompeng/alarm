@@ -7,6 +7,14 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 public interface AlarmRegistrationGateway {
     Registration schedule(StoredAlarm alarm);
 
+    default Registration schedule(StoredAlarm alarm, boolean exactAlarmAvailable) {
+        return schedule(alarm);
+    }
+
+    default boolean canScheduleExactAlarms() {
+        return true;
+    }
+
     void cancel(long alarmId);
 
     void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs);

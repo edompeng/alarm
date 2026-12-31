@@ -2,9 +2,12 @@ package com.edom.alarm.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +19,9 @@ import android.widget.Toast;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
@@ -38,7 +44,8 @@ import java.util.List;
  */
 public class MainActivity extends Activity {
 
-    private static final String PREFS_NAME = "smart_alarm_prefs";
+    private static final int REQUEST_CODE_EXPORT_BACKUP = 2002;
+    private static final int REQUEST_CODE_IMPORT_BACKUP = 2003;
     private ListView mAlarmListView;
     private TextView mTvEmpty;
     private TextView mAlarmsTitle;
@@ -46,8 +53,20 @@ public class MainActivity extends Activity {
     private TextView mNextAlarmTime;
     private TextView mNextAlarmDate;
     private AlarmListAdapter mAdapter;
-    private static final String EDITOR_STATE = "alarm_editor";
-    private AlarmEditDialog mEditor;
+    private static final String STATE_ACTIVE_DIALOG = "active_dialog";
+    private static final String KEY_DIALOG_TYPE = "dialog_type";
+    private static final String KEY_DIALOG_DRAFT = "dialog_draft";
+    private static final String KEY_NAP_SLOT = "nap_slot";
+    private static final String DIALOG_ALARM_EDIT = "alarm_edit";
+    private static final String DIALOG_SETTINGS = "settings";
+    private static final String DIALOG_VACATION = "vacation";
+    private static final String DIALOG_NAP_EDIT = "nap_edit";
+    private static final String DIALOG_ALARM_OPTIONS = "alarm_options";
+    private static final String DIALOG_ALARM_DELETE = "alarm_delete";
+    private Dialog mActiveDialog;
+    private String mActiveDialogType;
+    private StoredAlarm mActiveDialogAlarm;
+    private int mActiveNapSlot = -1;
     private final List<AlarmListAdapter.AlarmItemModel> mAlarms = new ArrayList<>();
     private AlarmApplication mApplication;
     private AlarmScheduleStore mAlarmStore;
@@ -145,17 +164,7 @@ public class MainActivity extends Activity {
         versionEntry.setContentDescription(getString(R.string.updates_entry, getString(R.string.app_name), version));
         versionEntry.setOnClickListener(v -> AppUpdateActivity.open(this));
 
-        findViewById(R.id.btn_settings).setOnClickListener(v -> {
-            new SettingsDialog(MainActivity.this, languageChanged -> {
-                if (languageChanged) {
-                    recreate();
-                } else {
-                    loadNapPresets();
-                    updateNapButtons();
-                    rescheduleAllAdvanceNotifications();
-                }
-            }, this::onHolidayRulesUpdated).show();
-        });
+        findViewById(R.id.btn_settings).setOnClickListener(v -> openSettings(null));
 
         // Quick Nap Buttons
         mBtnNap1 = header.findViewById(R.id.btn_nap_15);
@@ -201,41 +210,11 @@ public class MainActivity extends Activity {
 
             @Override
             public void onLongClick(AlarmListAdapter.AlarmItemModel item) {
-                CharSequence[] options = new CharSequence[] {
-                    getString(R.string.vacation_mode),
-                    getString(R.string.edit_alarm),
-                    getString(R.string.delete_alarm)
-                };
-
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle(item.label != null && !item.label.isEmpty() ? item.label : getString(R.string.alarm_options))
-                        .setItems(options, (dialog, which) -> {
-                            if (which == 0) {
-                                // Vacation Mode
-                                new VacationCalendarDialog(
-                                        MainActivity.this, item, MainActivity.this::applyVacationResult)
-                                        .show();
-                            } else if (which == 1) {
-                                // Edit Alarm
-                                openEditor(item, null);
-                            } else if (which == 2) {
-                                // Delete Alarm
-                                new AlertDialog.Builder(MainActivity.this)
-                                        .setTitle(getString(R.string.delete_alarm))
-                                        .setMessage(R.string.delete_alarm_confirm)
-                                        .setPositiveButton(getString(R.string.confirm), (d, w) -> deleteAlarm(item))
-                                        .setNegativeButton(getString(R.string.cancel), null)
-                                        .show();
-                            }
-                        })
-                        .show();
+                openAlarmOptions(item, null);
             }
         });
 
-        mAdapter.setOnVacationBadgeClickListener(item -> {
-            new VacationCalendarDialog(
-                    MainActivity.this, item, MainActivity.this::applyVacationResult).show();
-        });
+        mAdapter.setOnVacationBadgeClickListener(item -> openVacationCalendar(item, null));
 
         mAlarmListView.setAdapter(mAdapter);
 
@@ -244,45 +223,224 @@ public class MainActivity extends Activity {
         ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_LAUNCH);
         loadAlarms();
         mProtectionPresenter.present(report);
-        if (savedInstanceState != null && savedInstanceState.containsKey(EDITOR_STATE)) {
-            restoreEditor(savedInstanceState.getBundle(EDITOR_STATE));
+        if (savedInstanceState != null && savedInstanceState.containsKey(STATE_ACTIVE_DIALOG)) {
+            restoreActiveDialog(savedInstanceState.getBundle(STATE_ACTIVE_DIALOG));
         }
         HolidaySyncManager.checkAndSyncAuto(this, this::onHolidayRulesUpdated);
     }
 
-    private void openEditor(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
-        if (mEditor != null && mEditor.isShowing()) return;
-        AlarmEditDialog editor = new AlarmEditDialog(this, item, mSavedListener);
-        mEditor = editor;
-        editor.setOwnerActivity(this);
-        editor.setOnDismissListener(dialog -> {
-            if (mEditor == editor) mEditor = null;
-        });
-        editor.show();
-        if (draft != null) editor.onRestoreInstanceState(draft);
-    }
-
-    private void restoreEditor(Bundle draft) {
-        long id = draft.getLong(AlarmEditDialog.ORIGINAL_ID, -1L);
-        if (id < 0L) {
-            openEditor(null, draft);
-            return;
-        }
-        for (AlarmListAdapter.AlarmItemModel item : mAlarms) {
-            if (item.id == id && AlarmEditDialog.sameOccurrence(draft, item.original)) {
-                openEditor(item, draft);
+    private void showTrackedDialog(
+            String type,
+            Dialog dialog,
+            StoredAlarm targetAlarm,
+            int napSlot,
+            Bundle draft) {
+        if (mActiveDialog != null && mActiveDialog.isShowing()) {
+            if (type.equals(mActiveDialogType)) {
                 return;
             }
+            Dialog previous = mActiveDialog;
+            clearActiveDialog();
+            previous.dismiss();
         }
-        // A ring or snooze while the picker was open may have replaced the original.
-        Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+        mActiveDialog = dialog;
+        mActiveDialogType = type;
+        mActiveDialogAlarm = targetAlarm;
+        mActiveNapSlot = napSlot;
+        dialog.setOwnerActivity(this);
+        dialog.setOnDismissListener(d -> {
+            if (mActiveDialog == d) {
+                clearActiveDialog();
+            }
+        });
+        dialog.show();
+        if (draft != null) {
+            dialog.onRestoreInstanceState(draft);
+        }
+    }
+
+    private void clearActiveDialog() {
+        mActiveDialog = null;
+        mActiveDialogType = null;
+        mActiveDialogAlarm = null;
+        mActiveNapSlot = -1;
+    }
+
+    private void openEditor(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
+        AlarmEditDialog editor = new AlarmEditDialog(this, item, mSavedListener);
+        showTrackedDialog(DIALOG_ALARM_EDIT, editor, item != null ? item.original : null, -1, draft);
+    }
+
+    private void openSettings(Bundle draft) {
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
+        boolean prevAdvEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
+        int prevAdvMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
+        SettingsDialog dialog = new SettingsDialog(this, languageChanged -> {
+            if (languageChanged) {
+                clearActiveDialog();
+                recreate();
+            } else {
+                loadNapPresets();
+                updateNapButtons();
+                boolean newAdvEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
+                int newAdvMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
+                if (newAdvEnabled != prevAdvEnabled || newAdvMinutes != prevAdvMinutes) {
+                    rescheduleAllAdvanceNotifications();
+                }
+            }
+        }, this::onHolidayRulesUpdated, new SettingsDialog.OnBackupActionListener() {
+            @Override
+            public void onExportBackup() {
+                startExportBackup();
+            }
+
+            @Override
+            public void onImportBackup() {
+                startImportBackup();
+            }
+        });
+        showTrackedDialog(DIALOG_SETTINGS, dialog, null, -1, draft);
+    }
+
+    private void openVacationCalendar(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
+        VacationCalendarDialog dialog = new VacationCalendarDialog(
+                this, item, this::applyVacationResult);
+        showTrackedDialog(DIALOG_VACATION, dialog, item.original, -1, draft);
+    }
+
+    private void openAlarmOptions(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
+        CharSequence[] options = new CharSequence[] {
+                getString(R.string.vacation_mode),
+                getString(R.string.edit_alarm),
+                getString(R.string.delete_alarm)
+        };
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(item.label != null && !item.label.isEmpty()
+                        ? item.label : getString(R.string.alarm_options))
+                .setItems(options, (d, which) -> {
+                    if (which == 0) {
+                        openVacationCalendar(item, null);
+                    } else if (which == 1) {
+                        openEditor(item, null);
+                    } else if (which == 2) {
+                        openDeleteConfirmation(item, null);
+                    }
+                })
+                .create();
+        showTrackedDialog(DIALOG_ALARM_OPTIONS, dialog, item.original, -1, draft);
+    }
+
+    private void openDeleteConfirmation(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.delete_alarm))
+                .setMessage(R.string.delete_alarm_confirm)
+                .setPositiveButton(getString(R.string.confirm), (d, w) -> deleteAlarm(item))
+                .setNegativeButton(getString(R.string.cancel), null)
+                .create();
+        showTrackedDialog(DIALOG_ALARM_DELETE, dialog, item.original, -1, draft);
+    }
+
+    private AlarmListAdapter.AlarmItemModel findMatchingAlarm(Bundle occurrenceState) {
+        if (occurrenceState == null) {
+            return null;
+        }
+        long id = occurrenceState.getLong(AlarmEditDialog.ORIGINAL_ID, -1L);
+        if (id < 0L) {
+            return null;
+        }
+        for (AlarmListAdapter.AlarmItemModel item : mAlarms) {
+            if (item.id == id && AlarmEditDialog.sameOccurrence(occurrenceState, item.original)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    private void restoreActiveDialog(Bundle dialogState) {
+        if (dialogState == null) {
+            return;
+        }
+        String type = dialogState.getString(KEY_DIALOG_TYPE);
+        if (type == null) {
+            return;
+        }
+        Bundle draft = dialogState.getBundle(KEY_DIALOG_DRAFT);
+        switch (type) {
+            case DIALOG_ALARM_EDIT: {
+                long id = dialogState.getLong(AlarmEditDialog.ORIGINAL_ID, -1L);
+                if (id < 0L) {
+                    openEditor(null, draft);
+                    return;
+                }
+                AlarmListAdapter.AlarmItemModel match = findMatchingAlarm(dialogState);
+                if (match != null) {
+                    openEditor(match, draft);
+                } else {
+                    // A ring or snooze while the picker was open may have replaced the original.
+                    Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+                }
+                return;
+            }
+            case DIALOG_SETTINGS:
+                openSettings(draft);
+                return;
+            case DIALOG_VACATION: {
+                AlarmListAdapter.AlarmItemModel match = findMatchingAlarm(dialogState);
+                if (match != null) {
+                    openVacationCalendar(match, draft);
+                } else {
+                    Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+                }
+                return;
+            }
+            case DIALOG_ALARM_OPTIONS: {
+                AlarmListAdapter.AlarmItemModel match = findMatchingAlarm(dialogState);
+                if (match != null) {
+                    openAlarmOptions(match, draft);
+                } else {
+                    Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+                }
+                return;
+            }
+            case DIALOG_ALARM_DELETE: {
+                AlarmListAdapter.AlarmItemModel match = findMatchingAlarm(dialogState);
+                if (match != null) {
+                    openDeleteConfirmation(match, draft);
+                } else {
+                    Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+                }
+                return;
+            }
+            case DIALOG_NAP_EDIT: {
+                int slotIndex = dialogState.getInt(KEY_NAP_SLOT, -1);
+                if (slotIndex == 1) {
+                    openNapEdit(1, mNapSlot1Val, mNapSlot1Unit, draft);
+                } else if (slotIndex == 2) {
+                    openNapEdit(2, mNapSlot2Val, mNapSlot2Unit, draft);
+                } else if (slotIndex == 3) {
+                    openNapEdit(3, mNapSlot3Val, mNapSlot3Unit, draft);
+                } else if (slotIndex == 4) {
+                    openNapEdit(4, mNapSlot4Val, mNapSlot4Unit, draft);
+                }
+                return;
+            }
+            default:
+                break;
+        }
     }
 
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        if (mEditor != null && mEditor.isShowing()) {
-            out.putBundle(EDITOR_STATE, mEditor.onSaveInstanceState());
+        if (mActiveDialog != null && mActiveDialog.isShowing() && mActiveDialogType != null) {
+            Bundle dialogState = new Bundle();
+            dialogState.putString(KEY_DIALOG_TYPE, mActiveDialogType);
+            dialogState.putBundle(KEY_DIALOG_DRAFT, mActiveDialog.onSaveInstanceState());
+            AlarmEditDialog.writeOccurrence(dialogState, mActiveDialogAlarm);
+            if (mActiveNapSlot > 0) {
+                dialogState.putInt(KEY_NAP_SLOT, mActiveNapSlot);
+            }
+            out.putBundle(STATE_ACTIVE_DIALOG, dialogState);
         }
     }
 
@@ -290,15 +448,123 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == RingtonePickerActivity.PICK_SOUND && resultCode == RESULT_OK
-                && data != null && mEditor != null && mEditor.isShowing()) {
-            mEditor.applyRingtone(data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_URI),
+                && data != null && mActiveDialog instanceof AlarmEditDialog && mActiveDialog.isShowing()) {
+            ((AlarmEditDialog) mActiveDialog).applyRingtone(
+                    data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_URI),
                     data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_TITLE));
+        } else if (requestCode == REQUEST_CODE_EXPORT_BACKUP && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            handleExportBackupResult(data.getData());
+        } else if (requestCode == REQUEST_CODE_IMPORT_BACKUP && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            handleImportBackupResult(data.getData());
         }
+    }
+
+    private void startExportBackup() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, AlarmBackupStorage.suggestedFileName());
+        try {
+            startActivityForResult(intent, REQUEST_CODE_EXPORT_BACKUP);
+        } catch (ActivityNotFoundException unavailable) {
+            Toast.makeText(this, R.string.backup_picker_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void startImportBackup() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES,
+                new String[]{"application/json", "text/plain", "application/octet-stream"});
+        try {
+            startActivityForResult(intent, REQUEST_CODE_IMPORT_BACKUP);
+        } catch (ActivityNotFoundException unavailable) {
+            Toast.makeText(this, R.string.backup_picker_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void handleExportBackupResult(Uri destinationUri) {
+        try {
+            String json = AlarmBackupStorage.exportJson(this, mAlarmStore);
+            AlarmBackupStorage.writeUtf8(this, destinationUri, json);
+            Toast.makeText(this, R.string.backup_export_success, Toast.LENGTH_SHORT).show();
+        } catch (Exception failed) {
+            Toast.makeText(this, R.string.backup_export_failed, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void handleImportBackupResult(Uri sourceUri) {
+        BackupDocument document;
+        try {
+            document = AlarmBackupStorage.readAndValidate(this, sourceUri);
+        } catch (BackupFormatException invalid) {
+            int messageRes = invalid.reason == BackupFormatException.Reason.UNSUPPORTED_VERSION
+                    ? R.string.backup_import_unsupported_version
+                    : R.string.backup_import_invalid_json;
+            showImportError(messageRes);
+            return;
+        } catch (Exception failed) {
+            showImportError(R.string.backup_import_read_failed);
+            return;
+        }
+        promptImportMode(document);
+    }
+
+    private void promptImportMode(BackupDocument document) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.backup_import_mode_title)
+                .setMessage(getString(R.string.backup_import_mode_message, document.alarms.size()))
+                .setPositiveButton(R.string.backup_import_merge,
+                        (dialog, which) -> applyBackupImport(document, ImportMode.MERGE))
+                .setNegativeButton(R.string.backup_import_replace,
+                        (dialog, which) -> applyBackupImport(document, ImportMode.REPLACE))
+                .setNeutralButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void applyBackupImport(BackupDocument document, ImportMode mode) {
+        try {
+            AlarmBackupStorage.ImportResult result = AlarmBackupStorage.applyImport(
+                    this, mAlarmStore, mApplication.registrationGateway(), document, mode);
+            ReconcileReport report = mApplication.reconciler()
+                    .reconcile(ReconcileReason.BACKUP_RESTORED);
+            if (result.holidayUrlChanged) {
+                HolidaySyncManager.checkAndSyncAuto(this, this::onHolidayRulesUpdated);
+            }
+            Toast.makeText(this,
+                    getString(R.string.backup_import_success, result.importedAlarmCount),
+                    Toast.LENGTH_LONG).show();
+            if (result.languageChanged) {
+                recreate();
+                return;
+            }
+            loadNapPresets();
+            updateNapButtons();
+            loadAlarms();
+            mProtectionPresenter.present(report);
+        } catch (RuntimeException failed) {
+            showImportError(R.string.backup_import_read_failed);
+        }
+    }
+
+    private void showImportError(int messageRes) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.backup_import_failed_title)
+                .setMessage(messageRes)
+                .setPositiveButton(R.string.confirm, null)
+                .show();
     }
 
     @Override
     protected void onDestroy() {
-        if (mEditor != null) mEditor.dismiss();
+        if (mActiveDialog != null) {
+            Dialog dialog = mActiveDialog;
+            clearActiveDialog();
+            dialog.dismiss();
+        }
         mProtectionPresenter.dispose();
         super.onDestroy();
     }
@@ -351,7 +617,11 @@ public class MainActivity extends Activity {
     }
 
     private void openNapEdit(int slotIndex, int currentVal, String currentUnit) {
-        new NapEditDialog(this, slotIndex, currentVal, currentUnit, (idx, newVal, newUnit) -> {
+        openNapEdit(slotIndex, currentVal, currentUnit, null);
+    }
+
+    private void openNapEdit(int slotIndex, int currentVal, String currentUnit, Bundle draft) {
+        NapEditDialog dialog = new NapEditDialog(this, slotIndex, currentVal, currentUnit, (idx, newVal, newUnit) -> {
             SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
             SharedPreferences.Editor edit = prefs.edit();
             if (idx == 1) {
@@ -371,7 +641,8 @@ public class MainActivity extends Activity {
             loadNapPresets();
             updateNapButtons();
             Toast.makeText(this, R.string.toast_save_success, Toast.LENGTH_SHORT).show();
-        }).show();
+        });
+        showTrackedDialog(DIALOG_NAP_EDIT, dialog, null, slotIndex, draft);
     }
 
     private void loadNapPresets() {
@@ -434,7 +705,7 @@ public class MainActivity extends Activity {
 
         StoredAlarm nap = napItem.toStoredAlarm().withOccurrence(triggerMs, 1L);
         mAlarmStore.save(nap);
-        if (!confirmRegistration(nap, reconcileAndPresent())) {
+        if (!confirmRegistration(nap, reconcileAlarmAndPresent(nap.id))) {
             return;
         }
         for (int index = 0; index < mAlarms.size(); index++) {
@@ -535,8 +806,7 @@ public class MainActivity extends Activity {
 
     private void removeAlarm(long id) {
         mAlarmStore.delete(id);
-        cancelAlarmInSystem(id);
-        reconcileAndPresent();
+        reconcileAlarmAndPresent(id);
     }
 
     private boolean isCurrent(AlarmListAdapter.AlarmItemModel item) {
@@ -561,10 +831,10 @@ public class MainActivity extends Activity {
         }
         StoredAlarm updated = item.toStoredAlarm();
         mAlarmStore.save(updated);
-        if (!updated.enabled || updated.occurrenceId.isEmpty()) {
+        if (updated.enabled && updated.occurrenceId.isEmpty()) {
             cancelAlarmInSystem(updated.id);
         }
-        return confirmRegistration(updated, reconcileAndPresent());
+        return confirmRegistration(updated, reconcileAlarmAndPresent(updated.id));
     }
 
     private boolean confirmRegistration(StoredAlarm alarm, ReconcileReport report) {
@@ -628,7 +898,7 @@ public class MainActivity extends Activity {
     }
 
     private void rescheduleAllAdvanceNotifications() {
-        reconcileAndPresent();
+        mApplication.reconciler().rescheduleAdvanceNotifications();
     }
 
     private void cancelAlarmInSystem(long id) {
@@ -646,6 +916,13 @@ public class MainActivity extends Activity {
 
     private ReconcileReport reconcileAndPresent() {
         ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_RESUME);
+        loadAlarms();
+        mProtectionPresenter.present(report);
+        return report;
+    }
+
+    private ReconcileReport reconcileAlarmAndPresent(long alarmId) {
+        ReconcileReport report = mApplication.reconciler().reconcileAlarm(alarmId);
         loadAlarms();
         mProtectionPresenter.present(report);
         return report;

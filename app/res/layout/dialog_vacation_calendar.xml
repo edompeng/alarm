@@ -27,6 +27,7 @@
             android:layout_height="wrap_content"
             android:layout_centerInParent="true"
             android:accessibilityHeading="true"
+            android:accessibilityLiveRegion="polite"
             android:textSize="16sp"
             android:textStyle="bold" />
 
@@ -135,6 +136,17 @@
         android:numColumns="7"
         android:stretchMode="columnWidth"
         android:gravity="center" />
+
+    <TextView
+        android:id="@+id/tv_calendar_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="20dp"
+        android:paddingTop="4dp"
+        android:gravity="center"
+        android:textSize="12sp"
+        android:textColor="@color/text_secondary"
+        android:accessibilityLiveRegion="polite" />
 
     <!-- Action Buttons -->
     <LinearLayout
