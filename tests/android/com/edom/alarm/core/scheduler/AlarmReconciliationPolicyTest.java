@@ -1,8 +1,10 @@
 package com.edom.alarm.core.scheduler;
 
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.CapabilitySnapshot;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ProtectionLevel;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
@@ -60,6 +62,15 @@ public final class AlarmReconciliationPolicyTest {
         restoresClaimIfSnoozeRegistrationFails();
         recordsFailedRingsWithoutDamagingTheFollowingOccurrence();
         expiresOnlyTheUnansweredFallback();
+        skipsUnchangedAlarmsOnAppResumeAndPreservesFullProtection();
+        retriesOnlyFailedAlarmsOnAppResume();
+        reregistersAllEnabledAlarmsWhenExactCapabilityChangesOnAppResume();
+        preservesFullReconciliationAndHoistedCheckForSystemReasons();
+        targetedSingleAlarmReconciliationTouchesOnlyAffectedAlarm();
+        rescheduleAdvanceNotificationsDoesNotRescheduleMainTriggers();
+        batchesFiftyShiftedAlarmsAndMultipleExpiredAlarmsIntoSingleStoreWrite();
+        skipsStoreWritesForUnchangedAppResume();
+        isolatesPerAlarmFailureAndAbortsScheduleIfBatchCommitFails();
     }
 
     private static void expiresOnlyTheUnansweredFallback() {
@@ -200,6 +211,419 @@ public final class AlarmReconciliationPolicyTest {
                 "missed outcome is recorded before the alarm is deleted");
     }
 
+    private static void skipsUnchangedAlarmsOnAppResumeAndPreservesFullProtection() {
+        FakeStore store = new FakeStore();
+        List<Long> enabledIds = new ArrayList<>();
+        for (long id = 1L; id <= 50L; id++) {
+            store.save(alarm(id, 1, 10_000L + id * 1_000L, id + ":1:" + (10_000L + id * 1_000L)));
+            enabledIds.add(id);
+        }
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, (alarm, now, zone) -> alarm.nextTriggerAtMs, gateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+
+        ReconcileReport launchReport = reconciler.reconcile(ReconcileReason.APP_LAUNCH);
+        AlarmDeliveryTestSupport.assertEquals(50L, gateway.scheduledIds.size(),
+                "APP_LAUNCH registers all 50 enabled alarms");
+        AlarmDeliveryTestSupport.assertEquals(50L, gateway.scheduledAdvanceIds.size(),
+                "APP_LAUNCH schedules advance notifications for all 50 enabled alarms");
+        AlarmDeliveryTestSupport.assertEquals(1L, gateway.exactCapabilityChecks,
+                "APP_LAUNCH hoists exact-alarm capability check once per pass");
+        AlarmDeliveryTestSupport.assertTrue(launchReport.completed && launchReport.entries.size() == 50,
+                "APP_LAUNCH report includes all 50 entries");
+
+        gateway.resetCounts();
+        ReconcileReport resumeReport = reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(0L, gateway.scheduledIds.size(),
+                "APP_RESUME must not reschedule unchanged enabled alarms");
+        AlarmDeliveryTestSupport.assertEquals(0L, gateway.scheduledAdvanceIds.size(),
+                "APP_RESUME must not reschedule advance notifications for unchanged enabled alarms");
+        AlarmDeliveryTestSupport.assertEquals(1L, gateway.exactCapabilityChecks,
+                "APP_RESUME checks exact-alarm capability at most once");
+        AlarmDeliveryTestSupport.assertEquals(50L, resumeReport.entries.size(),
+                "APP_RESUME emits valid registered entries for skipped unchanged alarms");
+        CapabilitySnapshot fullCapabilities = new CapabilitySnapshot(true, true, true, 1_000L);
+        AlarmDeliveryTestSupport.assertEquals(
+                ProtectionLevel.FULL,
+                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, resumeReport, enabledIds),
+                "skipped unchanged alarms preserve ProtectionLevel.FULL");
+
+        // Also verify a fresh reconciler invoking APP_RESUME directly skips unchanged enabled alarms.
+        FakeGateway directGateway = new FakeGateway();
+        AlarmScheduleReconciler freshReconciler = new AlarmScheduleReconciler(
+                store, (alarm, now, zone) -> alarm.nextTriggerAtMs, directGateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+        ReconcileReport directResume = freshReconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(0L, directGateway.scheduledIds.size(),
+                "direct APP_RESUME skips unchanged enabled alarms");
+        AlarmDeliveryTestSupport.assertEquals(0L, directGateway.scheduledAdvanceIds.size(),
+                "direct APP_RESUME skips advance notifications for unchanged enabled alarms");
+        AlarmDeliveryTestSupport.assertEquals(
+                ProtectionLevel.FULL,
+                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, directResume, enabledIds),
+                "direct APP_RESUME preserves ProtectionLevel.FULL");
+    }
+
+    private static void retriesOnlyFailedAlarmsOnAppResume() {
+        FakeStore store = new FakeStore();
+        List<Long> enabledIds = new ArrayList<>();
+        for (long id = 1L; id <= 5L; id++) {
+            store.save(alarm(id, 1, 10_000L + id * 1_000L, id + ":1:" + (10_000L + id * 1_000L)));
+            enabledIds.add(id);
+        }
+        FakeGateway gateway = new FakeGateway();
+        gateway.failAlarmId = 3L;
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, (alarm, now, zone) -> alarm.nextTriggerAtMs, gateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+
+        ReconcileReport launch = reconciler.reconcile(ReconcileReason.APP_LAUNCH);
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(3L), launch.failedAlarmIds,
+                "APP_LAUNCH records alarm 3 failure");
+
+        gateway.failAlarmId = -1L;
+        gateway.resetCounts();
+        ReconcileReport resume = reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(3L), gateway.scheduledIds,
+                "APP_RESUME retries only the previously failed alarm");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(3L), gateway.scheduledAdvanceIds,
+                "APP_RESUME schedules advance notification only for the retried alarm");
+        AlarmDeliveryTestSupport.assertTrue(resume.failedAlarmIds.isEmpty(),
+                "retried alarm succeeds on APP_RESUME");
+        CapabilitySnapshot fullCapabilities = new CapabilitySnapshot(true, true, true, 1_000L);
+        AlarmDeliveryTestSupport.assertEquals(
+                ProtectionLevel.FULL,
+                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, resume, enabledIds),
+                "protection returns to FULL after retry succeeds");
+
+        gateway.resetCounts();
+        reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(0L, gateway.scheduledIds.size(),
+                "subsequent APP_RESUME skips all alarms once retry succeeded");
+    }
+
+    private static void reregistersAllEnabledAlarmsWhenExactCapabilityChangesOnAppResume() {
+        FakeStore store = new FakeStore();
+        for (long id = 1L; id <= 5L; id++) {
+            store.save(alarm(id, 1, 10_000L + id * 1_000L, id + ":1:" + (10_000L + id * 1_000L)));
+        }
+        FakeGateway gateway = new FakeGateway();
+        gateway.exactAlarmAvailable = false;
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, (alarm, now, zone) -> alarm.nextTriggerAtMs, gateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+
+        ReconcileReport launch = reconciler.reconcile(ReconcileReason.APP_LAUNCH);
+        AlarmDeliveryTestSupport.assertEquals(RegistrationMode.BEST_EFFORT_IDLE_ALLOWED,
+                launch.entries.get(0).mode, "initial launch registers best-effort when exact is unavailable");
+
+        gateway.exactAlarmAvailable = true;
+        gateway.resetCounts();
+        ReconcileReport resume = reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(5L, gateway.scheduledIds.size(),
+                "capability change forces APP_RESUME to re-register all enabled alarms");
+        AlarmDeliveryTestSupport.assertEquals(5L, gateway.scheduledAdvanceIds.size(),
+                "capability change re-schedules advance notifications");
+        AlarmDeliveryTestSupport.assertEquals(1L, gateway.exactCapabilityChecks,
+                "capability change pass still checks exact-alarm capability only once");
+        for (Registration entry : resume.entries) {
+            AlarmDeliveryTestSupport.assertEquals(RegistrationMode.EXACT_ALARM_CLOCK, entry.mode,
+                    "re-registered entries use the new exact RegistrationMode");
+        }
+
+        gateway.resetCounts();
+        reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(0L, gateway.scheduledIds.size(),
+                "subsequent APP_RESUME skips unchanged alarms once capability is stable");
+    }
+
+    private static void preservesFullReconciliationAndHoistedCheckForSystemReasons() {
+        FakeStore store = new FakeStore();
+        for (long id = 1L; id <= 5L; id++) {
+            store.save(alarm(id, 1, 10_000L + id * 1_000L, id + ":1:" + (10_000L + id * 1_000L)));
+        }
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, (alarm, now, zone) -> alarm.nextTriggerAtMs, gateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+
+        ReconcileReason[] fullReasons = new ReconcileReason[] {
+                ReconcileReason.APP_LAUNCH,
+                ReconcileReason.BOOT_COMPLETED,
+                ReconcileReason.PACKAGE_REPLACED,
+                ReconcileReason.EXACT_CAPABILITY_GRANTED,
+                ReconcileReason.TIME_CHANGED,
+                ReconcileReason.TIMEZONE_CHANGED,
+                ReconcileReason.HOLIDAY_RULES_CHANGED
+        };
+        for (ReconcileReason reason : fullReasons) {
+            gateway.resetCounts();
+            ReconcileReport report = reconciler.reconcile(reason);
+            AlarmDeliveryTestSupport.assertEquals(5L, gateway.scheduledIds.size(),
+                    reason + " registers all 5 enabled alarms");
+            AlarmDeliveryTestSupport.assertEquals(5L, gateway.scheduledAdvanceIds.size(),
+                    reason + " schedules advance notifications for all 5 enabled alarms");
+            AlarmDeliveryTestSupport.assertEquals(1L, gateway.exactCapabilityChecks,
+                    reason + " evaluates exact-alarm capability once per pass");
+            AlarmDeliveryTestSupport.assertEquals(5L, report.entries.size(),
+                    reason + " returns entries for all 5 alarms");
+        }
+    }
+
+    private static void targetedSingleAlarmReconciliationTouchesOnlyAffectedAlarm() {
+        FakeStore store = new FakeStore();
+        List<Long> enabledIds = new ArrayList<>();
+        for (long id = 1L; id <= 50L; id++) {
+            store.save(alarm(id, 1, 10_000L + id * 1_000L, id + ":1:" + (10_000L + id * 1_000L)));
+            enabledIds.add(id);
+        }
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, (alarm, now, zone) -> 99_000L, gateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+        CapabilitySnapshot fullCapabilities = new CapabilitySnapshot(true, true, true, 1_000L);
+
+        reconciler.reconcile(ReconcileReason.APP_LAUNCH);
+
+        // 1. Save / edit 1 alarm
+        gateway.resetCounts();
+        store.save(alarm(10L, 1, 0L, ""));
+        ReconcileReport saveReport = reconciler.reconcileAlarm(10L);
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(10L), gateway.scheduledIds,
+                "saving 1 alarm schedules only that alarm ID");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(10L), gateway.scheduledAdvanceIds,
+                "saving 1 alarm schedules advance notification only for that alarm ID");
+        AlarmDeliveryTestSupport.assertTrue(gateway.cancelledIds.isEmpty(),
+                "saving 1 enabled alarm cancels no trigger");
+        AlarmDeliveryTestSupport.assertEquals(1L, gateway.exactCapabilityChecks,
+                "single-alarm reconcile checks exact capability once");
+        AlarmDeliveryTestSupport.assertEquals(
+                ProtectionLevel.FULL,
+                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, saveReport, enabledIds),
+                "single-alarm save preserves ProtectionLevel.FULL");
+
+        // 2. Toggle off 1 alarm
+        gateway.resetCounts();
+        store.save(store.findById(20L).withEnabled(false));
+        enabledIds.remove(Long.valueOf(20L));
+        ReconcileReport toggleOffReport = reconciler.reconcileAlarm(20L);
+        AlarmDeliveryTestSupport.assertTrue(gateway.scheduledIds.isEmpty(),
+                "toggling off 1 alarm does not schedule any alarm");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(20L), gateway.cancelledIds,
+                "toggling off 1 alarm cancels only that alarm ID");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(20L), gateway.cancelledReminders,
+                "toggling off 1 alarm cancels advance notification only for that alarm ID");
+        AlarmDeliveryTestSupport.assertEquals(
+                ProtectionLevel.FULL,
+                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, toggleOffReport, enabledIds),
+                "toggling off 1 alarm preserves ProtectionLevel.FULL for remaining alarms");
+
+        // 3. Create quick nap
+        gateway.resetCounts();
+        StoredAlarm nap = new StoredAlarm(51L, 8, 15, true, 0, 0, "Quick Nap", true, null, "Default",
+                true, Collections.emptySet(), 20_000L, 1L, "51:1:20000", "", MissedState.NONE, "");
+        store.save(nap);
+        enabledIds.add(51L);
+        ReconcileReport napReport = reconciler.reconcileAlarm(51L);
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(51L), gateway.scheduledIds,
+                "creating quick nap schedules only the nap ID");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(51L), gateway.scheduledAdvanceIds,
+                "creating quick nap schedules advance notification only for the nap ID");
+        AlarmDeliveryTestSupport.assertEquals(
+                ProtectionLevel.FULL,
+                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, napReport, enabledIds),
+                "creating quick nap preserves ProtectionLevel.FULL");
+
+        // 4. Delete 1 alarm
+        gateway.resetCounts();
+        store.delete(51L);
+        enabledIds.remove(Long.valueOf(51L));
+        ReconcileReport deleteReport = reconciler.reconcileAlarm(51L);
+        AlarmDeliveryTestSupport.assertTrue(gateway.scheduledIds.isEmpty(),
+                "deleting 1 alarm does not schedule any alarm");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(51L), gateway.cancelledIds,
+                "deleting 1 alarm cancels only that alarm ID");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(51L), gateway.cancelledReminders,
+                "deleting 1 alarm cancels advance notification only for that alarm ID");
+        AlarmDeliveryTestSupport.assertEquals(
+                ProtectionLevel.FULL,
+                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, deleteReport, enabledIds),
+                "deleting 1 alarm preserves ProtectionLevel.FULL");
+
+        // 5. Failed single-alarm registration is tracked and retried on APP_RESUME
+        gateway.resetCounts();
+        gateway.failAlarmId = 10L;
+        ReconcileReport failedSingle = reconciler.reconcileAlarm(10L);
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(10L), failedSingle.failedAlarmIds,
+                "failed single-alarm reconciliation reports failure for that alarm ID");
+        gateway.failAlarmId = -1L;
+        gateway.resetCounts();
+        ReconcileReport retryResume = reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(10L), gateway.scheduledIds,
+                "APP_RESUME retries alarm that failed during single-alarm reconciliation");
+        AlarmDeliveryTestSupport.assertTrue(retryResume.failedAlarmIds.isEmpty(),
+                "retry clears failed alarm ID");
+    }
+
+    private static void rescheduleAdvanceNotificationsDoesNotRescheduleMainTriggers() {
+        FakeStore store = new FakeStore();
+        store.save(alarm(1L, 1, 10_000L, "1:1:10000"));
+        store.save(alarm(2L, 1, 20_000L, "2:1:20000"));
+        store.save(alarm(3L, 1, 30_000L, "3:1:30000").withEnabled(false));
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, (alarm, now, zone) -> alarm.nextTriggerAtMs, gateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+
+        reconciler.rescheduleAdvanceNotifications();
+        AlarmDeliveryTestSupport.assertEquals(0L, gateway.scheduledIds.size(),
+                "rescheduleAdvanceNotifications must not reschedule main alarm triggers");
+        AlarmDeliveryTestSupport.assertEquals(0L, gateway.exactCapabilityChecks,
+                "rescheduleAdvanceNotifications does not query exact-alarm capability");
+        AlarmDeliveryTestSupport.assertEquals(2L, gateway.scheduledAdvanceIds.size(),
+                "rescheduleAdvanceNotifications updates advance notifications for enabled future alarms");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(3L), gateway.cancelledReminders,
+                "rescheduleAdvanceNotifications cancels advance notifications for disabled alarms");
+    }
+
+    private static void batchesFiftyShiftedAlarmsAndMultipleExpiredAlarmsIntoSingleStoreWrite() {
+        CountingBatchStore store = new CountingBatchStore();
+        for (long id = 1L; id <= 50L; id++) {
+            store.seed(alarm(id, 1, 5_000L + id, id + ":1:" + (5_000L + id)));
+        }
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store,
+                (alarm, now, zone) -> 10_000L + alarm.id,
+                gateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport shiftReport = reconciler.reconcile(ReconcileReason.TIMEZONE_CHANGED);
+        AlarmDeliveryTestSupport.assertTrue(shiftReport.completed,
+                "shifted reconciliation completes");
+        AlarmDeliveryTestSupport.assertEquals(50L, shiftReport.entries.size(),
+                "all 50 shifted alarms are registered");
+        AlarmDeliveryTestSupport.assertEquals(1L, store.batchWrites,
+                "50 shifted alarms commit in exactly one batch store write");
+        AlarmDeliveryTestSupport.assertEquals(0L, store.singleWrites,
+                "reconcile must not fall back to per-alarm store writes");
+        for (long id = 1L; id <= 50L; id++) {
+            AlarmDeliveryTestSupport.assertEquals(10_000L + id, store.findById(id).nextTriggerAtMs,
+                    "shifted trigger time is persisted for alarm " + id);
+        }
+
+        // Now verify multiple expired alarms (one-time disable, nap delete, recurring advance)
+        // commit in one batch write with zero per-alarm writes.
+        CountingBatchStore expiredStore = new CountingBatchStore();
+        expiredStore.seed(alarm(101L, 0, 500L, "101:1:500"));
+        expiredStore.seed(new StoredAlarm(102L, 8, 0, true, 0, 0, "Nap", true, null, "",
+                true, Collections.emptySet(), 600L, 1L, "102:1:600", "", MissedState.NONE, ""));
+        expiredStore.seed(alarm(103L, 1, 700L, "103:1:700"));
+        expiredStore.seed(alarm(104L, 1, 800L, "104:1:800"));
+        FakeGateway expiredGateway = new FakeGateway();
+        AlarmScheduleReconciler expiredReconciler = new AlarmScheduleReconciler(
+                expiredStore,
+                (alarm, now, zone) -> 20_000L + alarm.id,
+                expiredGateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport expiredReport = expiredReconciler.reconcile(ReconcileReason.BOOT_COMPLETED);
+        AlarmDeliveryTestSupport.assertTrue(expiredReport.completed,
+                "expired batch reconciliation completes");
+        AlarmDeliveryTestSupport.assertEquals(1L, expiredStore.batchWrites,
+                "multiple expired alarms commit in one batch store write");
+        AlarmDeliveryTestSupport.assertEquals(0L, expiredStore.singleWrites,
+                "expired reconciliation must not perform per-alarm store writes");
+        AlarmDeliveryTestSupport.assertEquals(4L, expiredStore.outcomes.size(),
+                "all four expired alarms record missed outcomes");
+        AlarmDeliveryTestSupport.assertFalse(expiredStore.findById(101L).enabled,
+                "expired one-time alarm is disabled");
+        AlarmDeliveryTestSupport.assertTrue(expiredStore.findById(102L) == null,
+                "expired quick nap is deleted");
+        AlarmDeliveryTestSupport.assertEquals(20_103L, expiredStore.findById(103L).nextTriggerAtMs,
+                "first expired recurring alarm is advanced");
+        AlarmDeliveryTestSupport.assertEquals(20_104L, expiredStore.findById(104L).nextTriggerAtMs,
+                "second expired recurring alarm is advanced");
+    }
+
+    private static void skipsStoreWritesForUnchangedAppResume() {
+        CountingBatchStore store = new CountingBatchStore();
+        for (long id = 1L; id <= 5L; id++) {
+            store.seed(alarm(id, 1, 5_000L + id, id + ":1:" + (5_000L + id)));
+        }
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store,
+                (alarm, now, zone) -> 9_000L,
+                gateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport report = reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertTrue(report.completed,
+                "unchanged APP_RESUME completes");
+        AlarmDeliveryTestSupport.assertEquals(5L, report.entries.size(),
+                "all enabled alarms are registered");
+        AlarmDeliveryTestSupport.assertEquals(0L, store.batchWrites,
+                "unchanged APP_RESUME performs zero batch store writes");
+        AlarmDeliveryTestSupport.assertEquals(0L, store.singleWrites,
+                "unchanged APP_RESUME performs zero single store writes");
+    }
+
+    private static void isolatesPerAlarmFailureAndAbortsScheduleIfBatchCommitFails() {
+        CountingBatchStore store = new CountingBatchStore();
+        store.seed(alarm(1L, 1, 5_000L, "1:1:5000"));
+        store.seed(alarm(2L, 1, 5_000L, "2:1:5000"));
+        store.seed(alarm(3L, 1, 5_000L, "3:1:5000"));
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store,
+                (alarm, now, zone) -> {
+                    if (alarm.id == 2L) {
+                        throw new IllegalStateException("corrupt schedule");
+                    }
+                    return 8_000L + alarm.id;
+                },
+                gateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport report = reconciler.reconcile(ReconcileReason.TIMEZONE_CHANGED);
+        AlarmDeliveryTestSupport.assertTrue(report.completed,
+                "per-alarm calculation failure does not abort reconciliation");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(2L), report.failedAlarmIds,
+                "failing alarm is recorded in failedAlarmIds");
+        AlarmDeliveryTestSupport.assertEquals(1L, store.batchWrites,
+                "surviving alarms still commit in one batch");
+        AlarmDeliveryTestSupport.assertEquals(8_001L, store.findById(1L).nextTriggerAtMs,
+                "alarm 1 is updated");
+        AlarmDeliveryTestSupport.assertEquals(5_000L, store.findById(2L).nextTriggerAtMs,
+                "failing alarm 2 is excluded from the batch");
+        AlarmDeliveryTestSupport.assertEquals(8_003L, store.findById(3L).nextTriggerAtMs,
+                "alarm 3 is updated");
+
+        // If applyBatch fails, no new occurrence may be scheduled on the gateway.
+        CountingBatchStore failingStore = new CountingBatchStore();
+        failingStore.seed(alarm(10L, 1, 5_000L, "10:1:5000"));
+        failingStore.failBatchCommit = true;
+        FakeGateway guardedGateway = new FakeGateway();
+        AlarmScheduleReconciler failingReconciler = new AlarmScheduleReconciler(
+                failingStore,
+                (alarm, now, zone) -> 9_000L,
+                guardedGateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport failedReport = failingReconciler.reconcile(ReconcileReason.TIMEZONE_CHANGED);
+        AlarmDeliveryTestSupport.assertFalse(failedReport.completed,
+                "failed batch commit reports incomplete reconciliation");
+        AlarmDeliveryTestSupport.assertTrue(guardedGateway.identities.isEmpty(),
+                "gateway never schedules an occurrence when batch commit fails");
+    }
+
     private static StoredAlarm alarm(long id, int repeatMode, long triggerAt, String occurrenceId) {
         return new StoredAlarm(id, 8, 0, true, repeatMode, repeatMode == 1 ? 127 : 0,
                 "Alarm " + id, false, null, "Default", true, Collections.emptySet(),
@@ -208,14 +632,42 @@ public final class AlarmReconciliationPolicyTest {
 
     private static final class FakeGateway implements AlarmRegistrationGateway {
         private long failAlarmId = -1L;
+        private boolean exactAlarmAvailable = true;
+        private int exactCapabilityChecks = 0;
+        private final List<Long> scheduledIds = new ArrayList<>();
+        private final List<Long> scheduledAdvanceIds = new ArrayList<>();
+        private final List<Long> cancelledIds = new ArrayList<>();
         private final List<Long> cancelledReminders = new ArrayList<>();
         private final List<String> identities = new ArrayList<>();
 
+        private void resetCounts() {
+            exactCapabilityChecks = 0;
+            scheduledIds.clear();
+            scheduledAdvanceIds.clear();
+            cancelledIds.clear();
+            cancelledReminders.clear();
+        }
+
+        @Override
+        public boolean canScheduleExactAlarms() {
+            exactCapabilityChecks++;
+            return exactAlarmAvailable;
+        }
+
         @Override
         public Registration schedule(StoredAlarm alarm) {
+            return schedule(alarm, canScheduleExactAlarms());
+        }
+
+        @Override
+        public Registration schedule(StoredAlarm alarm, boolean exactAvailable) {
+            scheduledIds.add(alarm.id);
             identities.add(alarm.occurrenceId);
             RegistrationMode mode = alarm.id == failAlarmId
-                    ? RegistrationMode.NOT_REGISTERED : RegistrationMode.EXACT_ALARM_CLOCK;
+                    ? RegistrationMode.NOT_REGISTERED
+                    : (exactAvailable
+                            ? RegistrationMode.EXACT_ALARM_CLOCK
+                            : RegistrationMode.BEST_EFFORT_IDLE_ALLOWED);
             return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs, mode,
                     (int) alarm.id, AlarmDeliveryPolicy.ACTION_ALARM_TRIGGER,
                     "alarm://trigger/" + alarm.id, mode == RegistrationMode.NOT_REGISTERED
@@ -223,10 +675,14 @@ public final class AlarmReconciliationPolicyTest {
         }
 
         @Override
-        public void cancel(long alarmId) {}
+        public void cancel(long alarmId) {
+            cancelledIds.add(alarmId);
+        }
 
         @Override
-        public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+        public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {
+            scheduledAdvanceIds.add(alarm.id);
+        }
 
         @Override
         public void cancelAdvanceNotification(long alarmId) {
@@ -275,6 +731,101 @@ public final class AlarmReconciliationPolicyTest {
                 alarms.remove(outcome.alarmId);
             } else if (updatedAlarm != null) {
                 alarms.put(updatedAlarm.id, updatedAlarm);
+            }
+        }
+
+        @Override
+        public synchronized List<MissedAlarmOutcome> loadPendingMissedOutcomes() {
+            return new ArrayList<>(outcomes);
+        }
+
+        @Override
+        public synchronized void acknowledgeMissedOutcome(String outcomeId) {
+            outcomes.removeIf(outcome -> outcome.outcomeId.equals(outcomeId));
+        }
+    }
+
+    private static final class CountingBatchStore implements AlarmScheduleStore {
+        private final Map<Long, StoredAlarm> alarms = new LinkedHashMap<>();
+        private final List<MissedAlarmOutcome> outcomes = new ArrayList<>();
+        private int batchWrites;
+        private int singleWrites;
+        private boolean failBatchCommit;
+
+        void seed(StoredAlarm alarm) {
+            alarms.put(alarm.id, alarm);
+        }
+
+        @Override
+        public synchronized List<StoredAlarm> loadAll() {
+            return new ArrayList<>(alarms.values());
+        }
+
+        @Override
+        public synchronized StoredAlarm findById(long alarmId) {
+            return alarms.get(alarmId);
+        }
+
+        @Override
+        public synchronized void save(StoredAlarm alarm) {
+            singleWrites++;
+            alarms.put(alarm.id, alarm);
+        }
+
+        @Override
+        public synchronized void delete(long alarmId) {
+            singleWrites++;
+            alarms.remove(alarmId);
+        }
+
+        @Override
+        public synchronized ClaimResult claimOccurrence(
+                long alarmId, String occurrenceId, long triggerAtMs, String localDate) {
+            return ClaimResult.INVALID;
+        }
+
+        @Override
+        public synchronized void applyMissedTransition(
+                MissedAlarmOutcome outcome, StoredAlarm updatedAlarm, boolean deleteAlarm) {
+            singleWrites++;
+            boolean exists = outcomes.stream().anyMatch(o -> o.outcomeId.equals(outcome.outcomeId));
+            if (!exists) {
+                outcomes.add(outcome);
+            }
+            if (deleteAlarm) {
+                alarms.remove(outcome.alarmId);
+            } else if (updatedAlarm != null) {
+                alarms.put(updatedAlarm.id, updatedAlarm);
+            }
+        }
+
+        @Override
+        public synchronized void applyBatch(
+                List<MissedAlarmOutcome> batchOutcomes,
+                List<StoredAlarm> updatedAlarms,
+                List<Long> deletedAlarmIds) {
+            batchWrites++;
+            if (failBatchCommit) {
+                throw new IllegalStateException("simulated batch commit failure");
+            }
+            if (batchOutcomes != null) {
+                for (MissedAlarmOutcome outcome : batchOutcomes) {
+                    boolean exists = outcomes.stream()
+                            .anyMatch(o -> o.outcomeId.equals(outcome.outcomeId));
+                    if (!exists) {
+                        outcomes.add(outcome);
+                    }
+                }
+            }
+            if (updatedAlarms != null) {
+                for (StoredAlarm alarm : updatedAlarms) {
+                    alarms.put(alarm.id, alarm);
+                }
+            }
+            if (deletedAlarmIds != null) {
+                for (Long alarmId : deletedAlarmIds) {
+                    alarms.remove(alarmId);
+                }
             }
         }
 

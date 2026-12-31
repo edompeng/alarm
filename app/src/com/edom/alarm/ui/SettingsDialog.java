@@ -30,11 +30,16 @@ public class SettingsDialog extends AlarmDialog {
         void onSettingsSaved(boolean languageChanged);
     }
 
+    public interface OnBackupActionListener {
+        void onExportBackup();
+        void onImportBackup();
+    }
+
     public static final String PREFS_NAME = "smart_alarm_prefs";
     public static final String KEY_ADVANCE_ENABLED = "advance_notif_enabled";
     public static final String KEY_ADVANCE_MINUTES = "advance_notif_minutes";
     public static final String KEY_POWER_DISMISS = "power_button_dismiss_enabled";
-    public static final boolean DEFAULT_POWER_DISMISS = true;
+    public static final boolean DEFAULT_POWER_DISMISS = RingingSwipeGuard.DEFAULT_POWER_DISMISS;
     public static final String KEY_DELETE_EXPIRED_ALARMS = "delete_expired_alarms_enabled";
     public static final boolean DEFAULT_DELETE_EXPIRED_ALARMS = true;
 
@@ -53,9 +58,10 @@ public class SettingsDialog extends AlarmDialog {
     private final Activity mActivity;
     private final OnSettingsSavedListener mListener;
     private final HolidaySyncManager.OnHolidayRulesUpdatedListener mRulesUpdatedListener;
+    private final OnBackupActionListener mBackupActionListener;
 
     public SettingsDialog(Activity activity, OnSettingsSavedListener listener) {
-        this(activity, listener, null);
+        this(activity, listener, null, null);
     }
 
     /**
@@ -66,10 +72,19 @@ public class SettingsDialog extends AlarmDialog {
             Activity activity,
             OnSettingsSavedListener listener,
             HolidaySyncManager.OnHolidayRulesUpdatedListener rulesUpdatedListener) {
+        this(activity, listener, rulesUpdatedListener, null);
+    }
+
+    public SettingsDialog(
+            Activity activity,
+            OnSettingsSavedListener listener,
+            HolidaySyncManager.OnHolidayRulesUpdatedListener rulesUpdatedListener,
+            OnBackupActionListener backupActionListener) {
         super(activity);
         mActivity = activity;
         mListener = listener;
         mRulesUpdatedListener = rulesUpdatedListener;
+        mBackupActionListener = backupActionListener;
     }
 
     @Override
@@ -214,7 +229,23 @@ public class SettingsDialog extends AlarmDialog {
             }, mRulesUpdatedListener);
         });
 
-        // 5. Alarm Reliability & Background Keep-Alive (universal entry for all devices)
+        // 5. Backup & restore
+        Button btnExportJson = findViewById(R.id.btn_export_json);
+        Button btnImportJson = findViewById(R.id.btn_import_json);
+        btnExportJson.setOnClickListener(v -> {
+            dismiss();
+            if (mBackupActionListener != null) {
+                mBackupActionListener.onExportBackup();
+            }
+        });
+        btnImportJson.setOnClickListener(v -> {
+            dismiss();
+            if (mBackupActionListener != null) {
+                mBackupActionListener.onImportBackup();
+            }
+        });
+
+        // 6. Alarm Reliability & Background Keep-Alive (universal entry for all devices)
         View layoutOem = findViewById(R.id.layout_oem_settings);
         Button btnOemGuide = findViewById(R.id.btn_oem_whitelist_guide);
         TextView tvOemTitle = findViewById(R.id.tv_oem_settings_title);
