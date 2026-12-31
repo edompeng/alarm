@@ -39,7 +39,8 @@ public final class AlarmDeliveryModels {
         TIMEZONE_CHANGED,
         HOLIDAY_RULES_CHANGED,
         PACKAGE_REPLACED,
-        EXACT_CAPABILITY_GRANTED
+        EXACT_CAPABILITY_GRANTED,
+        BACKUP_RESTORED
     }
 
     public enum ClaimResult {

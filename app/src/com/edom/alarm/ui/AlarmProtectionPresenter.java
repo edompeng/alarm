@@ -1,13 +1,9 @@
 package com.edom.alarm.ui;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.net.Uri;
-import android.os.Build;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
@@ -30,9 +26,7 @@ import java.util.List;
 public final class AlarmProtectionPresenter {
     public static final int REQUEST_CODE_POST_NOTIFICATIONS = 1001;
 
-    private static final String NOTIFICATIONS_REQUESTED = "notification_permission_requested";
     private AlertDialog missedDialog;
-    private AlertDialog forceStopDialog;
     private final Activity activity;
     private final View warningContainer;
     private final TextView warningText;
@@ -59,7 +53,7 @@ public final class AlarmProtectionPresenter {
         this.store = store;
         this.evaluator = evaluator;
         this.retryAction = retryAction;
-        this.helpAction.setOnClickListener(view -> showForceStopGuidance());
+        this.helpAction.setOnClickListener(view -> AlarmReliabilityActivity.open(activity));
     }
 
     public void present(ReconcileReport report) {
@@ -71,29 +65,27 @@ public final class AlarmProtectionPresenter {
                 enabledIds.add(alarm.id);
             }
         }
+        boolean ringChannelLimited = evaluator.ringChannelLimited();
+        boolean setupWarning = AlarmDeliveryPolicy.shouldShowSetupWarning(
+                capabilities, ringChannelLimited);
         ProtectionLevel level = AlarmDeliveryPolicy.deriveProtection(
                 capabilities, report, enabledIds);
-        boolean channelLimited = !enabledIds.isEmpty() && evaluator.ringChannelLimited();
-        boolean ready = enabledIds.isEmpty() || (level == ProtectionLevel.FULL && !channelLimited);
-        warningContainer.setVisibility(ready ? View.GONE : View.VISIBLE);
-        if (ready) {
+        boolean registrationFailed = !enabledIds.isEmpty() && level == ProtectionLevel.LIMITED;
+        boolean showWarning = setupWarning || registrationFailed;
+        warningContainer.setVisibility(showWarning ? View.VISIBLE : View.GONE);
+        if (!showWarning) {
             correctiveAction.setOnClickListener(null);
             return;
         }
 
-        correctiveAction.setText(R.string.alarm_protection_fix);
-        if (!capabilities.exactAlarmAvailable) {
-            warningText.setText(R.string.alarm_protection_exact_limited);
-            openSettingsOnClick(capabilities);
-        } else if (!capabilities.notificationsAvailable) {
-            warningText.setText(R.string.alarm_protection_notification_limited);
-            openSettingsOnClick(capabilities);
-        } else if (channelLimited) {
-            warningText.setText(R.string.alarm_channel_limited);
-            openSettingsOnClick(capabilities);
-        } else if (!capabilities.fullScreenAvailable) {
-            warningText.setText(R.string.alarm_protection_full_screen_limited);
-            openSettingsOnClick(capabilities);
+        if (setupWarning) {
+            int remaining = AlarmDeliveryPolicy.countRemainingSetupSteps(
+                    capabilities, ringChannelLimited, evaluator.isIgnoringBatteryOptimizations());
+            warningText.setText(remaining == 1
+                    ? activity.getString(R.string.alarm_reliability_banner_single)
+                    : activity.getString(R.string.alarm_reliability_banner_plural, remaining));
+            correctiveAction.setText(R.string.alarm_protection_fix);
+            correctiveAction.setOnClickListener(view -> AlarmReliabilityActivity.open(activity));
         } else {
             List<String> failed = new ArrayList<>();
             for (StoredAlarm alarm : alarms) {
@@ -154,34 +146,6 @@ public final class AlarmProtectionPresenter {
             missedDialog = null;
             dialog.dismiss();
         }
-        if (forceStopDialog != null) {
-            AlertDialog dialog = forceStopDialog;
-            forceStopDialog = null;
-            dialog.dismiss();
-        }
-    }
-
-    private void openSettingsOnClick(CapabilitySnapshot capabilities) {
-        correctiveAction.setOnClickListener(view -> {
-            if (Build.VERSION.SDK_INT >= 33 && capabilities.exactAlarmAvailable
-                    && !capabilities.notificationsAvailable
-                    && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                            != PackageManager.PERMISSION_GRANTED) {
-                SharedPreferences prefs = activity.getSharedPreferences(
-                        SettingsDialog.PREFS_NAME, Activity.MODE_PRIVATE);
-                // After a permanent denial Android suppresses requestPermissions().
-                // An explicit tap must still offer a way into notification settings.
-                if (!prefs.getBoolean(NOTIFICATIONS_REQUESTED, false)
-                        || activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
-                    prefs.edit().putBoolean(NOTIFICATIONS_REQUESTED, true).apply();
-                    activity.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
-                            REQUEST_CODE_POST_NOTIFICATIONS);
-                    return;
-                }
-            }
-
-            safeLaunchSettings(capabilities);
-        });
     }
 
     public void safeLaunchSettings(CapabilitySnapshot capabilities) {
@@ -204,28 +168,5 @@ public final class AlarmProtectionPresenter {
                 }
             }
         }
-    }
-
-    void showForceStopGuidance() {
-        if (activity.isFinishing() || activity.isDestroyed()
-                || (forceStopDialog != null && forceStopDialog.isShowing())) {
-            return;
-        }
-        AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(R.string.alarm_protection_help)
-                .setMessage(activity.getString(
-                        R.string.alarm_force_stop_guidance) + "\n\nAndroid API " + Build.VERSION.SDK_INT)
-                .setPositiveButton(android.R.string.ok, null)
-                .show();
-        forceStopDialog = dialog;
-        dialog.setOnDismissListener(d -> {
-            if (forceStopDialog == d) {
-                forceStopDialog = null;
-            }
-        });
-    }
-
-    boolean isForceStopGuidanceShowing() {
-        return forceStopDialog != null && forceStopDialog.isShowing();
     }
 }

@@ -66,6 +66,58 @@ public final class DefaultNextOccurrenceCalculator implements NextOccurrenceCalc
         return 0L;
     }
 
+    @Override
+    public boolean isScheduledOnDate(
+            StoredAlarm alarm, LocalDate date, Instant now, ZoneId zoneId) {
+        Objects.requireNonNull(alarm);
+        Objects.requireNonNull(date);
+        Objects.requireNonNull(now);
+        Objects.requireNonNull(zoneId);
+        if (hasFixedSingleTrigger(alarm)) {
+            return alarm.nextTriggerAtMs > now.toEpochMilli()
+                    && Instant.ofEpochMilli(alarm.nextTriggerAtMs)
+                            .atZone(zoneId)
+                            .toLocalDate()
+                            .equals(date);
+        }
+        LocalTime alarmTime = LocalTime.of(alarm.hour, alarm.minute);
+        if (alarm.repeatMode == 0) {
+            LocalDate startDate = now.atZone(zoneId).toLocalDate();
+            ZonedDateTime todayCandidate = ZonedDateTime.of(
+                    LocalDateTime.of(startDate, alarmTime), zoneId);
+            LocalDate singleDate = todayCandidate.toInstant().isAfter(now)
+                    ? startDate : startDate.plusDays(1);
+            return date.equals(singleDate);
+        }
+        if (!matchesRecurrence(alarm, date)) {
+            return false;
+        }
+        ZonedDateTime candidate = ZonedDateTime.of(LocalDateTime.of(date, alarmTime), zoneId);
+        return candidate.toInstant().isAfter(now);
+    }
+
+    @Override
+    public boolean hasFutureOccurrence(StoredAlarm alarm, Instant now, ZoneId zoneId) {
+        Objects.requireNonNull(alarm);
+        Objects.requireNonNull(now);
+        Objects.requireNonNull(zoneId);
+        if (hasFixedSingleTrigger(alarm)) {
+            if (alarm.nextTriggerAtMs <= now.toEpochMilli()) {
+                return false;
+            }
+            LocalDate triggerDate = Instant.ofEpochMilli(alarm.nextTriggerAtMs)
+                    .atZone(zoneId)
+                    .toLocalDate();
+            return !alarm.skippedDates.contains(triggerDate.toString());
+        }
+        return calculateNextTriggerAtMs(alarm.withEnabled(true), now, zoneId) > 0L;
+    }
+
+    private static boolean hasFixedSingleTrigger(StoredAlarm alarm) {
+        return alarm.quickNap
+                || (alarm.repeatMode == 0 && alarm.enabled && alarm.nextTriggerAtMs > 0L);
+    }
+
     private static Set<LocalDate> parseSkippedDates(Set<String> rawDates) {
         if (rawDates == null || rawDates.isEmpty()) {
             return Collections.emptySet();

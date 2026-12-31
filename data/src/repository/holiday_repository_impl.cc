@@ -49,6 +49,16 @@ bool HolidayRepositoryImpl::BatchUpsertHolidayRules(const std::vector<HolidayEnt
     return db_helper_->CommitTransaction();
 }
 
+static void PopulateHolidayFromStmt(sqlite3_stmt* stmt, HolidayEntity* out_rule) {
+    const unsigned char* dstr = sqlite3_column_text(stmt, 0);
+    out_rule->date_str = dstr ? reinterpret_cast<const char*>(dstr) : "";
+    out_rule->year = sqlite3_column_int(stmt, 1);
+    out_rule->day_type = static_cast<DayType>(sqlite3_column_int(stmt, 2));
+    const unsigned char* name = sqlite3_column_text(stmt, 3);
+    out_rule->name = name ? reinterpret_cast<const char*>(name) : "";
+    out_rule->updated_at = sqlite3_column_int64(stmt, 4);
+}
+
 bool HolidayRepositoryImpl::GetRuleByDate(const std::string& date_str, HolidayEntity* out_rule) {
     if (!db_helper_ || !db_helper_->IsOpen() || !out_rule || date_str.empty()) {
         return false;
@@ -63,13 +73,7 @@ bool HolidayRepositoryImpl::GetRuleByDate(const std::string& date_str, HolidayEn
     sqlite3_bind_text(stmt, 1, date_str.c_str(), -1, SQLITE_TRANSIENT);
     bool found = false;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
-        const unsigned char* dstr = sqlite3_column_text(stmt, 0);
-        out_rule->date_str = dstr ? reinterpret_cast<const char*>(dstr) : "";
-        out_rule->year = sqlite3_column_int(stmt, 1);
-        out_rule->day_type = static_cast<DayType>(sqlite3_column_int(stmt, 2));
-        const unsigned char* name = sqlite3_column_text(stmt, 3);
-        out_rule->name = name ? reinterpret_cast<const char*>(name) : "";
-        out_rule->updated_at = sqlite3_column_int64(stmt, 4);
+        PopulateHolidayFromStmt(stmt, out_rule);
         found = true;
     }
     sqlite3_finalize(stmt);
@@ -109,13 +113,7 @@ bool HolidayRepositoryImpl::GetRulesForYear(int year, std::vector<HolidayEntity>
     sqlite3_bind_int(stmt, 1, year);
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         HolidayEntity rule;
-        const unsigned char* dstr = sqlite3_column_text(stmt, 0);
-        rule.date_str = dstr ? reinterpret_cast<const char*>(dstr) : "";
-        rule.year = sqlite3_column_int(stmt, 1);
-        rule.day_type = static_cast<DayType>(sqlite3_column_int(stmt, 2));
-        const unsigned char* name = sqlite3_column_text(stmt, 3);
-        rule.name = name ? reinterpret_cast<const char*>(name) : "";
-        rule.updated_at = sqlite3_column_int64(stmt, 4);
+        PopulateHolidayFromStmt(stmt, &rule);
         out_rules->push_back(rule);
     }
     sqlite3_finalize(stmt);
