@@ -9,8 +9,10 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -23,6 +25,10 @@ public final class AlarmScheduleReconciler {
     private final LongSupplier clock;
     private final Supplier<ZoneId> zoneSupplier;
     private final Predicate<StoredAlarm> deleteExpiredAlarms;
+    private final Object stateLock = new Object();
+    private final Set<Long> lastFailedAlarmIds = new HashSet<>();
+    private Boolean lastExactAlarmAvailable;
+    private boolean lastPassIncomplete;
 
     public AlarmScheduleReconciler(
             AlarmScheduleStore store,
@@ -60,59 +66,220 @@ public final class AlarmScheduleReconciler {
         try {
             alarms = store.loadAll();
         } catch (RuntimeException failure) {
+            synchronized (stateLock) {
+                lastPassIncomplete = true;
+            }
             return new ReconcileReport(reason, false, entries, failedAlarmIds, nowMs);
         }
+
+        Set<Long> previouslyFailed;
+        Boolean previousExactAvailable;
+        boolean previousIncomplete;
+        synchronized (stateLock) {
+            previouslyFailed = new HashSet<>(lastFailedAlarmIds);
+            previousExactAvailable = lastExactAlarmAvailable;
+            previousIncomplete = lastPassIncomplete;
+        }
+
+        boolean hasEnabled = false;
+        for (StoredAlarm alarm : alarms) {
+            if (alarm.enabled) {
+                hasEnabled = true;
+                break;
+            }
+        }
+
+        Boolean evaluatedExact = hasEnabled ? registrationGateway.canScheduleExactAlarms() : null;
+        boolean exactAlarmAvailable = evaluatedExact != null && evaluatedExact;
+        boolean exactCapabilityChanged = evaluatedExact != null
+                && previousExactAvailable != null
+                && previousExactAvailable.booleanValue() != exactAlarmAvailable;
+        boolean allowSkipUnchanged = reason == ReconcileReason.APP_RESUME
+                && !previousIncomplete
+                && !exactCapabilityChanged;
 
         for (StoredAlarm original : alarms) {
             if (!original.enabled) {
                 continue;
             }
-            try {
-                StoredAlarm alarm = applyExpiredPolicy(original, nowMs);
-                if (alarm == null || !alarm.enabled) {
-                    registrationGateway.cancel(original.id);
-                    registrationGateway.cancelAdvanceNotification(original.id);
-                    continue;
-                }
+            reconcileEnabledAlarm(
+                    original,
+                    reason,
+                    nowMs,
+                    exactAlarmAvailable,
+                    allowSkipUnchanged && !previouslyFailed.contains(original.id),
+                    entries,
+                    failedAlarmIds);
+        }
 
-                if (alarm.nextTriggerAtMs <= nowMs || alarm.occurrenceId.isEmpty()
-                        || needsCalendarRefresh(alarm, reason)) {
-                    long nextTrigger = calculator.calculateNextTriggerAtMs(
-                            alarm, Instant.ofEpochMilli(nowMs), zoneSupplier.get());
-                    if (nextTrigger <= nowMs) {
-                        registrationGateway.cancel(alarm.id);
-                        registrationGateway.cancelAdvanceNotification(alarm.id);
-                        if (alarm.repeatMode == 0 && !alarm.quickNap) {
-                            // A skipped single occurrence has no implicit second date.
-                            store.save(alarm.withEnabled(false));
-                            continue;
-                        }
-                        Registration failed = failedRegistration(alarm, "No future occurrence");
-                        entries.add(failed);
-                        failedAlarmIds.add(alarm.id);
-                        continue;
-                    }
-                    if (alarm.nextTriggerAtMs != nextTrigger || alarm.occurrenceId.isEmpty()) {
-                        alarm = AlarmDeliveryPolicy.createNextOccurrence(alarm, nextTrigger)
-                                .withClaimedOccurrence(alarm.lastClaimedOccurrenceId);
-                        store.save(alarm);
-                        registrationGateway.cancelAdvanceNotification(alarm.id);
-                    }
-                }
-
-                Registration result = registrationGateway.schedule(alarm);
-                entries.add(result);
-                if (result.isRegistered()) {
-                    registrationGateway.scheduleAdvanceNotification(alarm, alarm.nextTriggerAtMs);
-                } else {
-                    failedAlarmIds.add(alarm.id);
-                }
-            } catch (RuntimeException failure) {
-                entries.add(failedRegistration(original, failure.getMessage()));
-                failedAlarmIds.add(original.id);
+        synchronized (stateLock) {
+            lastFailedAlarmIds.clear();
+            lastFailedAlarmIds.addAll(failedAlarmIds);
+            lastPassIncomplete = false;
+            if (evaluatedExact != null) {
+                lastExactAlarmAvailable = evaluatedExact;
             }
         }
         return new ReconcileReport(reason, true, entries, failedAlarmIds, nowMs);
+    }
+
+    /**
+     * Reconciles a single alarm (created, edited, toggled, or deleted) without issuing
+     * AlarmManager gateway calls for other unchanged enabled alarms.
+     */
+    public ReconcileReport reconcileAlarm(long alarmId) {
+        long nowMs = clock.getAsLong();
+        List<Registration> entries = new ArrayList<>();
+        List<Long> failedAlarmIds = new ArrayList<>();
+        List<StoredAlarm> alarms;
+        try {
+            alarms = store.loadAll();
+        } catch (RuntimeException failure) {
+            return new ReconcileReport(ReconcileReason.APP_RESUME, false, entries, failedAlarmIds, nowMs);
+        }
+
+        Set<Long> previouslyFailed;
+        synchronized (stateLock) {
+            previouslyFailed = new HashSet<>(lastFailedAlarmIds);
+        }
+
+        boolean hasEnabled = false;
+        StoredAlarm target = null;
+        for (StoredAlarm alarm : alarms) {
+            if (alarm.enabled) {
+                hasEnabled = true;
+            }
+            if (alarm.id == alarmId) {
+                target = alarm;
+            }
+        }
+
+        Boolean evaluatedExact = hasEnabled ? registrationGateway.canScheduleExactAlarms() : null;
+        boolean exactAlarmAvailable = evaluatedExact != null && evaluatedExact;
+
+        if (target == null || !target.enabled) {
+            registrationGateway.cancel(alarmId);
+            registrationGateway.cancelAdvanceNotification(alarmId);
+        }
+
+        boolean targetFailed = false;
+        for (StoredAlarm original : alarms) {
+            if (!original.enabled) {
+                continue;
+            }
+            if (original.id == alarmId) {
+                int failuresBefore = failedAlarmIds.size();
+                reconcileEnabledAlarm(
+                        original,
+                        ReconcileReason.APP_RESUME,
+                        nowMs,
+                        exactAlarmAvailable,
+                        false,
+                        entries,
+                        failedAlarmIds);
+                targetFailed = failedAlarmIds.size() > failuresBefore;
+            } else if (previouslyFailed.contains(original.id)) {
+                entries.add(failedRegistration(original, "Registration failed"));
+                failedAlarmIds.add(original.id);
+            } else if (original.nextTriggerAtMs > nowMs && !original.occurrenceId.isEmpty()) {
+                entries.add(unchangedRegistration(original, exactAlarmAvailable, nowMs));
+            }
+        }
+
+        synchronized (stateLock) {
+            if (targetFailed) {
+                lastFailedAlarmIds.add(alarmId);
+            } else {
+                lastFailedAlarmIds.remove(alarmId);
+            }
+            if (evaluatedExact != null && lastExactAlarmAvailable == null) {
+                lastExactAlarmAvailable = evaluatedExact;
+            }
+        }
+        return new ReconcileReport(ReconcileReason.APP_RESUME, true, entries, failedAlarmIds, nowMs);
+    }
+
+    /** Reschedules only advance notifications without re-registering main alarm triggers. */
+    public void rescheduleAdvanceNotifications() {
+        long nowMs = clock.getAsLong();
+        List<StoredAlarm> alarms;
+        try {
+            alarms = store.loadAll();
+        } catch (RuntimeException failure) {
+            return;
+        }
+        for (StoredAlarm alarm : alarms) {
+            if (alarm.enabled && alarm.nextTriggerAtMs > nowMs && !alarm.occurrenceId.isEmpty()) {
+                registrationGateway.scheduleAdvanceNotification(alarm, alarm.nextTriggerAtMs);
+            } else {
+                registrationGateway.cancelAdvanceNotification(alarm.id);
+            }
+        }
+    }
+
+    private void reconcileEnabledAlarm(
+            StoredAlarm original,
+            ReconcileReason reason,
+            long nowMs,
+            boolean exactAlarmAvailable,
+            boolean canSkipIfUnchanged,
+            List<Registration> entries,
+            List<Long> failedAlarmIds) {
+        try {
+            boolean changed = false;
+            StoredAlarm alarm = applyExpiredPolicy(original, nowMs);
+            if (alarm == null || !alarm.enabled) {
+                registrationGateway.cancel(original.id);
+                registrationGateway.cancelAdvanceNotification(original.id);
+                return;
+            }
+            if (alarm != original) {
+                changed = true;
+            }
+
+            if (alarm.nextTriggerAtMs <= nowMs || alarm.occurrenceId.isEmpty()
+                    || needsCalendarRefresh(alarm, reason)) {
+                long nextTrigger = calculator.calculateNextTriggerAtMs(
+                        alarm, Instant.ofEpochMilli(nowMs), zoneSupplier.get());
+                if (nextTrigger <= nowMs) {
+                    registrationGateway.cancel(alarm.id);
+                    registrationGateway.cancelAdvanceNotification(alarm.id);
+                    if (alarm.repeatMode == 0 && !alarm.quickNap) {
+                        // A skipped single occurrence has no implicit second date.
+                        store.save(alarm.withEnabled(false));
+                        return;
+                    }
+                    Registration failed = failedRegistration(alarm, "No future occurrence");
+                    entries.add(failed);
+                    failedAlarmIds.add(alarm.id);
+                    return;
+                }
+                if (alarm.nextTriggerAtMs != nextTrigger || alarm.occurrenceId.isEmpty()) {
+                    alarm = AlarmDeliveryPolicy.createNextOccurrence(alarm, nextTrigger)
+                            .withClaimedOccurrence(alarm.lastClaimedOccurrenceId);
+                    store.save(alarm);
+                    registrationGateway.cancelAdvanceNotification(alarm.id);
+                    changed = true;
+                }
+            }
+
+            if (canSkipIfUnchanged && !changed && alarm.nextTriggerAtMs > nowMs
+                    && !alarm.occurrenceId.isEmpty()) {
+                entries.add(unchangedRegistration(alarm, exactAlarmAvailable, nowMs));
+                return;
+            }
+
+            Registration result = registrationGateway.schedule(alarm, exactAlarmAvailable);
+            entries.add(result);
+            if (result.isRegistered()) {
+                registrationGateway.scheduleAdvanceNotification(alarm, alarm.nextTriggerAtMs);
+            } else {
+                failedAlarmIds.add(alarm.id);
+            }
+        } catch (RuntimeException failure) {
+            entries.add(failedRegistration(original, failure.getMessage()));
+            failedAlarmIds.add(original.id);
+        }
     }
 
     private boolean needsCalendarRefresh(StoredAlarm alarm, ReconcileReason reason) {
@@ -169,6 +336,23 @@ public final class AlarmScheduleReconciler {
         store.applyMissedTransition(outcome, advanced, false);
         registrationGateway.cancelAdvanceNotification(alarm.id);
         return advanced;
+    }
+
+    private Registration unchangedRegistration(
+            StoredAlarm alarm, boolean exactAlarmAvailable, long nowMs) {
+        AlarmDeliveryPolicy.TriggerDescriptor identity =
+                AlarmDeliveryPolicy.createTriggerDescriptor(alarm.id);
+        RegistrationMode mode = AlarmDeliveryPolicy.chooseRegistrationMode(
+                exactAlarmAvailable, alarm.enabled, alarm.nextTriggerAtMs, nowMs);
+        return new Registration(
+                alarm.id,
+                alarm.occurrenceId,
+                alarm.nextTriggerAtMs,
+                mode,
+                identity.requestCode,
+                identity.action,
+                identity.dataUri,
+                "");
     }
 
     private Registration failedRegistration(StoredAlarm alarm, String message) {
