@@ -53,5 +53,40 @@ public final class AlarmProtectionPolicyTest {
                 AlarmDeliveryPolicy.isForceStopGuidanceRequired(30)
                         && AlarmDeliveryPolicy.isForceStopGuidanceRequired(34),
                 "force-stop guidance remains reachable on every supported API");
+
+        AlarmDeliveryTestSupport.assertEquals(
+                0,
+                AlarmDeliveryPolicy.countMissingCoreCapabilities(fullCapabilities, false),
+                "all core capabilities ready produces zero missing core steps");
+        AlarmDeliveryTestSupport.assertTrue(
+                !AlarmDeliveryPolicy.shouldShowSetupWarning(fullCapabilities, false),
+                "no setup warning when all core capabilities and ring channel are ready");
+        AlarmDeliveryTestSupport.assertEquals(
+                1,
+                AlarmDeliveryPolicy.countRemainingSetupSteps(fullCapabilities, false, false),
+                "battery keep-alive still counts as a remaining checklist step");
+        AlarmDeliveryTestSupport.assertEquals(
+                0,
+                AlarmDeliveryPolicy.countRemainingSetupSteps(fullCapabilities, false, true),
+                "all four capabilities ready produces zero remaining checklist steps");
+        AlarmDeliveryTestSupport.assertTrue(
+                AlarmDeliveryPolicy.shouldShowSetupWarning(
+                        new CapabilitySnapshot(false, true, true, 100L), false),
+                "missing exact alarm surfaces setup warning even with zero saved alarms");
+        AlarmDeliveryTestSupport.assertEquals(
+                2,
+                AlarmDeliveryPolicy.countRemainingSetupSteps(
+                        new CapabilitySnapshot(true, false, true, 100L), false, false),
+                "missing notifications and battery keep-alive count as two setup steps");
+        AlarmDeliveryTestSupport.assertEquals(
+                1,
+                AlarmDeliveryPolicy.countMissingCoreCapabilities(
+                        new CapabilitySnapshot(true, true, true, 100L), true),
+                "limited ring channel counts as a missing core capability");
+        AlarmDeliveryTestSupport.assertEquals(
+                4,
+                AlarmDeliveryPolicy.countRemainingSetupSteps(
+                        new CapabilitySnapshot(false, false, false, 100L), true, false),
+                "all missing capabilities count as four setup steps without double-counting channel");
     }
 }

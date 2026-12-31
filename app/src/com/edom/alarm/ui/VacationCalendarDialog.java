@@ -11,16 +11,21 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.GridView;
 import android.widget.TextView;
+import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.NextOccurrenceCalculator;
 
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -44,11 +49,10 @@ public class VacationCalendarDialog extends AlarmDialog {
         void onVacationDatesSaved(long alarmId, List<String> skippedDates, boolean hasFutureRing);
     }
 
-    private static final int MAX_SEARCH_DAYS = 370;
     private final long mAlarmId;
     private final AlarmListAdapter.AlarmItemModel mAlarm;
-    private final Set<String> mSkippedDates = new TreeSet<>();
-    private final HolidayRules mRules;
+    private final Set<LocalDate> mSkippedDates = new TreeSet<>();
+    private final NextOccurrenceCalculator mCalculator;
     private final OnVacationDatesSavedListener mListener;
 
     private Calendar mCalendar;
@@ -62,10 +66,19 @@ public class VacationCalendarDialog extends AlarmDialog {
         mAlarm = alarm;
         mAlarmId = alarm != null ? alarm.id : -1L;
         if (alarm != null && alarm.skippedDates != null) {
-            mSkippedDates.addAll(alarm.skippedDates);
+            for (String raw : alarm.skippedDates) {
+                if (raw == null) {
+                    continue;
+                }
+                try {
+                    mSkippedDates.add(LocalDate.parse(raw));
+                } catch (DateTimeParseException ignored) {
+                    // Ignore malformed persisted date strings.
+                }
+            }
         }
         mListener = listener;
-        mRules = HolidaySyncManager.rules(context);
+        mCalculator = AlarmApplication.from(context).nextOccurrenceCalculator();
     }
 
     @Override
@@ -131,7 +144,11 @@ public class VacationCalendarDialog extends AlarmDialog {
     }
 
     public List<String> getSkippedDates() {
-        return new ArrayList<>(mSkippedDates);
+        List<String> formatted = new ArrayList<>(mSkippedDates.size());
+        for (LocalDate date : mSkippedDates) {
+            formatted.add(date.toString());
+        }
+        return formatted;
     }
 
     private void updateCalendarDisplay() {
@@ -148,21 +165,16 @@ public class VacationCalendarDialog extends AlarmDialog {
         }
     }
 
-    private void toggleDate(String dateStr) {
-        LocalDate date = LocalDate.parse(dateStr);
+    private void toggleDate(LocalDate date) {
         if (!isEditableDate(date)) {
             return;
         }
-        if (!mSkippedDates.remove(dateStr)) {
-            mSkippedDates.add(dateStr);
+        if (!mSkippedDates.remove(date)) {
+            mSkippedDates.add(date);
         }
         if (mAdapter != null) {
             mAdapter.notifyDataSetChanged();
         }
-    }
-
-    private static boolean isFutureDate(LocalDate date) {
-        return !date.isBefore(LocalDate.now());
     }
 
     /**
@@ -170,58 +182,43 @@ public class VacationCalendarDialog extends AlarmDialog {
      * only until the alarm time has passed.
      */
     private boolean isEditableDate(LocalDate date) {
-        if (!isFutureDate(date) || !wouldRingOn(date)) {
-            return false;
-        }
-        if (date.equals(LocalDate.now()) && mAlarm != null) {
-            if (mAlarm.repeatMode == 0 && mAlarm.isEnabled && mAlarm.nextTriggerAtMs > 0L) {
-                // Durations can still be pending seconds into the displayed minute.
-                return mAlarm.nextTriggerAtMs > System.currentTimeMillis();
-            }
-            return LocalTime.now().isBefore(LocalTime.of(mAlarm.hour, mAlarm.minute));
-        }
-        return true;
-    }
-
-    /** Mirrors the scheduling rule used by DefaultNextOccurrenceCalculator. */
-    private boolean wouldRingOn(LocalDate date) {
         if (mAlarm == null) {
             return false;
         }
-        if (mAlarm.repeatMode == 2) {
-            return mRules.isWorkday(date);
-        }
-        if (mAlarm.repeatMode == 1) {
-            int sundayBasedIndex = date.getDayOfWeek().getValue() % 7;
-            return (mAlarm.daysBitmask & (1 << sundayBasedIndex)) != 0;
-        }
-        return date.equals(singleOccurrenceDate());
-    }
-
-    /** The single occurrence of a "Ring Once" alarm or Quick Nap. */
-    private LocalDate singleOccurrenceDate() {
-        if (mAlarm.nextTriggerAtMs > System.currentTimeMillis()) {
-            return Instant.ofEpochMilli(mAlarm.nextTriggerAtMs)
-                    .atZone(ZoneId.systemDefault()).toLocalDate();
-        }
-        LocalDateTime now = LocalDateTime.now();
-        LocalDateTime todayAt = LocalDateTime.of(
-                now.toLocalDate(), LocalTime.of(mAlarm.hour, mAlarm.minute));
-        return todayAt.isAfter(now) ? now.toLocalDate() : now.toLocalDate().plusDays(1);
+        return mCalculator.isScheduledOnDate(
+                alarmSnapshot(Collections.emptySet()), date, Instant.now(), ZoneId.systemDefault());
     }
 
     private boolean hasFutureRingingDate() {
-        LocalDate today = LocalDate.now();
-        for (int offset = 0; offset <= MAX_SEARCH_DAYS; offset++) {
-            LocalDate date = today.plusDays(offset);
-            if (!isEditableDate(date)) {
-                continue;
-            }
-            if (!mSkippedDates.contains(date.toString())) {
-                return true;
-            }
+        if (mAlarm == null) {
+            return false;
         }
-        return false;
+        return mCalculator.hasFutureOccurrence(
+                alarmSnapshot(new HashSet<>(getSkippedDates())),
+                Instant.now(),
+                ZoneId.systemDefault());
+    }
+
+    private StoredAlarm alarmSnapshot(Set<String> skippedDates) {
+        return new StoredAlarm(
+                mAlarm.id,
+                mAlarm.hour,
+                mAlarm.minute,
+                mAlarm.isEnabled,
+                mAlarm.repeatMode,
+                mAlarm.daysBitmask,
+                mAlarm.label,
+                mAlarm.isQuickNap,
+                mAlarm.ringtoneUri,
+                mAlarm.ringtoneTitle,
+                mAlarm.vibrateEnabled,
+                skippedDates,
+                mAlarm.nextTriggerAtMs,
+                0L,
+                "",
+                "",
+                MissedState.NONE,
+                "");
     }
 
     private class CalendarGridAdapter extends BaseAdapter {
@@ -274,10 +271,9 @@ public class VacationCalendarDialog extends AlarmDialog {
             int day = position - offset + 1;
             LocalDate date = LocalDate.of(
                     cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, day);
-            String dateStr = date.toString();
             boolean isToday = date.equals(LocalDate.now());
             boolean editable = isEditableDate(date);
-            boolean skipped = mSkippedDates.contains(dateStr);
+            boolean skipped = mSkippedDates.contains(date);
 
             tv.setText(String.valueOf(day));
             boolean ringing = editable && !skipped;
@@ -291,10 +287,10 @@ public class VacationCalendarDialog extends AlarmDialog {
                     : android.graphics.Typeface.NORMAL);
             int status = ringing ? R.string.calendar_ring
                     : skipped ? R.string.calendar_skip : R.string.calendar_off;
-            tv.setContentDescription(dateStr + " " + getContext().getString(status));
+            tv.setContentDescription(date + " " + getContext().getString(status));
 
             if (editable) {
-                tv.setOnClickListener(v -> toggleDate(dateStr));
+                tv.setOnClickListener(v -> toggleDate(date));
             } else {
                 tv.setOnClickListener(null);
             }

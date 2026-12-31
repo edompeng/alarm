@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.provider.Settings;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.CapabilitySnapshot;
 
@@ -28,51 +29,98 @@ public final class AlarmCapabilityEvaluator {
                 System.currentTimeMillis());
     }
 
-    public Intent highestImpactSettingsIntent(CapabilitySnapshot capabilities) {
-        // 1. Exact Alarm Settings (API 31+)
-        if (!capabilities.exactAlarmAvailable && Build.VERSION.SDK_INT >= 31) {
+    public boolean isIgnoringBatteryOptimizations() {
+        try {
+            PowerManager manager = context.getSystemService(PowerManager.class);
+            return manager != null && manager.isIgnoringBatteryOptimizations(context.getPackageName());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public Intent exactAlarmSettingsIntent() {
+        if (Build.VERSION.SDK_INT >= 31) {
             Intent intent = packageIntent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
             if (isIntentResolvable(intent)) {
                 return intent;
             }
         }
+        return appDetailsSettingsIntent();
+    }
 
-        if (capabilities.notificationsAvailable && ringChannelLimited()) {
+    public Intent notificationSettingsIntent(CapabilitySnapshot capabilities) {
+        if (capabilities != null && capabilities.notificationsAvailable && ringChannelLimited()) {
             Intent channel = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName())
                     .putExtra(Settings.EXTRA_CHANNEL_ID, AlarmRingingService.CHANNEL_ID)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (isIntentResolvable(channel)) return channel;
-        }
-
-        if (!capabilities.notificationsAvailable || ringChannelLimited()) {
-            Intent notifIntent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
-            notifIntent.putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
-            notifIntent.putExtra("android.provider.extra.APP_PACKAGE", context.getPackageName());
-            notifIntent.putExtra("app_package", context.getPackageName());
-            notifIntent.putExtra("app_uid", context.getApplicationInfo().uid);
-            notifIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (isIntentResolvable(notifIntent)) {
-                return notifIntent;
+            if (isIntentResolvable(channel)) {
+                return channel;
             }
         }
 
-        // 3. Full-Screen Intent Settings (API 34+)
-        if (!capabilities.fullScreenAvailable && Build.VERSION.SDK_INT >= 34) {
+        Intent notifIntent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        notifIntent.putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
+        notifIntent.putExtra("android.provider.extra.APP_PACKAGE", context.getPackageName());
+        notifIntent.putExtra("app_package", context.getPackageName());
+        notifIntent.putExtra("app_uid", context.getApplicationInfo().uid);
+        notifIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (isIntentResolvable(notifIntent)) {
+            return notifIntent;
+        }
+
+        return appDetailsSettingsIntent();
+    }
+
+    public Intent fullScreenSettingsIntent() {
+        if (Build.VERSION.SDK_INT >= 34) {
             Intent fullScreenIntent = packageIntent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
             if (isIntentResolvable(fullScreenIntent)) {
                 return fullScreenIntent;
             }
         }
+        return appDetailsSettingsIntent();
+    }
 
-        // 4. Application Details Settings fallback
+    public Intent batteryOptimizationSettingsIntent() {
+        Intent requestIntent = packageIntent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+        if (isIntentResolvable(requestIntent)) {
+            return requestIntent;
+        }
+        Intent listIntent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (isIntentResolvable(listIntent)) {
+            return listIntent;
+        }
+        return appDetailsSettingsIntent();
+    }
+
+    public Intent appDetailsSettingsIntent() {
         Intent appDetailsIntent = packageIntent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
         if (isIntentResolvable(appDetailsIntent)) {
             return appDetailsIntent;
         }
-
-        // 5. Global Settings fallback
         return new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
+    public Intent highestImpactSettingsIntent(CapabilitySnapshot capabilities) {
+        // 1. Exact Alarm Settings (API 31+)
+        if (!capabilities.exactAlarmAvailable && Build.VERSION.SDK_INT >= 31) {
+            return exactAlarmSettingsIntent();
+        }
+
+        // 2. Notification or Ring Channel Settings
+        if (!capabilities.notificationsAvailable || ringChannelLimited()) {
+            return notificationSettingsIntent(capabilities);
+        }
+
+        // 3. Full-Screen Intent Settings (API 34+)
+        if (!capabilities.fullScreenAvailable && Build.VERSION.SDK_INT >= 34) {
+            return fullScreenSettingsIntent();
+        }
+
+        // 4. Application Details / Global Settings fallback
+        return appDetailsSettingsIntent();
     }
 
     private boolean isIntentResolvable(Intent intent) {
@@ -83,7 +131,7 @@ public final class AlarmCapabilityEvaluator {
         }
     }
 
-    private boolean canScheduleExactAlarms() {
+    public boolean canScheduleExactAlarms() {
         if (Build.VERSION.SDK_INT < 31) {
             return true;
         }
