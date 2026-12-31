@@ -23,9 +23,11 @@ public final class NextOccurrenceCalculatorTest {
 
   private static void runAll() {
     resolvesCustomDayBitmaskUsingSundayAsBitZero();
+    returnsZeroForEmptyWeekdayBitmask();
     checksPresetWeekBoundaries();
     appliesStatutoryHolidaysAndMakeupWorkdays();
     skipsExplicitlySkippedDates();
+    ignoresMalformedAndNullSkippedDates();
     doesNotRollOverASkippedOneShotAlarm();
     resolvesOneShotToTomorrowWhenTodayHasPassed();
     doesNotResurrectAnExpiredQuickNap();
@@ -45,6 +47,22 @@ public final class NextOccurrenceCalculatorTest {
         Instant.parse("2026-06-08T09:00:00Z").toEpochMilli(),
         trigger,
         "bit one selects Monday when bit zero is Sunday");
+  }
+
+  private static void returnsZeroForEmptyWeekdayBitmask() {
+    NextOccurrenceCalculator calculator = new DefaultNextOccurrenceCalculator(new FakeHolidayCalendar());
+    StoredAlarm emptyMask = alarm(1, 0, false, Collections.emptySet(), 9, 0);
+    StoredAlarm outOfRangeMask = alarm(1, 0x80, false, Collections.emptySet(), 9, 0);
+    Instant now = Instant.parse("2026-06-07T10:00:00Z");
+
+    AlarmDeliveryTestSupport.assertEquals(
+        0L,
+        calculator.calculateNextTriggerAtMs(emptyMask, now, UTC),
+        "empty custom weekday mask returns 0 without scanning");
+    AlarmDeliveryTestSupport.assertEquals(
+        0L,
+        calculator.calculateNextTriggerAtMs(outOfRangeMask, now, UTC),
+        "custom weekday mask with no bits in 0x7f returns 0");
   }
 
   private static void checksPresetWeekBoundaries() {
@@ -112,6 +130,25 @@ public final class NextOccurrenceCalculatorTest {
         Instant.parse("2026-06-09T09:00:00Z").toEpochMilli(),
         trigger,
         "skip date excludes an otherwise matching occurrence");
+  }
+
+  private static void ignoresMalformedAndNullSkippedDates() {
+    NextOccurrenceCalculator calculator = new DefaultNextOccurrenceCalculator(new FakeHolidayCalendar());
+    Set<String> skippedDates = new HashSet<>();
+    skippedDates.add("not-a-date");
+    skippedDates.add("2026-02-30");
+    skippedDates.add("");
+    skippedDates.add(null);
+    skippedDates.add("2026-06-08");
+    StoredAlarm daily = alarm(1, 0x7f, false, skippedDates, 9, 0);
+
+    long trigger =
+        calculator.calculateNextTriggerAtMs(daily, Instant.parse("2026-06-07T12:00:00Z"), UTC);
+
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-06-09T09:00:00Z").toEpochMilli(),
+        trigger,
+        "malformed and null skip entries are ignored while valid skip dates still apply");
   }
 
   private static void doesNotResurrectAnExpiredQuickNap() {

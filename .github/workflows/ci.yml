@@ -10,7 +10,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -72,20 +72,56 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Cache Android SDK Packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-34
+            /usr/local/lib/android/sdk/build-tools/34.0.0
+            /usr/local/lib/android/sdk/licenses
+          key: ${{ runner.os }}-android-sdk-platform-34-build-tools-34.0.0-v1
+
       - name: Set up Android SDK
         run: |
+          set -euo pipefail
           ANDROID_ROOT="/usr/local/lib/android/sdk"
-          echo "ANDROID_HOME=${ANDROID_ROOT}" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=${ANDROID_ROOT}" >> $GITHUB_ENV
-          SDKMANAGER=$(find "${ANDROID_ROOT}/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -n 1)
-          if [ -n "${SDKMANAGER}" ] && [ -x "${SDKMANAGER}" ]; then
-            echo "Using sdkmanager: ${SDKMANAGER}"
-            yes | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
-            "${SDKMANAGER}" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_HOME=${ANDROID_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_ROOT}" >> "${GITHUB_ENV}"
+          if [ -f "${ANDROID_ROOT}/platforms/android-34/android.jar" ] && [ -x "${ANDROID_ROOT}/build-tools/34.0.0/apksigner" ]; then
+            echo "Android SDK platform 34 and build-tools 34.0.0 already present; skipping sdkmanager download."
+            exit 0
           fi
+          SDKMANAGER=""
+          if [ -d "${ANDROID_ROOT}/cmdline-tools" ]; then
+            SDKMANAGER="$(find "${ANDROID_ROOT}/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          fi
+          if [ -z "${SDKMANAGER}" ] || [ ! -x "${SDKMANAGER}" ]; then
+            echo "::error::Android SDK sdkmanager not found or not executable under ${ANDROID_ROOT}/cmdline-tools" >&2
+            exit 1
+          fi
+          echo "Using sdkmanager: ${SDKMANAGER}"
+          yes | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
+          "${SDKMANAGER}" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Set up Bazelisk
         uses: bazelbuild/setup-bazelisk@v3
+
+      - name: Cache Bazel Repository Cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel-repo
+          key: ${{ runner.os }}-bazel-repo-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'MODULE.bazel.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bazel-repo-
+
+      - name: Cache Bazel Disk Cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: ${{ runner.os }}-bazel-disk-${{ hashFiles('.bazelversion', 'MODULE.bazel.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-bazel-disk-${{ hashFiles('.bazelversion', 'MODULE.bazel.lock') }}-
+            ${{ runner.os }}-bazel-disk-
 
       - name: Run Python Holiday Config Tests
         run: |
@@ -106,7 +142,12 @@ jobs:
         run: |
           # Genrules need the same JDK as the direct APK build. D8 resolves java
           # from PATH, while the build script prefers JAVA_HOME for javac.
-          bazel test --keep_going --action_env=JAVA_HOME="${JAVA_HOME}" //...
+          bazel test \
+            --keep_going \
+            --repository_cache="${HOME}/.cache/bazel-repo" \
+            --disk_cache="${HOME}/.cache/bazel-disk" \
+            --action_env=JAVA_HOME="${JAVA_HOME}" \
+            //...
 
       - name: Restore Release Signing Material
         if: github.event_name != 'pull_request'
