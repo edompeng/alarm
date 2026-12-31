@@ -1,0 +1,77 @@
+package com.edom.alarm.ui;
+
+import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertEquals;
+import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertFalse;
+import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertTrue;
+
+import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+public final class HolidaySyncStateTest {
+    public static void main(String[] args) {
+        System.exit(AlarmDeliveryTestSupport.runSuite("HolidaySyncStateTest", HolidaySyncStateTest::run));
+    }
+
+    private static void run() {
+        AtomicReference<HolidaySyncState.ResultCallback> inFlight = new AtomicReference<>();
+        List<String> requestedUrls = new ArrayList<>();
+        HolidaySyncState state = new HolidaySyncState((url, callback) -> {
+            requestedUrls.add(url);
+            inFlight.set(callback);
+        });
+
+        // Initial observer sees idle state immediately.
+        AtomicInteger notifications = new AtomicInteger();
+        Runnable firstObserver = notifications::incrementAndGet;
+        state.observe(firstObserver);
+        assertEquals(1, notifications.get(), "observe notifies immediately");
+        assertFalse(state.isSyncing(), "initially idle");
+        assertEquals(null, state.peekOutcome(), "no initial outcome");
+
+        // Starting manual sync transitions to syncing and blocks duplicate requests.
+        assertTrue(state.startSync("https://example.org/holidays.json"), "first sync starts");
+        assertTrue(state.isSyncing(), "state reports syncing");
+        assertEquals(2, notifications.get(), "observer notified when sync starts");
+        assertFalse(state.startSync("https://example.org/other.json"), "duplicate sync rejected while busy");
+        assertEquals(1, requestedUrls.size(), "runner invoked once");
+
+        // Simulate activity destruction removing the old SettingsDialog observer before completion.
+        state.remove(firstObserver);
+        inFlight.get().onSuccess(2027, 12, 4);
+        assertFalse(state.isSyncing(), "syncing cleared after success");
+        assertEquals(2, notifications.get(), "removed observer is not notified");
+        assertTrue(state.peekOutcome() != null && state.peekOutcome().success,
+                "success outcome buffered across recreation");
+
+        // Simulate recreated SettingsDialog observing and consuming the buffered outcome once.
+        AtomicReference<HolidaySyncState.Outcome> consumed = new AtomicReference<>();
+        Runnable recreatedObserver = () -> {
+            if (!state.isSyncing()) {
+                HolidaySyncState.Outcome outcome = state.consumeOutcome();
+                if (outcome != null) {
+                    consumed.set(outcome);
+                }
+            }
+        };
+        state.observe(recreatedObserver);
+        assertTrue(consumed.get() != null && consumed.get().success, "recreated observer receives success");
+        assertEquals(2027, consumed.get().year, "year preserved");
+        assertEquals(12, consumed.get().holidayCount, "holiday count preserved");
+        assertEquals(4, consumed.get().workdayCount, "workday count preserved");
+        assertEquals(null, state.consumeOutcome(), "outcome consumed only once");
+
+        // Error outcome while an observer is active is delivered and cleared upon consumption.
+        consumed.set(null);
+        assertTrue(state.startSync("https://example.org/bad.json"), "second sync starts");
+        assertTrue(state.isSyncing(), "second sync in flight");
+        inFlight.get().onError("HTTP 503");
+        assertFalse(state.isSyncing(), "syncing cleared after error");
+        assertTrue(consumed.get() != null && !consumed.get().success, "active observer receives error");
+        assertEquals("HTTP 503", consumed.get().errorMessage, "error message preserved");
+        assertEquals(null, state.peekOutcome(), "consumed error cleared");
+        state.remove(recreatedObserver);
+    }
+}

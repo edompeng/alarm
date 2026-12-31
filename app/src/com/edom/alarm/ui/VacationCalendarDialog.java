@@ -1,5 +1,6 @@
 package com.edom.alarm.ui;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -49,6 +50,11 @@ public class VacationCalendarDialog extends AlarmDialog {
         void onVacationDatesSaved(long alarmId, List<String> skippedDates, boolean hasFutureRing);
     }
 
+    private static final String STATE_SKIPPED_DATES = "skipped_dates";
+    private static final String STATE_DISPLAY_YEAR = "display_year";
+    private static final String STATE_DISPLAY_MONTH = "display_month";
+    private static final String STATE_CONFIRM_OPEN = "confirm_open";
+
     private final long mAlarmId;
     private final AlarmListAdapter.AlarmItemModel mAlarm;
     private final Set<LocalDate> mSkippedDates = new TreeSet<>();
@@ -59,23 +65,15 @@ public class VacationCalendarDialog extends AlarmDialog {
     private TextView mTvMonthTitle;
     private GridView mGvCalendarDays;
     private CalendarGridAdapter mAdapter;
+    private AlertDialog mConfirmDialog;
 
     public VacationCalendarDialog(Context context, AlarmListAdapter.AlarmItemModel alarm,
                                   OnVacationDatesSavedListener listener) {
         super(context);
         mAlarm = alarm;
         mAlarmId = alarm != null ? alarm.id : -1L;
-        if (alarm != null && alarm.skippedDates != null) {
-            for (String raw : alarm.skippedDates) {
-                if (raw == null) {
-                    continue;
-                }
-                try {
-                    mSkippedDates.add(LocalDate.parse(raw));
-                } catch (DateTimeParseException ignored) {
-                    // Ignore malformed persisted date strings.
-                }
-            }
+        if (alarm != null) {
+            addParsedSkippedDates(alarm.skippedDates);
         }
         mListener = listener;
         mCalculator = AlarmApplication.from(context).nextOccurrenceCalculator();
@@ -130,11 +128,95 @@ public class VacationCalendarDialog extends AlarmDialog {
             dismiss();
             return;
         }
-        SkipConfirmationDialog.show(getContext(), skippedDates,
+        showSkipConfirmation(skippedDates);
+    }
+
+    private void showSkipConfirmation(List<String> skippedDates) {
+        if (mConfirmDialog != null && mConfirmDialog.isShowing()) {
+            return;
+        }
+        AlertDialog dialog = SkipConfirmationDialog.show(getContext(), skippedDates,
                 () -> {
                     notifySaved(hasFutureRingingDate());
                     dismiss();
                 });
+        mConfirmDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (mConfirmDialog == d) {
+                mConfirmDialog = null;
+            }
+        });
+    }
+
+    private void dismissConfirmDialog() {
+        if (mConfirmDialog != null) {
+            AlertDialog dialog = mConfirmDialog;
+            mConfirmDialog = null;
+            if (dialog.isShowing()) {
+                dialog.dismiss();
+            }
+        }
+    }
+
+    @Override
+    public Bundle onSaveInstanceState() {
+        Bundle state = super.onSaveInstanceState();
+        state.putStringArrayList(STATE_SKIPPED_DATES, new ArrayList<>(getSkippedDates()));
+        if (mCalendar != null) {
+            state.putInt(STATE_DISPLAY_YEAR, mCalendar.get(Calendar.YEAR));
+            state.putInt(STATE_DISPLAY_MONTH, mCalendar.get(Calendar.MONTH));
+        }
+        state.putBoolean(STATE_CONFIRM_OPEN, mConfirmDialog != null && mConfirmDialog.isShowing());
+        return state;
+    }
+
+    @Override
+    public void onRestoreInstanceState(Bundle state) {
+        super.onRestoreInstanceState(state);
+        ArrayList<String> skipped = state.getStringArrayList(STATE_SKIPPED_DATES);
+        if (skipped != null) {
+            mSkippedDates.clear();
+            addParsedSkippedDates(skipped);
+        }
+        if (mCalendar != null
+                && state.containsKey(STATE_DISPLAY_YEAR)
+                && state.containsKey(STATE_DISPLAY_MONTH)) {
+            mCalendar.set(Calendar.DAY_OF_MONTH, 1);
+            mCalendar.set(Calendar.YEAR, state.getInt(STATE_DISPLAY_YEAR));
+            mCalendar.set(Calendar.MONTH, state.getInt(STATE_DISPLAY_MONTH));
+        }
+        updateCalendarDisplay();
+        if (state.getBoolean(STATE_CONFIRM_OPEN, false) && !mSkippedDates.isEmpty()) {
+            showSkipConfirmation(getSkippedDates());
+        }
+    }
+
+    private void addParsedSkippedDates(List<String> rawDates) {
+        if (rawDates == null) {
+            return;
+        }
+        for (String raw : rawDates) {
+            if (raw == null) {
+                continue;
+            }
+            try {
+                mSkippedDates.add(LocalDate.parse(raw));
+            } catch (DateTimeParseException ignored) {
+                // Ignore malformed persisted date strings.
+            }
+        }
+    }
+
+    @Override
+    public void dismiss() {
+        dismissConfirmDialog();
+        super.dismiss();
+    }
+
+    @Override
+    protected void onStop() {
+        dismissConfirmDialog();
+        super.onStop();
     }
 
     private void notifySaved(boolean hasFutureRing) {

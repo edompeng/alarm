@@ -122,20 +122,30 @@ public final class AlarmProtectionPresenter {
                     ? activity.getString(R.string.default_alarm_label) : outcome.label;
             message.append(activity.getString(resource, label));
         }
-        missedDialog = new AlertDialog.Builder(activity)
+        AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle(R.string.missed_rings_title)
                 .setMessage(message.toString())
-                .setPositiveButton(R.string.confirm, (dialog, which) -> {
+                .setPositiveButton(R.string.confirm, (d, which) -> {
                     for (MissedAlarmOutcome outcome : outcomes) {
                         store.acknowledgeMissedOutcome(outcome.outcomeId);
                     }
                 })
                 .setCancelable(false)
                 .show();
+        missedDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (missedDialog == d) {
+                missedDialog = null;
+            }
+        });
     }
 
     void dispose() {
-        if (missedDialog != null) missedDialog.dismiss();
+        if (missedDialog != null) {
+            AlertDialog dialog = missedDialog;
+            missedDialog = null;
+            dialog.dismiss();
+        }
     }
 
     public void safeLaunchSettings(CapabilitySnapshot capabilities) {

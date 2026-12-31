@@ -15,6 +15,7 @@ import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 
@@ -55,10 +56,50 @@ public class SettingsDialog extends AlarmDialog {
     public static final String UNIT_MINUTES = "MINUTES";
     public static final String UNIT_HOURS = "HOURS";
 
+    private static final String STATE_LANGUAGE_ID = "language_id";
+    private static final String STATE_ADVANCE_ENABLED = "advance_enabled";
+    private static final String STATE_ADVANCE_TIME_ID = "advance_time_id";
+    private static final String STATE_POWER_DISMISS = "power_dismiss";
+    private static final String STATE_DELETE_EXPIRED = "delete_expired";
+    private static final String STATE_SNOOZE_MINUTES_POS = "snooze_minutes_pos";
+    private static final String STATE_SNOOZE_LIMIT_POS = "snooze_limit_pos";
+    private static final String STATE_NAP_1_VAL = "nap_1_val";
+    private static final String STATE_NAP_1_UNIT = "nap_1_unit";
+    private static final String STATE_NAP_2_VAL = "nap_2_val";
+    private static final String STATE_NAP_2_UNIT = "nap_2_unit";
+    private static final String STATE_NAP_3_VAL = "nap_3_val";
+    private static final String STATE_NAP_3_UNIT = "nap_3_unit";
+    private static final String STATE_NAP_4_VAL = "nap_4_val";
+    private static final String STATE_NAP_4_UNIT = "nap_4_unit";
+    private static final String STATE_HOLIDAY_SYNC_URL = "holiday_sync_url";
+    private static final String STATE_SYNC_ERROR_MESSAGE = "sync_error_message";
+
     private final Activity mActivity;
     private final OnSettingsSavedListener mListener;
     private final HolidaySyncManager.OnHolidayRulesUpdatedListener mRulesUpdatedListener;
     private final OnBackupActionListener mBackupActionListener;
+    private final HolidaySyncState mSyncState;
+    private final Runnable mSyncObserver = this::renderSyncState;
+
+    private RadioGroup mRgLanguage;
+    private Switch mSwAdvance;
+    private Switch mSwPowerDismiss;
+    private Switch mSwDeleteExpired;
+    private RadioGroup mRgAdvanceTime;
+    private Spinner mSpSnoozeMinutes;
+    private Spinner mSpSnoozeLimit;
+    private EditText mEtSlot1Val;
+    private Spinner mSpSlot1Unit;
+    private EditText mEtSlot2Val;
+    private Spinner mSpSlot2Unit;
+    private EditText mEtSlot3Val;
+    private Spinner mSpSlot3Unit;
+    private EditText mEtSlot4Val;
+    private Spinner mSpSlot4Unit;
+    private EditText mEtHolidaySyncUrl;
+    private Button mBtnSyncHolidaysNow;
+    private AlertDialog mSyncErrorDialog;
+    private String mSyncErrorMessage;
 
     public SettingsDialog(Activity activity, OnSettingsSavedListener listener) {
         this(activity, listener, null, null);
@@ -85,6 +126,7 @@ public class SettingsDialog extends AlarmDialog {
         mListener = listener;
         mRulesUpdatedListener = rulesUpdatedListener;
         mBackupActionListener = backupActionListener;
+        mSyncState = AlarmApplication.from(activity).holidaySync();
     }
 
     @Override
@@ -95,7 +137,7 @@ public class SettingsDialog extends AlarmDialog {
         SharedPreferences prefs = mActivity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
 
         // 1. Language
-        RadioGroup rgLanguage = findViewById(R.id.rg_language);
+        mRgLanguage = findViewById(R.id.rg_language);
         RadioButton rbLangSystem = findViewById(R.id.rb_lang_system);
         RadioButton rbLangZh = findViewById(R.id.rb_lang_zh);
         RadioButton rbLangEn = findViewById(R.id.rb_lang_en);
@@ -110,20 +152,20 @@ public class SettingsDialog extends AlarmDialog {
         }
 
         // 2. Advance Notification
-        Switch swAdvance = findViewById(R.id.sw_advance_notification);
+        mSwAdvance = findViewById(R.id.sw_advance_notification);
         boolean advEnabled = prefs.getBoolean(KEY_ADVANCE_ENABLED, true);
-        swAdvance.setChecked(advEnabled);
+        mSwAdvance.setChecked(advEnabled);
 
         // Ringing behaviour: allow the power button to stop the current ring
-        Switch swPowerDismiss = findViewById(R.id.sw_power_button_dismiss);
-        swPowerDismiss.setChecked(prefs.getBoolean(KEY_POWER_DISMISS, DEFAULT_POWER_DISMISS));
+        mSwPowerDismiss = findViewById(R.id.sw_power_button_dismiss);
+        mSwPowerDismiss.setChecked(prefs.getBoolean(KEY_POWER_DISMISS, DEFAULT_POWER_DISMISS));
 
         // Alarm lifecycle: delete alarms that can never ring again
-        Switch swDeleteExpired = findViewById(R.id.sw_delete_expired_alarms);
-        swDeleteExpired.setChecked(
+        mSwDeleteExpired = findViewById(R.id.sw_delete_expired_alarms);
+        mSwDeleteExpired.setChecked(
                 prefs.getBoolean(KEY_DELETE_EXPIRED_ALARMS, DEFAULT_DELETE_EXPIRED_ALARMS));
 
-        RadioGroup rgAdvanceTime = findViewById(R.id.rg_advance_time);
+        mRgAdvanceTime = findViewById(R.id.rg_advance_time);
         int advMinutes = prefs.getInt(KEY_ADVANCE_MINUTES, 30);
         if (advMinutes == 15) {
             ((RadioButton) findViewById(R.id.rb_adv_15)).setChecked(true);
@@ -137,25 +179,25 @@ public class SettingsDialog extends AlarmDialog {
 
         int[] intervals = {1, 5, 10, 15, 20, 30, 60};
         int[] limits = {0, 1, 2, 3, 5, -1};
-        Spinner snoozeMinutes = findViewById(R.id.sp_snooze_minutes);
-        Spinner snoozeLimit = findViewById(R.id.sp_snooze_limit);
-        populateSnooze(snoozeMinutes, intervals, true,
+        mSpSnoozeMinutes = findViewById(R.id.sp_snooze_minutes);
+        mSpSnoozeLimit = findViewById(R.id.sp_snooze_limit);
+        populateSnooze(mSpSnoozeMinutes, intervals, true,
                 prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES));
-        populateSnooze(snoozeLimit, limits, false,
+        populateSnooze(mSpSnoozeLimit, limits, false,
                 prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT));
-        swAdvance.setOnCheckedChangeListener((view, checked) ->
-                rgAdvanceTime.setVisibility(checked ? View.VISIBLE : View.GONE));
-        rgAdvanceTime.setVisibility(advEnabled ? View.VISIBLE : View.GONE);
+        mSwAdvance.setOnCheckedChangeListener((view, checked) ->
+                mRgAdvanceTime.setVisibility(checked ? View.VISIBLE : View.GONE));
+        mRgAdvanceTime.setVisibility(advEnabled ? View.VISIBLE : View.GONE);
 
         // 3. Quick Nap Preset Slots
-        EditText etSlot1Val = findViewById(R.id.et_nap_slot_1_val);
-        Spinner spSlot1Unit = findViewById(R.id.sp_nap_slot_1_unit);
-        EditText etSlot2Val = findViewById(R.id.et_nap_slot_2_val);
-        Spinner spSlot2Unit = findViewById(R.id.sp_nap_slot_2_unit);
-        EditText etSlot3Val = findViewById(R.id.et_nap_slot_3_val);
-        Spinner spSlot3Unit = findViewById(R.id.sp_nap_slot_3_unit);
-        EditText etSlot4Val = findViewById(R.id.et_nap_slot_4_val);
-        Spinner spSlot4Unit = findViewById(R.id.sp_nap_slot_4_unit);
+        mEtSlot1Val = findViewById(R.id.et_nap_slot_1_val);
+        mSpSlot1Unit = findViewById(R.id.sp_nap_slot_1_unit);
+        mEtSlot2Val = findViewById(R.id.et_nap_slot_2_val);
+        mSpSlot2Unit = findViewById(R.id.sp_nap_slot_2_unit);
+        mEtSlot3Val = findViewById(R.id.et_nap_slot_3_val);
+        mSpSlot3Unit = findViewById(R.id.sp_nap_slot_3_unit);
+        mEtSlot4Val = findViewById(R.id.et_nap_slot_4_val);
+        mSpSlot4Unit = findViewById(R.id.sp_nap_slot_4_unit);
 
         String[] unitOptions = new String[]{
                 mActivity.getString(R.string.unit_minutes),
@@ -163,70 +205,45 @@ public class SettingsDialog extends AlarmDialog {
         };
         ArrayAdapter<String> unitAdapter = new ArrayAdapter<>(mActivity, android.R.layout.simple_spinner_dropdown_item, unitOptions);
 
-        spSlot1Unit.setAdapter(unitAdapter);
-        spSlot2Unit.setAdapter(unitAdapter);
-        spSlot3Unit.setAdapter(unitAdapter);
-        spSlot4Unit.setAdapter(unitAdapter);
+        mSpSlot1Unit.setAdapter(unitAdapter);
+        mSpSlot2Unit.setAdapter(unitAdapter);
+        mSpSlot3Unit.setAdapter(unitAdapter);
+        mSpSlot4Unit.setAdapter(unitAdapter);
 
-        etSlot1Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_1_VAL, 15)));
-        spSlot1Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_1_UNIT, UNIT_MINUTES)) ? 1 : 0);
+        mEtSlot1Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_1_VAL, 15)));
+        mSpSlot1Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_1_UNIT, UNIT_MINUTES)) ? 1 : 0);
 
-        etSlot2Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_2_VAL, 30)));
-        spSlot2Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_2_UNIT, UNIT_MINUTES)) ? 1 : 0);
+        mEtSlot2Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_2_VAL, 30)));
+        mSpSlot2Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_2_UNIT, UNIT_MINUTES)) ? 1 : 0);
 
-        etSlot3Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_3_VAL, 45)));
-        spSlot3Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_3_UNIT, UNIT_MINUTES)) ? 1 : 0);
+        mEtSlot3Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_3_VAL, 45)));
+        mSpSlot3Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_3_UNIT, UNIT_MINUTES)) ? 1 : 0);
 
-        etSlot4Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_4_VAL, 60)));
-        spSlot4Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_4_UNIT, UNIT_MINUTES)) ? 1 : 0);
+        mEtSlot4Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_4_VAL, 60)));
+        mSpSlot4Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_4_UNIT, UNIT_MINUTES)) ? 1 : 0);
 
         // 4. Statutory Holiday Remote Sync
-        EditText etHolidaySyncUrl = findViewById(R.id.et_holiday_sync_url);
+        mEtHolidaySyncUrl = findViewById(R.id.et_holiday_sync_url);
         Button btnResetSyncUrl = findViewById(R.id.btn_reset_sync_url);
-        Button btnSyncHolidaysNow = findViewById(R.id.btn_sync_holidays_now);
+        mBtnSyncHolidaysNow = findViewById(R.id.btn_sync_holidays_now);
 
-        etHolidaySyncUrl.setText(HolidaySyncManager.getSyncUrl(prefs));
+        mEtHolidaySyncUrl.setText(HolidaySyncManager.getSyncUrl(prefs));
 
-        btnResetSyncUrl.setOnClickListener(v -> etHolidaySyncUrl.setText(HolidaySyncManager.DEFAULT_SYNC_URL));
+        btnResetSyncUrl.setOnClickListener(v -> mEtHolidaySyncUrl.setText(HolidaySyncManager.DEFAULT_SYNC_URL));
 
-        btnSyncHolidaysNow.setOnClickListener(v -> {
-            String url = etHolidaySyncUrl.getText().toString().trim();
+        mBtnSyncHolidaysNow.setOnClickListener(v -> {
+            String url = mEtHolidaySyncUrl.getText().toString().trim();
             if (url.isEmpty()) {
                 Toast.makeText(mActivity, R.string.toast_sync_url_empty, Toast.LENGTH_SHORT).show();
                 return;
             }
 
             if (!HolidayRules.validSubscription(url)) {
-                etHolidaySyncUrl.setError(mActivity.getString(R.string.sync_https_required));
+                mEtHolidaySyncUrl.setError(mActivity.getString(R.string.sync_https_required));
                 return;
             }
-            btnSyncHolidaysNow.setEnabled(false);
-            btnSyncHolidaysNow.setText(mActivity.getString(R.string.sync_in_progress));
-
-            HolidaySyncManager.syncManual(mActivity, url, new HolidaySyncManager.OnSyncCallback() {
-                @Override
-                public void onSuccess(int year, int holidayCount, int workdayCount) {
-                    if (!isShowing() || mActivity.isFinishing() || mActivity.isDestroyed()) return;
-                    btnSyncHolidaysNow.setEnabled(true);
-                    btnSyncHolidaysNow.setText(mActivity.getString(R.string.sync_now));
-                    String successMsg = String.format(mActivity.getString(R.string.sync_success), holidayCount, workdayCount);
-                    Toast.makeText(mActivity, successMsg, Toast.LENGTH_LONG).show();
-                }
-
-                @Override
-                public void onError(String errorMessage) {
-                    if (!isShowing() || mActivity.isFinishing() || mActivity.isDestroyed()) return;
-                    btnSyncHolidaysNow.setEnabled(true);
-                    btnSyncHolidaysNow.setText(mActivity.getString(R.string.sync_now));
-
-                    String errorBody = String.format(mActivity.getString(R.string.sync_failed_msg), errorMessage);
-                    new AlertDialog.Builder(mActivity)
-                            .setTitle(mActivity.getString(R.string.sync_failed_title))
-                            .setMessage(errorBody)
-                            .setPositiveButton(mActivity.getString(R.string.confirm), null)
-                            .show();
-                }
-            }, mRulesUpdatedListener);
+            mEtHolidaySyncUrl.setError(null);
+            mSyncState.startSync(url);
         });
 
         // 5. Backup & restore
@@ -274,44 +291,44 @@ public class SettingsDialog extends AlarmDialog {
             }
 
             int selectedAdvMinutes = 30;
-            int advCheckId = rgAdvanceTime.getCheckedRadioButtonId();
+            int advCheckId = mRgAdvanceTime.getCheckedRadioButtonId();
             if (advCheckId == R.id.rb_adv_15) selectedAdvMinutes = 15;
             else if (advCheckId == R.id.rb_adv_45) selectedAdvMinutes = 45;
             else if (advCheckId == R.id.rb_adv_60) selectedAdvMinutes = 60;
 
-            int s1 = NapEditDialog.readDuration(etSlot1Val, spSlot1Unit);
+            int s1 = NapEditDialog.readDuration(mEtSlot1Val, mSpSlot1Unit);
             if (s1 == 0) return;
-            int s2 = NapEditDialog.readDuration(etSlot2Val, spSlot2Unit);
+            int s2 = NapEditDialog.readDuration(mEtSlot2Val, mSpSlot2Unit);
             if (s2 == 0) return;
-            int s3 = NapEditDialog.readDuration(etSlot3Val, spSlot3Unit);
+            int s3 = NapEditDialog.readDuration(mEtSlot3Val, mSpSlot3Unit);
             if (s3 == 0) return;
-            int s4 = NapEditDialog.readDuration(etSlot4Val, spSlot4Unit);
+            int s4 = NapEditDialog.readDuration(mEtSlot4Val, mSpSlot4Unit);
             if (s4 == 0) return;
 
-            String u1 = spSlot1Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
-            String u2 = spSlot2Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
-            String u3 = spSlot3Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
-            String u4 = spSlot4Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
+            String u1 = mSpSlot1Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
+            String u2 = mSpSlot2Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
+            String u3 = mSpSlot3Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
+            String u4 = mSpSlot4Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
 
-            String syncUrlToSave = etHolidaySyncUrl.getText().toString().trim();
+            String syncUrlToSave = mEtHolidaySyncUrl.getText().toString().trim();
             if (syncUrlToSave.isEmpty()) {
                 syncUrlToSave = HolidaySyncManager.DEFAULT_SYNC_URL;
             }
 
             if (!HolidayRules.validSubscription(syncUrlToSave)) {
-                etHolidaySyncUrl.setError(mActivity.getString(R.string.sync_https_required));
-                etHolidaySyncUrl.requestFocus();
+                mEtHolidaySyncUrl.setError(mActivity.getString(R.string.sync_https_required));
+                mEtHolidaySyncUrl.requestFocus();
                 return;
             }
             boolean langChanged = !selectedLang.equals(currentLang);
 
             prefs.edit()
-                    .putBoolean(KEY_ADVANCE_ENABLED, swAdvance.isChecked())
+                    .putBoolean(KEY_ADVANCE_ENABLED, mSwAdvance.isChecked())
                     .putInt(KEY_ADVANCE_MINUTES, selectedAdvMinutes)
-                    .putInt(SnoozePolicy.KEY_MINUTES, intervals[snoozeMinutes.getSelectedItemPosition()])
-                    .putInt(SnoozePolicy.KEY_LIMIT, limits[snoozeLimit.getSelectedItemPosition()])
-                    .putBoolean(KEY_POWER_DISMISS, swPowerDismiss.isChecked())
-                    .putBoolean(KEY_DELETE_EXPIRED_ALARMS, swDeleteExpired.isChecked())
+                    .putInt(SnoozePolicy.KEY_MINUTES, intervals[mSpSnoozeMinutes.getSelectedItemPosition()])
+                    .putInt(SnoozePolicy.KEY_LIMIT, limits[mSpSnoozeLimit.getSelectedItemPosition()])
+                    .putBoolean(KEY_POWER_DISMISS, mSwPowerDismiss.isChecked())
+                    .putBoolean(KEY_DELETE_EXPIRED_ALARMS, mSwDeleteExpired.isChecked())
                     .putInt(KEY_NAP_SLOT_1_VAL, s1)
                     .putString(KEY_NAP_SLOT_1_UNIT, u1)
                     .putInt(KEY_NAP_SLOT_2_VAL, s2)
@@ -336,6 +353,194 @@ public class SettingsDialog extends AlarmDialog {
                 mListener.onSettingsSaved(langChanged);
             }
         });
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        mSyncState.observe(mSyncObserver);
+    }
+
+    @Override
+    protected void onStop() {
+        mSyncState.remove(mSyncObserver);
+        dismissSyncErrorDialog();
+        super.onStop();
+    }
+
+    @Override
+    public void dismiss() {
+        dismissSyncErrorDialog();
+        super.dismiss();
+    }
+
+    @Override
+    public Bundle onSaveInstanceState() {
+        Bundle state = super.onSaveInstanceState();
+        if (mRgLanguage != null) {
+            state.putInt(STATE_LANGUAGE_ID, mRgLanguage.getCheckedRadioButtonId());
+        }
+        if (mSwAdvance != null) {
+            state.putBoolean(STATE_ADVANCE_ENABLED, mSwAdvance.isChecked());
+        }
+        if (mRgAdvanceTime != null) {
+            state.putInt(STATE_ADVANCE_TIME_ID, mRgAdvanceTime.getCheckedRadioButtonId());
+        }
+        if (mSwPowerDismiss != null) {
+            state.putBoolean(STATE_POWER_DISMISS, mSwPowerDismiss.isChecked());
+        }
+        if (mSwDeleteExpired != null) {
+            state.putBoolean(STATE_DELETE_EXPIRED, mSwDeleteExpired.isChecked());
+        }
+        if (mSpSnoozeMinutes != null) {
+            state.putInt(STATE_SNOOZE_MINUTES_POS, mSpSnoozeMinutes.getSelectedItemPosition());
+        }
+        if (mSpSnoozeLimit != null) {
+            state.putInt(STATE_SNOOZE_LIMIT_POS, mSpSnoozeLimit.getSelectedItemPosition());
+        }
+        saveNapSlotState(state, mEtSlot1Val, mSpSlot1Unit, STATE_NAP_1_VAL, STATE_NAP_1_UNIT);
+        saveNapSlotState(state, mEtSlot2Val, mSpSlot2Unit, STATE_NAP_2_VAL, STATE_NAP_2_UNIT);
+        saveNapSlotState(state, mEtSlot3Val, mSpSlot3Unit, STATE_NAP_3_VAL, STATE_NAP_3_UNIT);
+        saveNapSlotState(state, mEtSlot4Val, mSpSlot4Unit, STATE_NAP_4_VAL, STATE_NAP_4_UNIT);
+        if (mEtHolidaySyncUrl != null) {
+            state.putString(STATE_HOLIDAY_SYNC_URL, mEtHolidaySyncUrl.getText().toString());
+        }
+        if (mSyncErrorDialog != null && mSyncErrorDialog.isShowing() && mSyncErrorMessage != null) {
+            state.putString(STATE_SYNC_ERROR_MESSAGE, mSyncErrorMessage);
+        }
+        return state;
+    }
+
+    @Override
+    public void onRestoreInstanceState(Bundle state) {
+        super.onRestoreInstanceState(state);
+        if (mRgLanguage != null && state.containsKey(STATE_LANGUAGE_ID)) {
+            int langId = state.getInt(STATE_LANGUAGE_ID, View.NO_ID);
+            if (langId != View.NO_ID) {
+                mRgLanguage.check(langId);
+            }
+        }
+        if (mSwAdvance != null && state.containsKey(STATE_ADVANCE_ENABLED)) {
+            boolean enabled = state.getBoolean(STATE_ADVANCE_ENABLED, true);
+            mSwAdvance.setChecked(enabled);
+            if (mRgAdvanceTime != null) {
+                mRgAdvanceTime.setVisibility(enabled ? View.VISIBLE : View.GONE);
+            }
+        }
+        if (mRgAdvanceTime != null && state.containsKey(STATE_ADVANCE_TIME_ID)) {
+            int advId = state.getInt(STATE_ADVANCE_TIME_ID, View.NO_ID);
+            if (advId != View.NO_ID) {
+                mRgAdvanceTime.check(advId);
+            }
+        }
+        if (mSwPowerDismiss != null && state.containsKey(STATE_POWER_DISMISS)) {
+            mSwPowerDismiss.setChecked(state.getBoolean(STATE_POWER_DISMISS, DEFAULT_POWER_DISMISS));
+        }
+        if (mSwDeleteExpired != null && state.containsKey(STATE_DELETE_EXPIRED)) {
+            mSwDeleteExpired.setChecked(
+                    state.getBoolean(STATE_DELETE_EXPIRED, DEFAULT_DELETE_EXPIRED_ALARMS));
+        }
+        restoreSpinnerSelection(mSpSnoozeMinutes, state, STATE_SNOOZE_MINUTES_POS);
+        restoreSpinnerSelection(mSpSnoozeLimit, state, STATE_SNOOZE_LIMIT_POS);
+        restoreNapSlotState(state, mEtSlot1Val, mSpSlot1Unit, STATE_NAP_1_VAL, STATE_NAP_1_UNIT);
+        restoreNapSlotState(state, mEtSlot2Val, mSpSlot2Unit, STATE_NAP_2_VAL, STATE_NAP_2_UNIT);
+        restoreNapSlotState(state, mEtSlot3Val, mSpSlot3Unit, STATE_NAP_3_VAL, STATE_NAP_3_UNIT);
+        restoreNapSlotState(state, mEtSlot4Val, mSpSlot4Unit, STATE_NAP_4_VAL, STATE_NAP_4_UNIT);
+        if (mEtHolidaySyncUrl != null && state.containsKey(STATE_HOLIDAY_SYNC_URL)) {
+            mEtHolidaySyncUrl.setText(state.getString(STATE_HOLIDAY_SYNC_URL, ""));
+        }
+        if (state.containsKey(STATE_SYNC_ERROR_MESSAGE)) {
+            showSyncErrorDialog(state.getString(STATE_SYNC_ERROR_MESSAGE, ""));
+        }
+    }
+
+    private void renderSyncState() {
+        if (mBtnSyncHolidaysNow == null) {
+            return;
+        }
+        boolean syncing = mSyncState.isSyncing();
+        mBtnSyncHolidaysNow.setEnabled(!syncing);
+        mBtnSyncHolidaysNow.setText(mActivity.getString(
+                syncing ? R.string.sync_in_progress : R.string.sync_now));
+        if (syncing || !isShowing() || mActivity.isFinishing() || mActivity.isDestroyed()) {
+            return;
+        }
+        HolidaySyncState.Outcome outcome = mSyncState.consumeOutcome();
+        if (outcome == null) {
+            return;
+        }
+        if (outcome.success) {
+            if (mRulesUpdatedListener != null) {
+                mRulesUpdatedListener.onHolidayRulesUpdated();
+            }
+            String successMsg = String.format(
+                    mActivity.getString(R.string.sync_success),
+                    outcome.holidayCount,
+                    outcome.workdayCount);
+            Toast.makeText(mActivity, successMsg, Toast.LENGTH_LONG).show();
+        } else {
+            showSyncErrorDialog(outcome.errorMessage);
+        }
+    }
+
+    private void showSyncErrorDialog(String errorMessage) {
+        if (mActivity.isFinishing() || mActivity.isDestroyed()
+                || (mSyncErrorDialog != null && mSyncErrorDialog.isShowing())) {
+            return;
+        }
+        String safeMessage = errorMessage != null ? errorMessage : "";
+        String errorBody = String.format(mActivity.getString(R.string.sync_failed_msg), safeMessage);
+        AlertDialog dialog = new AlertDialog.Builder(mActivity)
+                .setTitle(mActivity.getString(R.string.sync_failed_title))
+                .setMessage(errorBody)
+                .setPositiveButton(mActivity.getString(R.string.confirm), null)
+                .show();
+        mSyncErrorDialog = dialog;
+        mSyncErrorMessage = safeMessage;
+        dialog.setOnDismissListener(d -> {
+            if (mSyncErrorDialog == d) {
+                mSyncErrorDialog = null;
+                mSyncErrorMessage = null;
+            }
+        });
+    }
+
+    private void dismissSyncErrorDialog() {
+        if (mSyncErrorDialog != null) {
+            AlertDialog dialog = mSyncErrorDialog;
+            mSyncErrorDialog = null;
+            mSyncErrorMessage = null;
+            if (dialog.isShowing()) {
+                dialog.dismiss();
+            }
+        }
+    }
+
+    private static void saveNapSlotState(
+            Bundle state, EditText valField, Spinner unitSpinner, String valKey, String unitKey) {
+        if (valField != null) {
+            state.putString(valKey, valField.getText().toString());
+        }
+        if (unitSpinner != null) {
+            state.putInt(unitKey, unitSpinner.getSelectedItemPosition());
+        }
+    }
+
+    private static void restoreNapSlotState(
+            Bundle state, EditText valField, Spinner unitSpinner, String valKey, String unitKey) {
+        if (valField != null && state.containsKey(valKey)) {
+            valField.setText(state.getString(valKey, ""));
+        }
+        restoreSpinnerSelection(unitSpinner, state, unitKey);
+    }
+
+    private static void restoreSpinnerSelection(Spinner spinner, Bundle state, String key) {
+        if (spinner != null && state.containsKey(key)) {
+            int pos = state.getInt(key, 0);
+            if (pos >= 0 && pos < spinner.getCount()) {
+                spinner.setSelection(pos);
+            }
+        }
     }
 
     private void populateSnooze(Spinner spinner, int[] values, boolean minutes, int selected) {
