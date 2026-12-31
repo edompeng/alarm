@@ -14,4 +14,6 @@
     <color name="danger">#B12D31</color>
     <color name="primary_button">#066A63</color>
     <color name="ripple">#24066A63</color>
+    <color name="focus_ring_outer">#142E32</color>
+    <color name="focus_ring_inner">#FFFFFF</color>
 </resources>

@@ -112,6 +112,7 @@ public class MainActivity extends Activity {
         mActiveAlarm = findViewById(R.id.btn_active_alarm);
         mActiveAlarm.setOnClickListener(v -> RingingActivity.openCurrent(this));
         mAlarmListView = findViewById(R.id.lv_alarms);
+        mAlarmListView.setItemsCanFocus(true);
         // Let warning, summary and nap controls scroll with the list on short screens.
         View header = getLayoutInflater().inflate(R.layout.dashboard_header, mAlarmListView, false);
         mAlarmListView.addHeaderView(header, null, false);

@@ -3,6 +3,7 @@ package com.edom.alarm.ui;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -77,6 +78,7 @@ public class VacationCalendarDialog extends AlarmDialog {
 
         mTvMonthTitle = findViewById(R.id.tv_month_title);
         mGvCalendarDays = findViewById(R.id.gv_calendar_days);
+        mGvCalendarDays.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
 
         Button btnPrevMonth = findViewById(R.id.btn_prev_month);
         Button btnNextMonth = findViewById(R.id.btn_next_month);
@@ -247,6 +249,26 @@ public class VacationCalendarDialog extends AlarmDialog {
         }
 
         @Override
+        public boolean areAllItemsEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean isEnabled(int position) {
+            Calendar cal = (Calendar) mCalendar.clone();
+            cal.set(Calendar.DAY_OF_MONTH, 1);
+            int firstDayOfWeek = cal.get(Calendar.DAY_OF_WEEK);
+            int offset = (firstDayOfWeek - Calendar.SUNDAY + 7) % 7;
+            if (position < offset) {
+                return false;
+            }
+            int day = position - offset + 1;
+            LocalDate date = LocalDate.of(
+                    cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, day);
+            return isEditableDate(date);
+        }
+
+        @Override
         public View getView(int position, View convertView, ViewGroup parent) {
             TextView tv;
             if (convertView instanceof TextView) {
@@ -265,9 +287,12 @@ public class VacationCalendarDialog extends AlarmDialog {
 
             if (position < offset) {
                 tv.setText("");
-                tv.setBackgroundColor(Color.TRANSPARENT);
+                tv.setBackground(null);
+                tv.setForeground(null);
                 tv.setContentDescription(null);
                 tv.setOnClickListener(null);
+                tv.setClickable(false);
+                tv.setFocusable(false);
                 return tv;
             }
 
@@ -283,8 +308,17 @@ public class VacationCalendarDialog extends AlarmDialog {
             boolean ringing = editable && !skipped;
             tv.setPaintFlags(skipped ? tv.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG
                     : tv.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
-            tv.setBackgroundColor(ringing ? getContext().getColor(
-                    isToday ? R.color.primary_button : R.color.surface_tint) : Color.TRANSPARENT);
+            if (ringing) {
+                Drawable cellBg = getContext().getDrawable(R.drawable.bg_calendar_cell);
+                if (cellBg != null) {
+                    cellBg = cellBg.mutate();
+                    cellBg.setTint(getContext().getColor(
+                            isToday ? R.color.primary_button : R.color.surface_tint));
+                }
+                tv.setBackground(cellBg);
+            } else {
+                tv.setBackground(null);
+            }
             tv.setTextColor(ringing && isToday ? Color.WHITE : getContext().getColor(
                     ringing ? R.color.primary : skipped ? R.color.danger : R.color.text_secondary));
             tv.setTypeface(null, ringing || isToday ? android.graphics.Typeface.BOLD
@@ -294,9 +328,15 @@ public class VacationCalendarDialog extends AlarmDialog {
             tv.setContentDescription(dateStr + " " + getContext().getString(status));
 
             if (editable) {
+                tv.setForeground(getContext().getDrawable(R.drawable.fg_focus_calendar));
+                tv.setFocusable(true);
+                tv.setClickable(true);
                 tv.setOnClickListener(v -> toggleDate(dateStr));
             } else {
+                tv.setForeground(null);
                 tv.setOnClickListener(null);
+                tv.setClickable(false);
+                tv.setFocusable(false);
             }
             return tv;
         }
