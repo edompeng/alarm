@@ -5,12 +5,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
-import android.view.View;
 import android.widget.Toast;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.TextView;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
@@ -19,6 +17,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingingService;
 import com.edom.alarm.core.scheduler.AlarmDeliveryPolicy;
 import com.edom.alarm.core.scheduler.AlarmTriggerReceiver;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 
@@ -28,6 +27,8 @@ public final class RingingActivity extends Activity {
     private String occurrenceId;
     private boolean canSnooze;
     private boolean commandPending;
+    private RingingSwipeBar swipeBar;
+    private final Runnable audioStateChanged = this::renderAlarmDetails;
     private final SharedPreferences.OnSharedPreferenceChangeListener alarmChanges = (prefs, key) -> {
         if (SharedPreferencesAlarmScheduleStore.ALARMS_KEY.equals(key)) {
             // A failed registration may restore the original claim in the same event.
@@ -91,10 +92,20 @@ public final class RingingActivity extends Activity {
                     android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                             | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         }
-        Button dismiss = findViewById(R.id.btn_dismiss);
-        Button snooze = findViewById(R.id.btn_snooze);
-        dismiss.setOnClickListener(view -> sendCommand(AlarmRingingService.ACTION_DISMISS));
-        snooze.setOnClickListener(view -> sendCommand(AlarmRingingService.ACTION_SNOOZE));
+        swipeBar = findViewById(R.id.ringing_swipe_bar);
+        swipeBar.setOnSwipeActionListener(new RingingSwipeBar.OnSwipeActionListener() {
+            @Override
+            public void onSnooze() {
+                if (canSnooze) {
+                    sendCommand(AlarmRingingService.ACTION_SNOOZE);
+                }
+            }
+
+            @Override
+            public void onDismiss() {
+                sendCommand(AlarmRingingService.ACTION_DISMISS);
+            }
+        });
     }
 
     @Override
@@ -115,14 +126,15 @@ public final class RingingActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+        DirectBootStorage.alarmPreferences(this)
                 .registerOnSharedPreferenceChangeListener(alarmChanges);
-        renderAlarmDetails();
+        AlarmApplication.from(this).audioGate().observe(audioStateChanged);
     }
 
     @Override
     protected void onStop() {
-        getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+        AlarmApplication.from(this).audioGate().remove(audioStateChanged);
+        DirectBootStorage.alarmPreferences(this)
                 .unregisterOnSharedPreferenceChangeListener(alarmChanges);
         super.onStop();
     }
@@ -177,12 +189,23 @@ public final class RingingActivity extends Activity {
 
         SnoozePolicy policy = SharedPreferencesAlarmScheduleStore.snoozePolicy(this, alarm);
         canSnooze = policy.available();
-        Button snooze = findViewById(R.id.btn_snooze);
-        snooze.setText(getString(R.string.snooze_action, policy.minutes));
-        snooze.setVisibility(canSnooze ? View.VISIBLE : View.GONE);
-        String hint = canSnooze ? getString(R.string.volume_snooze)
+        if (swipeBar != null) {
+            swipeBar.setSnoozeEnabled(canSnooze);
+            swipeBar.setSnoozeLabel(getString(R.string.snooze_action, policy.minutes));
+            swipeBar.setDismissLabel(getString(R.string.dismiss_alarm));
+        }
+        ((TextView) findViewById(R.id.tv_ring_swipe_hint)).setText(
+                canSnooze ? R.string.ring_swipe_hint_both : R.string.ring_swipe_hint_dismiss_only);
+        String hint = "";
+        if (AlarmApplication.from(this).audioGate().isAudioFailed(alarmId, occurrenceId)) {
+            hint = getString(R.string.alarm_audio_fallback_hint);
+        }
+        String snoozeHint = canSnooze ? getString(R.string.volume_snooze)
                 : policy.limit > 0 ? getString(R.string.snooze_exhausted) : "";
-        if (getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+        if (!snoozeHint.isEmpty()) {
+            hint += (hint.isEmpty() ? "" : "\n") + snoozeHint;
+        }
+        if (DirectBootStorage.alarmPreferences(this)
                 .getBoolean(SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
             hint += (hint.isEmpty() ? "" : "\n") + getString(R.string.dismiss_power_hint);
         }
@@ -191,8 +214,13 @@ public final class RingingActivity extends Activity {
 
     private void setCommandPending(boolean pending) {
         commandPending = pending;
-        findViewById(R.id.btn_snooze).setEnabled(!pending);
-        findViewById(R.id.btn_dismiss).setEnabled(!pending);
+        if (swipeBar != null) {
+            swipeBar.setLocked(pending);
+            swipeBar.setAlpha(pending ? 0.5f : 1.0f);
+            if (!pending) {
+                swipeBar.resetPosition();
+            }
+        }
     }
 
     private void sendCommand(String action) {

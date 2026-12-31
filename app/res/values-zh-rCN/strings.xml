@@ -30,6 +30,10 @@
     <string name="nap_slot_2">档位 2</string>
     <string name="nap_slot_3">档位 3</string>
     <string name="nap_slot_4">档位 4</string>
+    <string name="nap_slot_1_unit_desc">档位 1 单位</string>
+    <string name="nap_slot_2_unit_desc">档位 2 单位</string>
+    <string name="nap_slot_3_unit_desc">档位 3 单位</string>
+    <string name="nap_slot_4_unit_desc">档位 4 单位</string>
     <string name="unit_minutes">分钟</string>
     <string name="unit_hours">小时</string>
     <string name="unit_min_short">分</string>
@@ -108,6 +112,7 @@
     <!-- Alarm Edit Dialog -->
     <string name="set_alarm_time">设置闹钟时间</string>
     <string name="add_alarm_title">新建闹钟</string>
+    <string name="alarm_label">闹钟标签</string>
     <string name="alarm_label_hint">闹钟标签（如：起床）</string>
     <string name="repeat_mode">重复模式</string>
     <string name="repeat_once_default">仅响一次（默认）</string>
@@ -127,6 +132,13 @@
     <string name="day_fri_short">五</string>
     <string name="day_sat_short">六</string>
     <string name="day_sun_short">日</string>
+    <string name="day_mon_full">星期一</string>
+    <string name="day_tue_full">星期二</string>
+    <string name="day_wed_full">星期三</string>
+    <string name="day_thu_full">星期四</string>
+    <string name="day_fri_full">星期五</string>
+    <string name="day_sat_full">星期六</string>
+    <string name="day_sun_full">星期日</string>
 
     <!-- Alarm Card Recurrence Text -->
     <string name="repeat_every_day">每天</string>
@@ -183,6 +195,11 @@
     <string name="calendar_ring">将响铃</string>
     <string name="calendar_skip">已跳过</string>
     <string name="calendar_off">不响铃</string>
+    <string name="calendar_status_skipped">已跳过 %1$s</string>
+    <string name="calendar_status_restored">已恢复 %1$s</string>
+    <string name="calendar_status_cleared_one">已清除 1 个跳过日期</string>
+    <string name="calendar_status_cleared_many">已清除 %1$d 个跳过日期</string>
+    <string name="calendar_status_cleared_none">没有可清除的跳过日期</string>
     <string name="ring_in_days_minutes">%1$d 天 %2$d 分钟</string>
     <string name="snooze_duration">稍后提醒间隔</string>
     <string name="snooze_max">最多提醒次数</string>
@@ -194,8 +211,13 @@
     <string name="snooze_action">%1$d 分钟后提醒</string>
     <string name="snooze_exhausted">稍后提醒次数已用完</string>
     <string name="snooze_failure">稍后提醒未设定，请重试或关闭闹钟。</string>
+    <string name="ring_swipe_hint_both">向左滑动稍后提醒 · 向右滑动关闭闹钟</string>
+    <string name="ring_swipe_hint_dismiss_only">向右滑动关闭闹钟</string>
+    <string name="ring_swipe_a11y_both">闹钟控制。向左滑动可%1$s，向右滑动可%2$s。</string>
+    <string name="ring_swipe_a11y_dismiss_only">闹钟控制。向右滑动可%1$s。</string>
     <string name="volume_snooze">按音量键可稍后提醒</string>
     <string name="dismiss_power_hint">按电源键可关闭闹钟</string>
+    <string name="alarm_audio_fallback_hint">无法播放铃声 · 已切换振动提醒</string>
     <string name="snooze_success">将在 %1$s 再次响铃</string>
     <string name="alarm_at_time">闹钟 · %1$s</string>
     <string name="ring_command_retry">操作未成功，请重试。</string>
@@ -259,4 +281,44 @@
     <string name="updates_no_package">无法读取当前安装版本。</string>
     <string name="updates_incompatible">应用签名不一致</string>
     <string name="updates_incompatible_hint">该安装包无法覆盖当前应用，已停止保存。请保留现有应用，避免卸载后丢失闹钟和设置。</string>
+    <string name="alarm_reliability_title">闹钟可靠响铃</string>
+    <string name="alarm_reliability_settings_btn">检查响铃权限与后台保活</string>
+    <string name="alarm_reliability_banner_single">还有 1 项权限设置未完成，请先配置以确保准时响铃。</string>
+    <string name="alarm_reliability_banner_plural">还有 %1$d 项权限设置未完成，请先配置以确保准时响铃。</string>
+    <string name="alarm_reliability_summary_single">还需完成 1 项设置</string>
+    <string name="alarm_reliability_summary_plural">还需完成 %1$d 项设置</string>
+    <string name="alarm_reliability_summary_hint">完成以下检查项，确保闹钟按时可靠响铃。</string>
+    <string name="alarm_reliability_summary_ready">全部设置已完成</string>
+    <string name="alarm_reliability_summary_ready_hint">您的闹钟已配置完成，可按时可靠响铃。</string>
+    <string name="alarm_reliability_status_allowed">已允许</string>
+    <string name="alarm_reliability_status_action_needed">需要设置</string>
+    <string name="alarm_reliability_exact_title">精确闹钟</string>
+    <string name="alarm_reliability_exact_desc">确保闹钟按设定时间准时触发。</string>
+    <string name="alarm_reliability_notifications_title">通知与响铃渠道</string>
+    <string name="alarm_reliability_notifications_desc">允许高优先级响铃通知。</string>
+    <string name="alarm_reliability_full_screen_title">锁屏全屏提醒</string>
+    <string name="alarm_reliability_full_screen_desc">在锁屏界面直接展示闹钟控制页。</string>
+    <string name="alarm_reliability_battery_title">电池与后台保活</string>
+    <string name="alarm_reliability_battery_desc">将智能闹钟加入电池优化白名单，避免后台被系统停止。</string>
+    <string name="alarm_reliability_allow">允许</string>
+    <string name="alarm_reliability_force_stop_title">强行停止后恢复</string>
+    <string name="alarm_reliability_force_stop_desc">如果你在系统设置中强行停止了智能闹钟，重新打开一次应用即可恢复已安排的闹钟。</string>
+
+    <!-- Backup & restore -->
+    <string name="backup_restore_title">备份与恢复</string>
+    <string name="backup_restore_summary">在系统设置中开启 Android 自动备份后，闹钟和设置会自动保存；也可导出或导入 JSON 文件用于离线迁移。</string>
+    <string name="backup_export_json">导出 JSON</string>
+    <string name="backup_import_json">导入 JSON</string>
+    <string name="backup_export_success">备份已导出</string>
+    <string name="backup_export_failed">无法导出备份文件</string>
+    <string name="backup_picker_unavailable">未找到可用于选择备份文件的文件管理器</string>
+    <string name="backup_import_mode_title">导入闹钟</string>
+    <string name="backup_import_mode_message">在备份文件中找到 %1$d 个闹钟，请选择恢复方式：</string>
+    <string name="backup_import_merge">与现有闹钟合并</string>
+    <string name="backup_import_replace">替换现有闹钟</string>
+    <string name="backup_import_success">已恢复 %1$d 个闹钟及设置</string>
+    <string name="backup_import_failed_title">导入失败</string>
+    <string name="backup_import_invalid_json">该文件不是有效的智能闹钟 JSON 备份，现有闹钟和设置保持不变。</string>
+    <string name="backup_import_unsupported_version">该备份文件的格式版本不受支持，现有闹钟和设置保持不变。</string>
+    <string name="backup_import_read_failed">无法读取所选备份文件，现有闹钟和设置保持不变。</string>
 </resources>

@@ -19,10 +19,15 @@ public class NapEditDialog extends AlarmDialog {
         void onNapSlotUpdated(int slotIndex, int newValue, String newUnit);
     }
 
+    private static final String STATE_DURATION_TEXT = "duration_text";
+    private static final String STATE_UNIT_POSITION = "unit_position";
+
     private final int mSlotIndex;
     private final int mCurrentVal;
     private final String mCurrentUnit;
     private final OnNapSlotUpdatedListener mListener;
+    private EditText mEtDuration;
+    private Spinner mSpUnit;
 
     public NapEditDialog(Context context, int slotIndex, int currentVal, String currentUnit, OnNapSlotUpdatedListener listener) {
         super(context);
@@ -40,24 +45,24 @@ public class NapEditDialog extends AlarmDialog {
         TextView tvTitle = findViewById(R.id.tv_nap_edit_title);
         tvTitle.setText(getContext().getString(R.string.nap_title_number, mSlotIndex));
 
-        EditText etDuration = findViewById(R.id.et_nap_duration);
-        etDuration.setText(String.valueOf(mCurrentVal));
+        mEtDuration = findViewById(R.id.et_nap_duration);
+        mEtDuration.setText(String.valueOf(mCurrentVal));
 
-        Spinner spUnit = findViewById(R.id.sp_nap_unit);
+        mSpUnit = findViewById(R.id.sp_nap_unit);
         String[] units = new String[]{
                 getContext().getString(R.string.unit_minutes),
                 getContext().getString(R.string.unit_hours)
         };
         ArrayAdapter<String> adapter = new ArrayAdapter<>(getContext(), android.R.layout.simple_spinner_dropdown_item, units);
-        spUnit.setAdapter(adapter);
-        spUnit.setSelection(SettingsDialog.UNIT_HOURS.equals(mCurrentUnit) ? 1 : 0);
+        mSpUnit.setAdapter(adapter);
+        mSpUnit.setSelection(SettingsDialog.UNIT_HOURS.equals(mCurrentUnit) ? 1 : 0);
 
         findViewById(R.id.btn_cancel_nap_edit).setOnClickListener(v -> dismiss());
 
         findViewById(R.id.btn_save_nap_edit).setOnClickListener(v -> {
-            int val = readDuration(etDuration, spUnit);
+            int val = readDuration(mEtDuration, mSpUnit);
             if (val == 0) return;
-            String unit = spUnit.getSelectedItemPosition() == 1
+            String unit = mSpUnit.getSelectedItemPosition() == 1
                     ? SettingsDialog.UNIT_HOURS : SettingsDialog.UNIT_MINUTES;
 
             if (mListener != null) {
@@ -65,6 +70,34 @@ public class NapEditDialog extends AlarmDialog {
             }
             dismiss();
         });
+    }
+
+    @Override
+    public Bundle onSaveInstanceState() {
+        Bundle state = super.onSaveInstanceState();
+        if (mEtDuration != null) {
+            state.putString(STATE_DURATION_TEXT, mEtDuration.getText().toString());
+        }
+        if (mSpUnit != null) {
+            state.putInt(STATE_UNIT_POSITION, mSpUnit.getSelectedItemPosition());
+        }
+        return state;
+    }
+
+    @Override
+    public void onRestoreInstanceState(Bundle state) {
+        super.onRestoreInstanceState(state);
+        if (mEtDuration != null && state.containsKey(STATE_DURATION_TEXT)) {
+            String text = state.getString(STATE_DURATION_TEXT, "");
+            mEtDuration.setText(text);
+            mEtDuration.setSelection(text.length());
+        }
+        if (mSpUnit != null && state.containsKey(STATE_UNIT_POSITION)) {
+            int pos = state.getInt(STATE_UNIT_POSITION, 0);
+            if (pos >= 0 && pos < mSpUnit.getCount()) {
+                mSpUnit.setSelection(pos);
+            }
+        }
     }
 
     static int readDuration(EditText field, Spinner unit) {

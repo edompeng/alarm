@@ -34,12 +34,14 @@ public final class AlarmDeliveryModels {
     public enum ReconcileReason {
         APP_LAUNCH,
         APP_RESUME,
+        LOCKED_BOOT_COMPLETED,
         BOOT_COMPLETED,
         TIME_CHANGED,
         TIMEZONE_CHANGED,
         HOLIDAY_RULES_CHANGED,
         PACKAGE_REPLACED,
-        EXACT_CAPABILITY_GRANTED
+        EXACT_CAPABILITY_GRANTED,
+        BACKUP_RESTORED
     }
 
     public enum ClaimResult {

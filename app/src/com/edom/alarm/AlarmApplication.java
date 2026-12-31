@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
 import com.edom.alarm.core.scheduler.AlarmCapabilityEvaluator;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
 import com.edom.alarm.core.scheduler.AlarmRingingService;
@@ -13,17 +14,22 @@ import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import com.edom.alarm.core.scheduler.AlarmSystemScheduler;
 import com.edom.alarm.core.scheduler.AlarmTriggerReceiver;
 import com.edom.alarm.core.scheduler.DefaultNextOccurrenceCalculator;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
+import com.edom.alarm.core.scheduler.DirectBootStoragePolicy;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
 import com.edom.alarm.core.scheduler.NextOccurrenceCalculator;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 import com.edom.alarm.ui.AppUpdates;
 import com.edom.alarm.ui.HolidaySyncManager;
+import com.edom.alarm.ui.HolidaySyncState;
+import com.edom.alarm.ui.LocalizationManager;
 import java.time.ZoneId;
 
-/** Process-wide composition root for credential-protected alarm delivery dependencies. */
+/** Process-wide composition root for Direct Boot-aware alarm delivery dependencies. */
 public final class AlarmApplication extends Application {
     private final AlarmAudioGate audioGate = new AlarmAudioGate();
     private AppUpdates appUpdates;
+    private HolidaySyncState holidaySync;
     private AlarmScheduleStore alarmStore;
     private NextOccurrenceCalculator nextOccurrenceCalculator;
     private AlarmCapabilityEvaluator capabilityEvaluator;
@@ -34,20 +40,45 @@ public final class AlarmApplication extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
-        AlarmRingingService.ensureChannel(this);
-        alarmStore = new SharedPreferencesAlarmScheduleStore(this);
-        nextOccurrenceCalculator = new DefaultNextOccurrenceCalculator(
-                date -> HolidaySyncManager.isStatutoryWorkday(this, date));
-        capabilityEvaluator = new AlarmCapabilityEvaluator(this);
-        registrationGateway = new AlarmSystemScheduler(this, capabilityEvaluator);
-        reconciler = new AlarmScheduleReconciler(
-                alarmStore,
-                nextOccurrenceCalculator,
-                registrationGateway,
-                System::currentTimeMillis,
-                ZoneId::systemDefault,
-                alarm -> ExpiredAlarmPolicy.shouldDeleteExpired(this));
-        serviceHandoff = alarm -> startForegroundService(createRingingIntent(alarm));
+        DirectBootStorage.initializeApplication(this, () -> {
+            Context storageContext = DirectBootStorage.deviceProtectedContext(this);
+            AlarmRingingService.ensureChannel(storageContext);
+            alarmStore = new SharedPreferencesAlarmScheduleStore(storageContext);
+            nextOccurrenceCalculator = new DefaultNextOccurrenceCalculator(
+                    date -> HolidaySyncManager.isStatutoryWorkday(storageContext, date));
+            capabilityEvaluator = new AlarmCapabilityEvaluator(this);
+            registrationGateway = new AlarmSystemScheduler(this, capabilityEvaluator);
+            reconciler = new AlarmScheduleReconciler(
+                    alarmStore,
+                    nextOccurrenceCalculator,
+                    registrationGateway,
+                    System::currentTimeMillis,
+                    ZoneId::systemDefault,
+                    alarm -> ExpiredAlarmPolicy.shouldDeleteExpired(storageContext));
+            serviceHandoff = alarm -> startForegroundService(createRingingIntent(alarm));
+        });
+    }
+
+    /**
+     * Completes deferred CE-to-DE migration once the user unlocks, refreshing store and
+     * reconciler references if the process was created before first unlock.
+     */
+    public synchronized boolean ensureStorageMigrated() {
+        DirectBootStoragePolicy.MigrationOutcome outcome = DirectBootStorage.migrateIfNeeded(this);
+        if (outcome == DirectBootStoragePolicy.MigrationOutcome.MIGRATED) {
+            HolidaySyncManager.invalidateCache();
+            Context storageContext = DirectBootStorage.deviceProtectedContext(this);
+            alarmStore = new SharedPreferencesAlarmScheduleStore(storageContext);
+            reconciler = new AlarmScheduleReconciler(
+                    alarmStore,
+                    nextOccurrenceCalculator,
+                    registrationGateway,
+                    System::currentTimeMillis,
+                    ZoneId::systemDefault,
+                    alarm -> ExpiredAlarmPolicy.shouldDeleteExpired(storageContext));
+            return true;
+        }
+        return false;
     }
 
     public static AlarmApplication from(Context context) {
@@ -61,6 +92,28 @@ public final class AlarmApplication extends Application {
     public AppUpdates appUpdates() {
         if (appUpdates == null) appUpdates = new AppUpdates(this);
         return appUpdates;
+    }
+
+    public HolidaySyncState holidaySync() {
+        if (holidaySync == null) {
+            holidaySync = new HolidaySyncState((url, callback) ->
+                    HolidaySyncManager.syncManual(
+                            LocalizationManager.wrapContext(this),
+                            url,
+                            new HolidaySyncManager.OnSyncCallback() {
+                                @Override
+                                public void onSuccess(int year, int holidayCount, int workdayCount) {
+                                    callback.onSuccess(year, holidayCount, workdayCount);
+                                }
+
+                                @Override
+                                public void onError(String errorMessage) {
+                                    callback.onError(errorMessage);
+                                }
+                            },
+                            () -> reconciler.reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED)));
+        }
+        return holidaySync;
     }
 
     public AlarmAudioGate audioGate() {

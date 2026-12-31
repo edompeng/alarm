@@ -47,8 +47,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     private final SharedPreferences preferences;
 
     public SharedPreferencesAlarmScheduleStore(Context context) {
-        this(Objects.requireNonNull(context, "context")
-                .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE));
+        this(DirectBootStorage.alarmPreferences(Objects.requireNonNull(context, "context")));
     }
 
     /** Injection constructor for Android integration tests and alternate Context owners. */
@@ -95,6 +94,58 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             RemovalResult result = removeAlarm(alarms, alarmId);
             if (result.removed) {
                 commitJson(ALARMS_KEY, result.alarms);
+            }
+        }
+    }
+
+    /**
+     * Replaces all persisted alarms and clears pending missed-alarm outcomes in one durable commit.
+     * Used by manual JSON backup import.
+     */
+    public void replaceAll(List<StoredAlarm> alarms) {
+        Objects.requireNonNull(alarms, "alarms");
+        synchronized (PREFERENCES_LOCK) {
+            JSONArray encoded = new JSONArray();
+            for (StoredAlarm alarm : alarms) {
+                encoded.put(encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null));
+            }
+            if (!preferences.edit()
+                    .putString(ALARMS_KEY, encoded.toString())
+                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
+                    .commit()) {
+                throw new IllegalStateException("Unable to durably write restored alarm state");
+            }
+        }
+    }
+
+    /**
+     * Clears transient runtime delivery state after an Auto Backup restore so stale occurrences
+     * and missed-alarm outcomes cannot misfire on the new device or reinstall.
+     */
+    public void sanitizeRestoredState() {
+        synchronized (PREFERENCES_LOCK) {
+            JSONArray alarms;
+            try {
+                alarms = readJsonArray(ALARMS_KEY);
+            } catch (IllegalStateException invalid) {
+                alarms = new JSONArray();
+            }
+            JSONArray sanitized = new JSONArray();
+            for (int i = 0; i < alarms.length(); i++) {
+                try {
+                    JSONObject item = alarms.getJSONObject(i);
+                    StoredAlarm decoded = decodeAlarm(item);
+                    StoredAlarm clean = AlarmBackupCodec.sanitizeAlarm(decoded);
+                    sanitized.put(encodeAlarm(clean, null));
+                } catch (JSONException | IllegalArgumentException ignored) {
+                    // Skip corrupted individual records rather than crashing restore.
+                }
+            }
+            if (!preferences.edit()
+                    .putString(ALARMS_KEY, sanitized.toString())
+                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
+                    .commit()) {
+                throw new IllegalStateException("Unable to durably sanitize restored alarm state");
             }
         }
     }
@@ -484,7 +535,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     }
 
     public static SnoozePolicy snoozePolicy(Context context, StoredAlarm alarm) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         try {
             JSONObject source = alarm == null || alarm.sourceJson.isEmpty()
                     ? new JSONObject() : new JSONObject(alarm.sourceJson);

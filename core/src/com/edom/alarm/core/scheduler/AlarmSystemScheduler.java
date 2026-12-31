@@ -6,7 +6,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import com.edom.alarm.core.scheduler.AlarmDeliveryModels.CapabilitySnapshot;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.RegistrationMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
@@ -31,16 +30,25 @@ public final class AlarmSystemScheduler implements AlarmRegistrationGateway {
     }
 
     @Override
+    public boolean canScheduleExactAlarms() {
+        return capabilityEvaluator.canScheduleExactAlarms();
+    }
+
+    @Override
     public Registration schedule(StoredAlarm alarm) {
+        return schedule(alarm, canScheduleExactAlarms());
+    }
+
+    @Override
+    public Registration schedule(StoredAlarm alarm, boolean exactAlarmAvailable) {
         AlarmDeliveryPolicy.TriggerDescriptor descriptor =
                 AlarmDeliveryPolicy.createTriggerDescriptor(alarm.id);
         if (alarmManager == null) {
             return failed(alarm, descriptor, "AlarmManager unavailable");
         }
 
-        CapabilitySnapshot capabilities = capabilityEvaluator.evaluate();
         RegistrationMode mode = AlarmDeliveryPolicy.chooseRegistrationMode(
-                capabilities.exactAlarmAvailable,
+                exactAlarmAvailable,
                 alarm.enabled,
                 alarm.nextTriggerAtMs,
                 System.currentTimeMillis());
@@ -103,8 +111,7 @@ public final class AlarmSystemScheduler implements AlarmRegistrationGateway {
         if (alarmManager == null) {
             return;
         }
-        SharedPreferences preferences = context.getSharedPreferences(
-                "smart_alarm_prefs", Context.MODE_PRIVATE);
+        SharedPreferences preferences = DirectBootStorage.alarmPreferences(context);
         if (alarm.isSnoozed() || !preferences.getBoolean("advance_notif_enabled", true)) {
             cancelAdvanceNotification(alarm.id);
             return;

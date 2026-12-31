@@ -15,7 +15,7 @@ public class SkipConfirmationDialog {
         void onConfirmed();
     }
 
-    public static void show(Context context, List<String> datesToSkip, OnConfirmListener listener) {
+    public static AlertDialog show(Context context, List<String> datesToSkip, OnConfirmListener listener) {
         StringBuilder msg = new StringBuilder();
         msg.append(context.getString(R.string.confirm_vacation_skip_msg_header));
         for (String date : datesToSkip) {
@@ -23,7 +23,7 @@ public class SkipConfirmationDialog {
         }
         msg.append(context.getString(R.string.confirm_vacation_skip_msg_footer));
 
-        new AlertDialog.Builder(context)
+        return new AlertDialog.Builder(context)
             .setTitle(context.getString(R.string.confirm_vacation_skip_title))
             .setMessage(msg.toString())
             .setPositiveButton(context.getString(R.string.confirm), (dialog, which) -> {
