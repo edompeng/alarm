@@ -183,6 +183,11 @@
     <string name="calendar_ring">Will ring</string>
     <string name="calendar_skip">Skipped</string>
     <string name="calendar_off">No alarm</string>
+    <string name="calendar_status_skipped">Skipped %1$s</string>
+    <string name="calendar_status_restored">Restored %1$s</string>
+    <string name="calendar_status_cleared_one">Cleared 1 skipped date</string>
+    <string name="calendar_status_cleared_many">Cleared %1$d skipped dates</string>
+    <string name="calendar_status_cleared_none">No skipped dates to clear</string>
     <string name="ring_in_days_minutes">%1$d d %2$d min</string>
     <string name="snooze_duration">Snooze length</string>
     <string name="snooze_max">Snooze limit</string>
