@@ -21,8 +21,11 @@ import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -48,7 +51,7 @@ public class VacationCalendarDialog extends AlarmDialog {
 
     private final long mAlarmId;
     private final AlarmListAdapter.AlarmItemModel mAlarm;
-    private final Set<String> mSkippedDates = new TreeSet<>();
+    private final Set<LocalDate> mSkippedDates = new TreeSet<>();
     private final NextOccurrenceCalculator mCalculator;
     private final OnVacationDatesSavedListener mListener;
 
@@ -63,7 +66,16 @@ public class VacationCalendarDialog extends AlarmDialog {
         mAlarm = alarm;
         mAlarmId = alarm != null ? alarm.id : -1L;
         if (alarm != null && alarm.skippedDates != null) {
-            mSkippedDates.addAll(alarm.skippedDates);
+            for (String raw : alarm.skippedDates) {
+                if (raw == null) {
+                    continue;
+                }
+                try {
+                    mSkippedDates.add(LocalDate.parse(raw));
+                } catch (DateTimeParseException ignored) {
+                    // Ignore malformed persisted date strings.
+                }
+            }
         }
         mListener = listener;
         mCalculator = AlarmApplication.from(context).nextOccurrenceCalculator();
@@ -132,7 +144,11 @@ public class VacationCalendarDialog extends AlarmDialog {
     }
 
     public List<String> getSkippedDates() {
-        return new ArrayList<>(mSkippedDates);
+        List<String> formatted = new ArrayList<>(mSkippedDates.size());
+        for (LocalDate date : mSkippedDates) {
+            formatted.add(date.toString());
+        }
+        return formatted;
     }
 
     private void updateCalendarDisplay() {
@@ -149,13 +165,12 @@ public class VacationCalendarDialog extends AlarmDialog {
         }
     }
 
-    private void toggleDate(String dateStr) {
-        LocalDate date = LocalDate.parse(dateStr);
+    private void toggleDate(LocalDate date) {
         if (!isEditableDate(date)) {
             return;
         }
-        if (!mSkippedDates.remove(dateStr)) {
-            mSkippedDates.add(dateStr);
+        if (!mSkippedDates.remove(date)) {
+            mSkippedDates.add(date);
         }
         if (mAdapter != null) {
             mAdapter.notifyDataSetChanged();
@@ -171,7 +186,7 @@ public class VacationCalendarDialog extends AlarmDialog {
             return false;
         }
         return mCalculator.isScheduledOnDate(
-                alarmSnapshot(), date, Instant.now(), ZoneId.systemDefault());
+                alarmSnapshot(Collections.emptySet()), date, Instant.now(), ZoneId.systemDefault());
     }
 
     private boolean hasFutureRingingDate() {
@@ -179,10 +194,12 @@ public class VacationCalendarDialog extends AlarmDialog {
             return false;
         }
         return mCalculator.hasFutureOccurrence(
-                alarmSnapshot(), Instant.now(), ZoneId.systemDefault());
+                alarmSnapshot(new HashSet<>(getSkippedDates())),
+                Instant.now(),
+                ZoneId.systemDefault());
     }
 
-    private StoredAlarm alarmSnapshot() {
+    private StoredAlarm alarmSnapshot(Set<String> skippedDates) {
         return new StoredAlarm(
                 mAlarm.id,
                 mAlarm.hour,
@@ -195,7 +212,7 @@ public class VacationCalendarDialog extends AlarmDialog {
                 mAlarm.ringtoneUri,
                 mAlarm.ringtoneTitle,
                 mAlarm.vibrateEnabled,
-                mSkippedDates,
+                skippedDates,
                 mAlarm.nextTriggerAtMs,
                 0L,
                 "",
@@ -254,10 +271,9 @@ public class VacationCalendarDialog extends AlarmDialog {
             int day = position - offset + 1;
             LocalDate date = LocalDate.of(
                     cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, day);
-            String dateStr = date.toString();
             boolean isToday = date.equals(LocalDate.now());
             boolean editable = isEditableDate(date);
-            boolean skipped = mSkippedDates.contains(dateStr);
+            boolean skipped = mSkippedDates.contains(date);
 
             tv.setText(String.valueOf(day));
             boolean ringing = editable && !skipped;
@@ -271,10 +287,10 @@ public class VacationCalendarDialog extends AlarmDialog {
                     : android.graphics.Typeface.NORMAL);
             int status = ringing ? R.string.calendar_ring
                     : skipped ? R.string.calendar_skip : R.string.calendar_off;
-            tv.setContentDescription(dateStr + " " + getContext().getString(status));
+            tv.setContentDescription(date + " " + getContext().getString(status));
 
             if (editable) {
-                tv.setOnClickListener(v -> toggleDate(dateStr));
+                tv.setOnClickListener(v -> toggleDate(date));
             } else {
                 tv.setOnClickListener(null);
             }
