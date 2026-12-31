@@ -30,6 +30,10 @@
     <string name="nap_slot_2">档位 2</string>
     <string name="nap_slot_3">档位 3</string>
     <string name="nap_slot_4">档位 4</string>
+    <string name="nap_slot_1_unit_desc">档位 1 单位</string>
+    <string name="nap_slot_2_unit_desc">档位 2 单位</string>
+    <string name="nap_slot_3_unit_desc">档位 3 单位</string>
+    <string name="nap_slot_4_unit_desc">档位 4 单位</string>
     <string name="unit_minutes">分钟</string>
     <string name="unit_hours">小时</string>
     <string name="unit_min_short">分</string>
@@ -108,6 +112,7 @@
     <!-- Alarm Edit Dialog -->
     <string name="set_alarm_time">设置闹钟时间</string>
     <string name="add_alarm_title">新建闹钟</string>
+    <string name="alarm_label">闹钟标签</string>
     <string name="alarm_label_hint">闹钟标签（如：起床）</string>
     <string name="repeat_mode">重复模式</string>
     <string name="repeat_once_default">仅响一次（默认）</string>
@@ -127,6 +132,13 @@
     <string name="day_fri_short">五</string>
     <string name="day_sat_short">六</string>
     <string name="day_sun_short">日</string>
+    <string name="day_mon_full">星期一</string>
+    <string name="day_tue_full">星期二</string>
+    <string name="day_wed_full">星期三</string>
+    <string name="day_thu_full">星期四</string>
+    <string name="day_fri_full">星期五</string>
+    <string name="day_sat_full">星期六</string>
+    <string name="day_sun_full">星期日</string>
 
     <!-- Alarm Card Recurrence Text -->
     <string name="repeat_every_day">每天</string>

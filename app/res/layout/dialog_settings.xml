@@ -99,7 +99,8 @@
                     android:text="@string/advance_notification"
                     android:textSize="16sp"
                     android:textStyle="bold"
-                    android:textColor="@color/text_primary" />
+                    android:textColor="@color/text_primary"
+                    android:labelFor="@+id/sw_advance_notification" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -110,9 +111,8 @@
             </LinearLayout>
 
             <Switch
-                android:id="@+id/sw_advance_notification"
+                android:id="@id/sw_advance_notification"
                 android:minHeight="48dp"
-                android:contentDescription="@string/advance_notification"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
@@ -185,7 +185,8 @@
                     android:text="@string/power_button_dismiss"
                     android:textSize="16sp"
                     android:textStyle="bold"
-                    android:textColor="@color/text_primary" />
+                    android:textColor="@color/text_primary"
+                    android:labelFor="@+id/sw_power_button_dismiss" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -196,9 +197,8 @@
             </LinearLayout>
 
             <Switch
-                android:id="@+id/sw_power_button_dismiss"
+                android:id="@id/sw_power_button_dismiss"
                 android:minHeight="48dp"
-                android:contentDescription="@string/power_button_dismiss"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
@@ -223,7 +223,8 @@
                     android:text="@string/delete_expired_alarms"
                     android:textSize="16sp"
                     android:textStyle="bold"
-                    android:textColor="@color/text_primary" />
+                    android:textColor="@color/text_primary"
+                    android:labelFor="@+id/sw_delete_expired_alarms" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -234,9 +235,8 @@
             </LinearLayout>
 
             <Switch
-                android:id="@+id/sw_delete_expired_alarms"
+                android:id="@id/sw_delete_expired_alarms"
                 android:minHeight="48dp"
-                android:contentDescription="@string/delete_expired_alarms"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
@@ -294,16 +294,17 @@
             android:layout_marginBottom="8dp">
 
             <TextView
+                style="@style/FormLabel"
                 android:layout_width="70dp"
-                android:layout_height="wrap_content"
                 android:text="@string/nap_slot_1"
-                android:textSize="14sp" />
+                android:labelFor="@+id/et_nap_slot_1_val" />
 
             <EditText
-                android:id="@+id/et_nap_slot_1_val"
+                android:id="@id/et_nap_slot_1_val"
                 android:layout_width="80dp"
                 android:layout_height="wrap_content"
                 android:inputType="number"
+                android:hint="@string/duration"
                 android:selectAllOnFocus="true"
                 android:minHeight="48dp"
                 android:text="15"
@@ -314,7 +315,9 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="8dp" />
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/nap_slot_1_unit_desc"
+                android:prompt="@string/nap_slot_1_unit_desc" />
         </LinearLayout>
 
         <!-- Slot 2 -->
@@ -326,16 +329,17 @@
             android:layout_marginBottom="8dp">
 
             <TextView
+                style="@style/FormLabel"
                 android:layout_width="70dp"
-                android:layout_height="wrap_content"
                 android:text="@string/nap_slot_2"
-                android:textSize="14sp" />
+                android:labelFor="@+id/et_nap_slot_2_val" />
 
             <EditText
-                android:id="@+id/et_nap_slot_2_val"
+                android:id="@id/et_nap_slot_2_val"
                 android:layout_width="80dp"
                 android:layout_height="wrap_content"
                 android:inputType="number"
+                android:hint="@string/duration"
                 android:selectAllOnFocus="true"
                 android:minHeight="48dp"
                 android:text="30"
@@ -346,7 +350,9 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="8dp" />
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/nap_slot_2_unit_desc"
+                android:prompt="@string/nap_slot_2_unit_desc" />
         </LinearLayout>
 
         <!-- Slot 3 -->
@@ -358,16 +364,17 @@
             android:layout_marginBottom="8dp">
 
             <TextView
+                style="@style/FormLabel"
                 android:layout_width="70dp"
-                android:layout_height="wrap_content"
                 android:text="@string/nap_slot_3"
-                android:textSize="14sp" />
+                android:labelFor="@+id/et_nap_slot_3_val" />
 
             <EditText
-                android:id="@+id/et_nap_slot_3_val"
+                android:id="@id/et_nap_slot_3_val"
                 android:layout_width="80dp"
                 android:layout_height="wrap_content"
                 android:inputType="number"
+                android:hint="@string/duration"
                 android:selectAllOnFocus="true"
                 android:minHeight="48dp"
                 android:text="45"
@@ -378,7 +385,9 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="8dp" />
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/nap_slot_3_unit_desc"
+                android:prompt="@string/nap_slot_3_unit_desc" />
         </LinearLayout>
 
         <!-- Slot 4 -->
@@ -390,16 +399,17 @@
             android:layout_marginBottom="16dp">
 
             <TextView
+                style="@style/FormLabel"
                 android:layout_width="70dp"
-                android:layout_height="wrap_content"
                 android:text="@string/nap_slot_4"
-                android:textSize="14sp" />
+                android:labelFor="@+id/et_nap_slot_4_val" />
 
             <EditText
-                android:id="@+id/et_nap_slot_4_val"
+                android:id="@id/et_nap_slot_4_val"
                 android:layout_width="80dp"
                 android:layout_height="wrap_content"
                 android:inputType="number"
+                android:hint="@string/duration"
                 android:selectAllOnFocus="true"
                 android:minHeight="48dp"
                 android:text="60"
@@ -410,7 +420,9 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="8dp" />
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/nap_slot_4_unit_desc"
+                android:prompt="@string/nap_slot_4_unit_desc" />
         </LinearLayout>
 
         <!-- Divider -->
@@ -431,15 +443,17 @@
             android:layout_marginBottom="6dp" />
 
         <TextView
+            style="@style/FormLabel"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
             android:text="@string/holiday_sync_url_label"
             android:textSize="12sp"
+            android:textStyle="normal"
             android:textColor="@color/text_secondary"
+            android:labelFor="@+id/et_holiday_sync_url"
             android:layout_marginBottom="4dp" />
 
         <EditText
-            android:id="@+id/et_holiday_sync_url"
+            android:id="@id/et_holiday_sync_url"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:inputType="textUri"
