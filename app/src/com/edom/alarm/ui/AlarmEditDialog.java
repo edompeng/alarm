@@ -3,6 +3,7 @@ package com.edom.alarm.ui;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.provider.Settings;
 import android.os.Bundle;
 import android.view.View;
@@ -16,6 +17,8 @@ import android.widget.ToggleButton;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.AlarmRingingService;
+import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -143,9 +146,16 @@ public class AlarmEditDialog extends AlarmDialog {
     }
 
     void applyRingtone(String uri, String title) {
-        boolean systemDefault = uri == null || uri.isEmpty()
-                || Settings.System.DEFAULT_ALARM_ALERT_URI.toString().equals(uri);
-        mSelectedRingtoneUri = systemDefault ? null : uri;
+        if (AlarmRingtoneMode.isSilent(uri)) {
+            mSelectedRingtoneUri = AlarmRingingService.SILENT_RINGTONE_URI;
+            mSelectedRingtoneTitle = getContext().getString(R.string.ringtone_silent);
+            mTvRingtoneName.setText(mSelectedRingtoneTitle);
+            return;
+        }
+        Uri defaultUri = Settings.System.DEFAULT_ALARM_ALERT_URI;
+        String defaultUriString = defaultUri == null ? null : defaultUri.toString();
+        mSelectedRingtoneUri = AlarmRingtoneMode.resolveStorageUri(uri, defaultUriString);
+        boolean systemDefault = mSelectedRingtoneUri == null;
         mSelectedRingtoneTitle = systemDefault || title == null || title.isEmpty()
                 ? getContext().getString(R.string.default_alarm_sound) : title;
         mTvRingtoneName.setText(mSelectedRingtoneTitle);
