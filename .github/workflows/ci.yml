@@ -108,8 +108,78 @@ jobs:
           # from PATH, while the build script prefers JAVA_HOME for javac.
           bazel test --keep_going --action_env=JAVA_HOME="${JAVA_HOME}" //...
 
+      - name: Exercise packaging with a local test key
+        run: bash scripts/package_releases.sh
+
+      - name: Verify Android APK Signatures
+        run: |
+          set -euo pipefail
+          cd dist
+          tools="${ANDROID_HOME}/build-tools/34.0.0"
+          prefix="SmartAlarm-v${APP_VERSION_NAME}-android"
+          universal="${prefix}-universal.apk"
+          # A byte-for-byte comparison covers the signing blocks as well.
+          for suffix in arm64-v8a armeabi-v7a x86_64; do
+            cmp "${universal}" "${prefix}-${suffix}.apk"
+          done
+          signature="$("${tools}/apksigner" verify --verbose --print-certs "${universal}")"
+          printf '%s\n' "${signature}" | grep -E '^Verified using '
+          "${tools}/zipalign" -c 4 "${universal}"
+          metadata="$("${tools}/aapt" dump badging "${universal}")"
+          if grep -q '^application-debuggable' <<< "${metadata}"; then
+            echo "::error::Refusing to distribute a debuggable APK."
+            exit 1
+          fi
+          expected="package: name='com.edom.alarm' versionCode='${APP_VERSION_CODE}' versionName='${APP_VERSION_NAME}'"
+          [[ "${metadata}" == "${expected}"* ]] || { echo "::error::APK package or version mismatch"; exit 1; }
+          jq -e --arg name "${APP_VERSION_NAME}" --argjson code "${APP_VERSION_CODE}" \
+            --arg digest "$(sha256sum "${universal}" | cut -d' ' -f1)" \
+            --argjson size "$(wc -c < "${universal}")" \
+            '.packageName == "com.edom.alarm" and .versionName == $name and .versionCode == $code
+              and .sizeBytes == $size and .sha256 == $digest' update.json
+          [[ "$(wc -l < SHA256SUMS.txt)" -eq 5 ]]
+          sha256sum --check --strict SHA256SUMS.txt
+
+  sign-and-package-release:
+    name: Sign & Package Android Release
+    needs: [init-version, build-android-and-linux]
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request'
+    environment: production-release
+    env:
+      APP_VERSION_NAME: ${{ needs.init-version.outputs.version }}
+      APP_VERSION_CODE: ${{ needs.init-version.outputs.version_code }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Android SDK
+        run: |
+          ANDROID_ROOT="/usr/local/lib/android/sdk"
+          echo "ANDROID_HOME=${ANDROID_ROOT}" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=${ANDROID_ROOT}" >> $GITHUB_ENV
+          SDKMANAGER=$(find "${ANDROID_ROOT}/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -n 1)
+          if [ -n "${SDKMANAGER}" ] && [ -x "${SDKMANAGER}" ]; then
+            echo "Using sdkmanager: ${SDKMANAGER}"
+            yes | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
+            "${SDKMANAGER}" "platforms;android-34" "build-tools;34.0.0"
+          fi
+
       - name: Restore Release Signing Material
-        if: github.event_name != 'pull_request'
         id: signing
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.ALARM_RELEASE_KEYSTORE_BASE64 }}
@@ -119,7 +189,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${SIGNING_KEYSTORE_BASE64}" ]; then
-            echo "::error::Release signing secrets are missing. Configure ALARM_RELEASE_KEYSTORE_BASE64, ALARM_RELEASE_KEY_ALIAS, ALARM_RELEASE_KEYSTORE_PASSWORD and ALARM_RELEASE_KEY_PASSWORD so release APKs keep a stable signature."
+            echo "::error::Release signing secrets are missing. Configure ALARM_RELEASE_KEYSTORE_BASE64, ALARM_RELEASE_KEY_ALIAS, ALARM_RELEASE_KEYSTORE_PASSWORD and ALARM_RELEASE_KEY_PASSWORD in the production-release environment so release APKs keep a stable signature."
             exit 1
           fi
           for name in SIGNING_KEY_ALIAS SIGNING_KEYSTORE_PASSWORD SIGNING_KEY_PASSWORD; do
@@ -138,7 +208,6 @@ jobs:
           echo "Release signing material restored and verified."
 
       - name: Package Android Release
-        if: github.event_name != 'pull_request'
         env:
           ALARM_RELEASE_KEYSTORE: ${{ steps.signing.outputs.keystore_path }}
           ALARM_RELEASE_KEY_ALIAS: ${{ secrets.ALARM_RELEASE_KEY_ALIAS }}
@@ -148,10 +217,6 @@ jobs:
           set -euo pipefail
           : "${ALARM_RELEASE_KEYSTORE:?release signing material is required}"
           bash scripts/package_releases.sh
-
-      - name: Exercise packaging with a local test key
-        if: github.event_name == 'pull_request'
-        run: bash scripts/package_releases.sh
 
       - name: Verify Android APK Signatures
         run: |
@@ -166,14 +231,12 @@ jobs:
           done
           signature="$("${tools}/apksigner" verify --verbose --print-certs "${universal}")"
           printf '%s\n' "${signature}" | grep -E '^Verified using '
-          if [[ "${GITHUB_EVENT_NAME}" != pull_request ]]; then
-            # Public signing certificate from the pre-upgrade v1.0.0-20261005143057 release.
-            expected_cert="$(cat ../scripts/release_certificate.sha256)"
-            actual_cert="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "${signature}")"
-            if [[ ! "${expected_cert}" =~ ^[0-9a-f]{64}$ || "${actual_cert}" != "${expected_cert}" ]]; then
-              echo "::error::APK signer does not match the existing release certificate."
-              exit 1
-            fi
+          # Public signing certificate from the pre-upgrade v1.0.0-20261005143057 release.
+          expected_cert="$(cat ../scripts/release_certificate.sha256)"
+          actual_cert="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "${signature}")"
+          if [[ ! "${expected_cert}" =~ ^[0-9a-f]{64}$ || "${actual_cert}" != "${expected_cert}" ]]; then
+            echo "::error::APK signer does not match the existing release certificate."
+            exit 1
           fi
           "${tools}/zipalign" -c 4 "${universal}"
           metadata="$("${tools}/aapt" dump badging "${universal}")"
@@ -192,7 +255,6 @@ jobs:
           sha256sum --check --strict SHA256SUMS.txt
 
       - name: Upload Android Release Assets
-        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: release-assets-android
@@ -204,7 +266,7 @@ jobs:
 
   publish-release:
     name: Publish Android Release
-    needs: [init-version, build-android-and-linux]
+    needs: [init-version, sign-and-package-release]
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request'
     permissions:
