@@ -4,8 +4,13 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** Framework-free synchronized store semantics over an injected durable persistence adapter. */
 public final class SynchronizedAlarmScheduleStore implements AlarmScheduleStore {
@@ -102,6 +107,90 @@ public final class SynchronizedAlarmScheduleStore implements AlarmScheduleStore 
             delete(outcome.alarmId);
         } else if (updatedAlarm != null) {
             save(updatedAlarm);
+        }
+    }
+
+    @Override
+    public synchronized void applyBatch(
+            List<MissedAlarmOutcome> outcomes,
+            List<StoredAlarm> updatedAlarms,
+            List<Long> deletedAlarmIds) {
+        List<MissedAlarmOutcome> outcomeList =
+                outcomes == null ? Collections.emptyList() : outcomes;
+        List<StoredAlarm> upsertList =
+                updatedAlarms == null ? Collections.emptyList() : updatedAlarms;
+        List<Long> deleteList =
+                deletedAlarmIds == null ? Collections.emptyList() : deletedAlarmIds;
+        if (outcomeList.isEmpty() && upsertList.isEmpty() && deleteList.isEmpty()) {
+            return;
+        }
+
+        for (MissedAlarmOutcome outcome : outcomeList) {
+            Objects.requireNonNull(outcome, "outcome");
+        }
+        Map<Long, StoredAlarm> upsertsById = new LinkedHashMap<>();
+        for (StoredAlarm alarm : upsertList) {
+            Objects.requireNonNull(alarm, "alarm");
+            upsertsById.put(alarm.id, alarm);
+        }
+        Set<Long> deleteIds = new LinkedHashSet<>();
+        for (Long alarmId : deleteList) {
+            Objects.requireNonNull(alarmId, "alarmId");
+            if (upsertsById.containsKey(alarmId)) {
+                throw new IllegalArgumentException(
+                        "A batch cannot update and delete the same alarm: " + alarmId);
+            }
+            deleteIds.add(alarmId);
+        }
+
+        if (!outcomeList.isEmpty()) {
+            List<MissedAlarmOutcome> currentOutcomes = new ArrayList<>(persistence.readOutcomes());
+            Set<String> existingOutcomeIds = new LinkedHashSet<>(currentOutcomes.size());
+            for (MissedAlarmOutcome existing : currentOutcomes) {
+                existingOutcomeIds.add(existing.outcomeId);
+            }
+            boolean outcomesChanged = false;
+            for (MissedAlarmOutcome outcome : outcomeList) {
+                if (existingOutcomeIds.add(outcome.outcomeId)) {
+                    currentOutcomes.add(outcome);
+                    outcomesChanged = true;
+                }
+            }
+            if (outcomesChanged) {
+                persistence.writeOutcomes(currentOutcomes);
+            }
+        }
+
+        if (!upsertsById.isEmpty() || !deleteIds.isEmpty()) {
+            List<StoredAlarm> currentAlarms = new ArrayList<>(persistence.readAlarms());
+            List<StoredAlarm> nextAlarms =
+                    new ArrayList<>(currentAlarms.size() + upsertsById.size());
+            Set<Long> handledUpserts = new LinkedHashSet<>();
+            boolean alarmsChanged = false;
+            for (StoredAlarm existing : currentAlarms) {
+                if (deleteIds.contains(existing.id)) {
+                    alarmsChanged = true;
+                    continue;
+                }
+                StoredAlarm replacement = upsertsById.get(existing.id);
+                if (replacement != null) {
+                    if (handledUpserts.add(existing.id)) {
+                        nextAlarms.add(replacement);
+                    }
+                    alarmsChanged = true;
+                } else {
+                    nextAlarms.add(existing);
+                }
+            }
+            for (StoredAlarm alarm : upsertsById.values()) {
+                if (!handledUpserts.contains(alarm.id)) {
+                    nextAlarms.add(alarm);
+                    alarmsChanged = true;
+                }
+            }
+            if (alarmsChanged) {
+                persistence.writeAlarms(nextAlarms);
+            }
         }
     }
 
