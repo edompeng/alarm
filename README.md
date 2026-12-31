@@ -119,7 +119,7 @@ bash scripts/package_releases.sh
 
 ## 签名和发布
 
-[CI 工作流](.github/workflows/ci.yml) 在推送到 `master` 或 `main`、推送 `v*` 标签和手动触发时构建正式包。拉取请求使用本地测试签名走验证流程，跳过正式凭据恢复、产物上传和发布。只有发布任务有仓库内容写权限。同一分支连续推送可能取消正在运行的旧任务，需要保留每个版本时请等上次发布结束再推送。
+[CI 工作流](.github/workflows/ci.yml) 在推送到 `master` 或 `main`、推送 `v*` 标签和手动触发时构建正式包。拉取请求使用本地测试签名走验证流程，跳过正式凭据恢复、产物上传和发布。只有发布任务有仓库内容写权限。拉取请求推送新提交时会自动取消旧的运行；分支推送、`v*` 标签发布和手动触发不会中途取消正在运行的任务，同一分支的后续推送会在当前发布完成后排队执行（同一并发组最多保留一个运行中和一个排队中的任务）。
 
 - 版本名由基准标签和东八区构建时间组成，版本代码取构建时的 Unix 秒数。工作流验证包名、版本、签名证书、对齐和校验和。
 - 建议安装 `SmartAlarm-v<版本>-android-universal.apk`。当前没有按 CPU 架构区分的原生库，`arm64-v8a`、`armeabi-v7a`、`x86_64` 三个旧文件名提供相同的签名 APK。每次发布生成 [update.json](https://github.com/edompeng/alarm/releases/latest/download/update.json)，记录包名、版本名、Android 版本代码、通用 APK 字节数和 SHA-256。流水线逐项核对，`SHA256SUMS.txt` 覆盖四个 APK 和更新清单。如果引入原生库，打包脚本会停止并要求调整分包方式。
