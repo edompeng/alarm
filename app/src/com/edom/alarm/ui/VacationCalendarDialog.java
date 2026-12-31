@@ -97,6 +97,7 @@ public class VacationCalendarDialog extends AlarmDialog {
         mTvMonthTitle = findViewById(R.id.tv_month_title);
         mTvCalendarStatus = findViewById(R.id.tv_calendar_status);
         mGvCalendarDays = findViewById(R.id.gv_calendar_days);
+        mGvCalendarDays.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
 
         Button btnPrevMonth = findViewById(R.id.btn_prev_month);
         Button btnNextMonth = findViewById(R.id.btn_next_month);
@@ -391,6 +392,26 @@ public class VacationCalendarDialog extends AlarmDialog {
         }
 
         @Override
+        public boolean areAllItemsEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean isEnabled(int position) {
+            Calendar cal = (Calendar) mCalendar.clone();
+            cal.set(Calendar.DAY_OF_MONTH, 1);
+            int firstDayOfWeek = cal.get(Calendar.DAY_OF_WEEK);
+            int offset = (firstDayOfWeek - Calendar.SUNDAY + 7) % 7;
+            if (position < offset) {
+                return false;
+            }
+            int day = position - offset + 1;
+            LocalDate date = LocalDate.of(
+                    cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, day);
+            return isEditableDate(date);
+        }
+
+        @Override
         public View getView(int position, View convertView, ViewGroup parent) {
             Context context = getContext();
             float density = context.getResources().getDisplayMetrics().density;
@@ -414,6 +435,7 @@ public class VacationCalendarDialog extends AlarmDialog {
             tv.setAccessibilityDelegate(null);
             tv.setContentDescription(null);
             tv.setBackground(null);
+            tv.setForeground(null);
             tv.setPaintFlags(tv.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
 
             Calendar cal = (Calendar) mCalendar.clone();
@@ -461,6 +483,9 @@ public class VacationCalendarDialog extends AlarmDialog {
 
             tv.setEnabled(cellState.enabled);
             tv.setFocusable(cellState.focusable);
+            if (cellState.focusable) {
+                tv.setForeground(context.getDrawable(R.drawable.fg_focus_calendar));
+            }
             if (cellState.clickable) {
                 tv.setOnClickListener(v -> toggleDate(date));
                 tv.setClickable(true);
