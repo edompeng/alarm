@@ -5,7 +5,7 @@
 [![Build System](https://img.shields.io/badge/Build%20System-Bazel%209-orange.svg)](https://bazel.build)
 [![Language](https://img.shields.io/badge/Language-C%2B%2B20%20%7C%20Java%2017-blue.svg)](https://isocpp.org)
 
-面向 Android 11 及以上版本的闹钟应用，支持简体中文、英文和跟随系统。可从 [GitHub Releases](https://github.com/edompeng/alarm/releases/latest) 下载文件名以 `-android-universal.apk` 结尾的安装包。已有同签名正式版可以覆盖升级，卸载会清除本地闹钟和设置。
+面向 Android 11 及以上版本的闹钟应用，支持简体中文、英文和跟随系统。可从 [GitHub Releases](https://github.com/edompeng/alarm/releases/latest) 下载文件名以 `-android-universal.apk` 结尾的安装包。已有同签名正式版可以覆盖升级；系统开启 Android 自动备份时可保留闹钟和设置，也可在 **设置 → 备份与恢复** 中手动导出或导入 JSON 备份文件。
 
 ## 版本与更新
 
@@ -30,7 +30,7 @@
 
 首次添加闹钟后，请查看首页的权限提示。应用优先使用 `AlarmManager.setAlarmClock()`，缺少精确闹钟权限时改用 `setAndAllowWhileIdle()`，此时可能延迟。通知和全屏提醒受系统权限、通知渠道、锁屏状态及厂商后台限制影响。听到响铃却看不到通知时，打开首页即可进入响铃页。若前台服务启动失败，应用会尝试发送带“稍后提醒”和“关闭”操作的备用通知。无法提醒或备用通知超时后，首页会提示错过的闹钟。应用不会主动提高设备音量。
 
-闹钟和设置保存在应用私有的 `SharedPreferences` 中。设备重启后需首次解锁才能恢复排程。系统设置中的“强行停止”会影响闹钟投递，请重新打开应用。首页问号提供相关说明及部分厂商设置入口。
+闹钟和设置保存在应用私有的 `SharedPreferences`（`smart_alarm_prefs.xml`）中。应用已启用范围受限的 Android 自动备份（仅备份 `smart_alarm_prefs.xml`，排除更新检查记录 `app_updates.xml` 和缓存目录），恢复后会自动清理过期投递状态并重新安排已启用的闹钟。离线换机时可在 **设置 → 备份与恢复** 通过系统文件选择器导出或导入 JSON 备份，无需额外的存储权限。设备重启后需首次解锁才能恢复排程。系统设置中的“强行停止”会影响闹钟投递，请重新打开应用。首页问号提供相关说明及部分厂商设置入口。
 
 ## Android 代码结构
 

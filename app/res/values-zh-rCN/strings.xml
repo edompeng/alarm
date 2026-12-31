@@ -264,4 +264,22 @@
     <string name="updates_no_package">无法读取当前安装版本。</string>
     <string name="updates_incompatible">应用签名不一致</string>
     <string name="updates_incompatible_hint">该安装包无法覆盖当前应用，已停止保存。请保留现有应用，避免卸载后丢失闹钟和设置。</string>
+
+    <!-- Backup & restore -->
+    <string name="backup_restore_title">备份与恢复</string>
+    <string name="backup_restore_summary">在系统设置中开启 Android 自动备份后，闹钟和设置会自动保存；也可导出或导入 JSON 文件用于离线迁移。</string>
+    <string name="backup_export_json">导出 JSON</string>
+    <string name="backup_import_json">导入 JSON</string>
+    <string name="backup_export_success">备份已导出</string>
+    <string name="backup_export_failed">无法导出备份文件</string>
+    <string name="backup_picker_unavailable">未找到可用于选择备份文件的文件管理器</string>
+    <string name="backup_import_mode_title">导入闹钟</string>
+    <string name="backup_import_mode_message">在备份文件中找到 %1$d 个闹钟，请选择恢复方式：</string>
+    <string name="backup_import_merge">与现有闹钟合并</string>
+    <string name="backup_import_replace">替换现有闹钟</string>
+    <string name="backup_import_success">已恢复 %1$d 个闹钟及设置</string>
+    <string name="backup_import_failed_title">导入失败</string>
+    <string name="backup_import_invalid_json">该文件不是有效的智能闹钟 JSON 备份，现有闹钟和设置保持不变。</string>
+    <string name="backup_import_unsupported_version">该备份文件的格式版本不受支持，现有闹钟和设置保持不变。</string>
+    <string name="backup_import_read_failed">无法读取所选备份文件，现有闹钟和设置保持不变。</string>
 </resources>

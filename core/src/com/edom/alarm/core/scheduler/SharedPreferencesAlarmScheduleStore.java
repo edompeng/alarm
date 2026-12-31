@@ -100,6 +100,58 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     }
 
     /**
+     * Replaces all persisted alarms and clears pending missed-alarm outcomes in one durable commit.
+     * Used by manual JSON backup import.
+     */
+    public void replaceAll(List<StoredAlarm> alarms) {
+        Objects.requireNonNull(alarms, "alarms");
+        synchronized (PREFERENCES_LOCK) {
+            JSONArray encoded = new JSONArray();
+            for (StoredAlarm alarm : alarms) {
+                encoded.put(encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null));
+            }
+            if (!preferences.edit()
+                    .putString(ALARMS_KEY, encoded.toString())
+                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
+                    .commit()) {
+                throw new IllegalStateException("Unable to durably write restored alarm state");
+            }
+        }
+    }
+
+    /**
+     * Clears transient runtime delivery state after an Auto Backup restore so stale occurrences
+     * and missed-alarm outcomes cannot misfire on the new device or reinstall.
+     */
+    public void sanitizeRestoredState() {
+        synchronized (PREFERENCES_LOCK) {
+            JSONArray alarms;
+            try {
+                alarms = readJsonArray(ALARMS_KEY);
+            } catch (IllegalStateException invalid) {
+                alarms = new JSONArray();
+            }
+            JSONArray sanitized = new JSONArray();
+            for (int i = 0; i < alarms.length(); i++) {
+                try {
+                    JSONObject item = alarms.getJSONObject(i);
+                    StoredAlarm decoded = decodeAlarm(item);
+                    StoredAlarm clean = AlarmBackupCodec.sanitizeAlarm(decoded);
+                    sanitized.put(encodeAlarm(clean, null));
+                } catch (JSONException | IllegalArgumentException ignored) {
+                    // Skip corrupted individual records rather than crashing restore.
+                }
+            }
+            if (!preferences.edit()
+                    .putString(ALARMS_KEY, sanitized.toString())
+                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
+                    .commit()) {
+                throw new IllegalStateException("Unable to durably sanitize restored alarm state");
+            }
+        }
+    }
+
+    /**
      * Replaces the currently scheduled occurrence with a durable snooze occurrence.
      *
      * <p>The record may already point at the next recurring occurrence, or the user

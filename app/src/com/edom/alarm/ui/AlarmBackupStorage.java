@@ -1,0 +1,273 @@
+package com.edom.alarm.ui;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.res.AssetFileDescriptor;
+import android.net.Uri;
+import android.provider.Settings;
+import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupSettings;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.NapPreset;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
+import com.edom.alarm.core.scheduler.AlarmScheduleStore;
+import com.edom.alarm.core.scheduler.NapDuration;
+import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
+import com.edom.alarm.core.scheduler.SnoozePolicy;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Android Storage Access Framework and SharedPreferences bridge for manual JSON backup and restore.
+ */
+final class AlarmBackupStorage {
+    private AlarmBackupStorage() {}
+
+    static final class ImportResult {
+        final int importedAlarmCount;
+        final int totalAlarmCount;
+        final boolean languageChanged;
+        final boolean holidayUrlChanged;
+
+        ImportResult(
+                int importedAlarmCount,
+                int totalAlarmCount,
+                boolean languageChanged,
+                boolean holidayUrlChanged) {
+            this.importedAlarmCount = importedAlarmCount;
+            this.totalAlarmCount = totalAlarmCount;
+            this.languageChanged = languageChanged;
+            this.holidayUrlChanged = holidayUrlChanged;
+        }
+    }
+
+    static String suggestedFileName() {
+        return "smart-alarm-backup-" + LocalDate.now() + ".json";
+    }
+
+    static String exportJson(Context context, AlarmScheduleStore store) {
+        SharedPreferences prefs = context.getSharedPreferences(
+                SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, Context.MODE_PRIVATE);
+        BackupSettings settings = readSettings(context, prefs);
+        List<StoredAlarm> alarms = store.loadAll();
+        BackupDocument document = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                System.currentTimeMillis(),
+                settings,
+                alarms);
+        return AlarmBackupCodec.encode(document);
+    }
+
+    static void writeUtf8(Context context, Uri uri, String content) throws IOException {
+        OutputStream out = null;
+        try {
+            out = context.getContentResolver().openOutputStream(uri, "wt");
+        } catch (IllegalArgumentException | UnsupportedOperationException fallback) {
+            out = context.getContentResolver().openOutputStream(uri, "w");
+        }
+        if (out == null) {
+            throw new IOException("Unable to open destination file for writing");
+        }
+        try (OutputStream stream = out) {
+            stream.write(content.getBytes(StandardCharsets.UTF_8));
+            stream.flush();
+        }
+    }
+
+    static BackupDocument readAndValidate(Context context, Uri uri)
+            throws IOException, BackupFormatException {
+        InputStream in = context.getContentResolver().openInputStream(uri);
+        if (in == null) {
+            throw new IOException("Unable to open selected backup file");
+        }
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        int read;
+        try (InputStream stream = in) {
+            while ((read = stream.read(chunk)) != -1) {
+                if (buffer.size() + read > AlarmBackupCodec.MAX_BACKUP_BYTES) {
+                    throw new BackupFormatException(
+                            BackupFormatException.Reason.PAYLOAD_TOO_LARGE,
+                            "Backup file exceeds 2 MiB limit");
+                }
+                buffer.write(chunk, 0, read);
+            }
+        }
+        String json = new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        return AlarmBackupCodec.decode(json);
+    }
+
+    static ImportResult applyImport(
+            Context context,
+            AlarmScheduleStore store,
+            AlarmRegistrationGateway gateway,
+            BackupDocument document,
+            ImportMode mode) {
+        SharedPreferences prefs = context.getSharedPreferences(
+                SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, Context.MODE_PRIVATE);
+        List<StoredAlarm> existing = store.loadAll();
+        String defaultTitle = context.getString(R.string.default_alarm_sound);
+        List<StoredAlarm> merged = AlarmBackupCodec.mergeAlarms(
+                existing,
+                document.alarms,
+                mode,
+                uriStr -> isRingtoneAvailable(context, uriStr),
+                defaultTitle);
+
+        if (mode == ImportMode.REPLACE) {
+            Set<Long> retainedIds = new HashSet<>();
+            for (StoredAlarm alarm : merged) {
+                retainedIds.add(alarm.id);
+            }
+            for (StoredAlarm old : existing) {
+                if (!retainedIds.contains(old.id)) {
+                    gateway.cancel(old.id);
+                    gateway.cancelAdvanceNotification(old.id);
+                }
+            }
+        }
+
+        if (store instanceof SharedPreferencesAlarmScheduleStore) {
+            ((SharedPreferencesAlarmScheduleStore) store).replaceAll(merged);
+        } else {
+            if (mode == ImportMode.REPLACE) {
+                for (StoredAlarm old : existing) {
+                    store.delete(old.id);
+                }
+            }
+            for (StoredAlarm alarm : merged) {
+                store.save(alarm);
+            }
+        }
+
+        String previousLang = LocalizationManager.getLanguage(context);
+        BackupSettings settings = document.settings;
+        List<NapPreset> presets = settings.quickNapPresets;
+        boolean savedPrefs = prefs.edit()
+                .putBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, settings.advanceNotificationEnabled)
+                .putInt(SettingsDialog.KEY_ADVANCE_MINUTES, settings.advanceNotificationMinutes)
+                .putInt(SnoozePolicy.KEY_MINUTES, settings.snoozeIntervalMinutes)
+                .putInt(SnoozePolicy.KEY_LIMIT, settings.snoozeMaxCount)
+                .putBoolean(SettingsDialog.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
+                .putBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
+                .putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
+                .putString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, presets.get(0).unit)
+                .putInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, presets.get(1).value)
+                .putString(SettingsDialog.KEY_NAP_SLOT_2_UNIT, presets.get(1).unit)
+                .putInt(SettingsDialog.KEY_NAP_SLOT_3_VAL, presets.get(2).value)
+                .putString(SettingsDialog.KEY_NAP_SLOT_3_UNIT, presets.get(2).unit)
+                .putInt(SettingsDialog.KEY_NAP_SLOT_4_VAL, presets.get(3).value)
+                .putString(SettingsDialog.KEY_NAP_SLOT_4_UNIT, presets.get(3).unit)
+                .commit();
+        if (!savedPrefs) {
+            throw new IllegalStateException("Unable to durably write imported settings");
+        }
+
+        String targetUrl = settings.holidaySyncUrl.isEmpty()
+                ? HolidaySyncManager.DEFAULT_SYNC_URL : settings.holidaySyncUrl;
+        boolean holidayUrlChanged = HolidaySyncManager.saveSubscription(prefs, targetUrl);
+
+        boolean languageChanged = !settings.language.equals(previousLang);
+        if (languageChanged) {
+            LocalizationManager.setLanguage(context, settings.language);
+        }
+
+        return new ImportResult(
+                document.alarms.size(), merged.size(), languageChanged, holidayUrlChanged);
+    }
+
+    static boolean isRingtoneAvailable(Context context, String uriString) {
+        if (uriString == null || uriString.trim().isEmpty()) {
+            return true;
+        }
+        Uri defaultUri = Settings.System.DEFAULT_ALARM_ALERT_URI;
+        if (defaultUri != null && defaultUri.toString().equals(uriString)) {
+            return true;
+        }
+        try {
+            Uri uri = Uri.parse(uriString);
+            if (uri == null || uri.getScheme() == null) {
+                return false;
+            }
+            try (AssetFileDescriptor afd = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                return afd != null;
+            }
+        } catch (IOException | RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private static BackupSettings readSettings(Context context, SharedPreferences prefs) {
+        String language = LocalizationManager.getLanguage(context);
+        if (!AlarmBackupCodec.LANG_ZH.equals(language)
+                && !AlarmBackupCodec.LANG_EN.equals(language)) {
+            language = AlarmBackupCodec.LANG_SYSTEM;
+        }
+        boolean advEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
+        int advMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
+        if (advMinutes != 15 && advMinutes != 30 && advMinutes != 45 && advMinutes != 60) {
+            advMinutes = 30;
+        }
+        int snoozeMinutes = prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES);
+        if (snoozeMinutes < 1 || snoozeMinutes > 60) {
+            snoozeMinutes = SnoozePolicy.DEFAULT_MINUTES;
+        }
+        int snoozeLimit = prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT);
+        if (snoozeLimit < -1) {
+            snoozeLimit = SnoozePolicy.DEFAULT_LIMIT;
+        }
+        boolean powerDismiss = prefs.getBoolean(
+                SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS);
+        boolean deleteExpired = prefs.getBoolean(
+                SettingsDialog.KEY_DELETE_EXPIRED_ALARMS,
+                SettingsDialog.DEFAULT_DELETE_EXPIRED_ALARMS);
+        String holidayUrl = HolidaySyncManager.getSyncUrl(prefs);
+        if (!HolidayRules.validSubscription(holidayUrl)) {
+            holidayUrl = HolidaySyncManager.DEFAULT_SYNC_URL;
+        }
+
+        List<NapPreset> presets = new ArrayList<>(AlarmBackupCodec.NAP_PRESET_COUNT);
+        presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_1_VAL,
+                SettingsDialog.KEY_NAP_SLOT_1_UNIT, 15));
+        presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_2_VAL,
+                SettingsDialog.KEY_NAP_SLOT_2_UNIT, 30));
+        presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_3_VAL,
+                SettingsDialog.KEY_NAP_SLOT_3_UNIT, 45));
+        presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_4_VAL,
+                SettingsDialog.KEY_NAP_SLOT_4_UNIT, 60));
+
+        return new BackupSettings(
+                language,
+                advEnabled,
+                advMinutes,
+                snoozeMinutes,
+                snoozeLimit,
+                powerDismiss,
+                deleteExpired,
+                holidayUrl,
+                presets);
+    }
+
+    private static NapPreset readPreset(
+            SharedPreferences prefs, String valKey, String unitKey, int defaultMinutes) {
+        int val = prefs.getInt(valKey, defaultMinutes);
+        String unit = prefs.getString(unitKey, SettingsDialog.UNIT_MINUTES);
+        boolean hours = SettingsDialog.UNIT_HOURS.equals(unit);
+        if ((!hours && !SettingsDialog.UNIT_MINUTES.equals(unit)) || !NapDuration.valid(val, hours)) {
+            return new NapPreset(defaultMinutes, SettingsDialog.UNIT_MINUTES);
+        }
+        return new NapPreset(val, hours ? SettingsDialog.UNIT_HOURS : SettingsDialog.UNIT_MINUTES);
+    }
+}
