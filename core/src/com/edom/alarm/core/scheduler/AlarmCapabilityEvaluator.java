@@ -83,7 +83,7 @@ public final class AlarmCapabilityEvaluator {
         }
     }
 
-    private boolean canScheduleExactAlarms() {
+    public boolean canScheduleExactAlarms() {
         if (Build.VERSION.SDK_INT < 31) {
             return true;
         }

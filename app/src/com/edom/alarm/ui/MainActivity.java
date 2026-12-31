@@ -2,9 +2,11 @@ package com.edom.alarm.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +18,9 @@ import android.widget.Toast;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
@@ -38,6 +43,8 @@ import java.util.List;
 public class MainActivity extends Activity {
 
     private static final String PREFS_NAME = "smart_alarm_prefs";
+    private static final int REQUEST_CODE_EXPORT_BACKUP = 2002;
+    private static final int REQUEST_CODE_IMPORT_BACKUP = 2003;
     private ListView mAlarmListView;
     private TextView mTvEmpty;
     private TextView mAlarmsTitle;
@@ -144,15 +151,32 @@ public class MainActivity extends Activity {
         versionEntry.setOnClickListener(v -> AppUpdateActivity.open(this));
 
         findViewById(R.id.btn_settings).setOnClickListener(v -> {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            boolean prevAdvEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
+            int prevAdvMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
             new SettingsDialog(MainActivity.this, languageChanged -> {
                 if (languageChanged) {
                     recreate();
                 } else {
                     loadNapPresets();
                     updateNapButtons();
-                    rescheduleAllAdvanceNotifications();
+                    boolean newAdvEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
+                    int newAdvMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
+                    if (newAdvEnabled != prevAdvEnabled || newAdvMinutes != prevAdvMinutes) {
+                        rescheduleAllAdvanceNotifications();
+                    }
                 }
-            }, this::onHolidayRulesUpdated).show();
+            }, this::onHolidayRulesUpdated, new SettingsDialog.OnBackupActionListener() {
+                @Override
+                public void onExportBackup() {
+                    startExportBackup();
+                }
+
+                @Override
+                public void onImportBackup() {
+                    startImportBackup();
+                }
+            }).show();
         });
 
         // Quick Nap Buttons
@@ -291,7 +315,110 @@ public class MainActivity extends Activity {
                 && data != null && mEditor != null && mEditor.isShowing()) {
             mEditor.applyRingtone(data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_URI),
                     data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_TITLE));
+        } else if (requestCode == REQUEST_CODE_EXPORT_BACKUP && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            handleExportBackupResult(data.getData());
+        } else if (requestCode == REQUEST_CODE_IMPORT_BACKUP && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            handleImportBackupResult(data.getData());
         }
+    }
+
+    private void startExportBackup() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, AlarmBackupStorage.suggestedFileName());
+        try {
+            startActivityForResult(intent, REQUEST_CODE_EXPORT_BACKUP);
+        } catch (ActivityNotFoundException unavailable) {
+            Toast.makeText(this, R.string.backup_picker_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void startImportBackup() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES,
+                new String[]{"application/json", "text/plain", "application/octet-stream"});
+        try {
+            startActivityForResult(intent, REQUEST_CODE_IMPORT_BACKUP);
+        } catch (ActivityNotFoundException unavailable) {
+            Toast.makeText(this, R.string.backup_picker_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void handleExportBackupResult(Uri destinationUri) {
+        try {
+            String json = AlarmBackupStorage.exportJson(this, mAlarmStore);
+            AlarmBackupStorage.writeUtf8(this, destinationUri, json);
+            Toast.makeText(this, R.string.backup_export_success, Toast.LENGTH_SHORT).show();
+        } catch (Exception failed) {
+            Toast.makeText(this, R.string.backup_export_failed, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void handleImportBackupResult(Uri sourceUri) {
+        BackupDocument document;
+        try {
+            document = AlarmBackupStorage.readAndValidate(this, sourceUri);
+        } catch (BackupFormatException invalid) {
+            int messageRes = invalid.reason == BackupFormatException.Reason.UNSUPPORTED_VERSION
+                    ? R.string.backup_import_unsupported_version
+                    : R.string.backup_import_invalid_json;
+            showImportError(messageRes);
+            return;
+        } catch (Exception failed) {
+            showImportError(R.string.backup_import_read_failed);
+            return;
+        }
+        promptImportMode(document);
+    }
+
+    private void promptImportMode(BackupDocument document) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.backup_import_mode_title)
+                .setMessage(getString(R.string.backup_import_mode_message, document.alarms.size()))
+                .setPositiveButton(R.string.backup_import_merge,
+                        (dialog, which) -> applyBackupImport(document, ImportMode.MERGE))
+                .setNegativeButton(R.string.backup_import_replace,
+                        (dialog, which) -> applyBackupImport(document, ImportMode.REPLACE))
+                .setNeutralButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void applyBackupImport(BackupDocument document, ImportMode mode) {
+        try {
+            AlarmBackupStorage.ImportResult result = AlarmBackupStorage.applyImport(
+                    this, mAlarmStore, mApplication.registrationGateway(), document, mode);
+            ReconcileReport report = mApplication.reconciler()
+                    .reconcile(ReconcileReason.BACKUP_RESTORED);
+            if (result.holidayUrlChanged) {
+                HolidaySyncManager.checkAndSyncAuto(this, this::onHolidayRulesUpdated);
+            }
+            Toast.makeText(this,
+                    getString(R.string.backup_import_success, result.importedAlarmCount),
+                    Toast.LENGTH_LONG).show();
+            if (result.languageChanged) {
+                recreate();
+                return;
+            }
+            loadNapPresets();
+            updateNapButtons();
+            loadAlarms();
+            mProtectionPresenter.present(report);
+        } catch (RuntimeException failed) {
+            showImportError(R.string.backup_import_read_failed);
+        }
+    }
+
+    private void showImportError(int messageRes) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.backup_import_failed_title)
+                .setMessage(messageRes)
+                .setPositiveButton(R.string.confirm, null)
+                .show();
     }
 
     @Override
@@ -432,7 +559,7 @@ public class MainActivity extends Activity {
 
         StoredAlarm nap = napItem.toStoredAlarm().withOccurrence(triggerMs, 1L);
         mAlarmStore.save(nap);
-        if (!confirmRegistration(nap, reconcileAndPresent())) {
+        if (!confirmRegistration(nap, reconcileAlarmAndPresent(nap.id))) {
             return;
         }
         for (int index = 0; index < mAlarms.size(); index++) {
@@ -533,8 +660,7 @@ public class MainActivity extends Activity {
 
     private void removeAlarm(long id) {
         mAlarmStore.delete(id);
-        cancelAlarmInSystem(id);
-        reconcileAndPresent();
+        reconcileAlarmAndPresent(id);
     }
 
     private boolean isCurrent(AlarmListAdapter.AlarmItemModel item) {
@@ -559,10 +685,10 @@ public class MainActivity extends Activity {
         }
         StoredAlarm updated = item.toStoredAlarm();
         mAlarmStore.save(updated);
-        if (!updated.enabled || updated.occurrenceId.isEmpty()) {
+        if (updated.enabled && updated.occurrenceId.isEmpty()) {
             cancelAlarmInSystem(updated.id);
         }
-        return confirmRegistration(updated, reconcileAndPresent());
+        return confirmRegistration(updated, reconcileAlarmAndPresent(updated.id));
     }
 
     private boolean confirmRegistration(StoredAlarm alarm, ReconcileReport report) {
@@ -626,7 +752,7 @@ public class MainActivity extends Activity {
     }
 
     private void rescheduleAllAdvanceNotifications() {
-        reconcileAndPresent();
+        mApplication.reconciler().rescheduleAdvanceNotifications();
     }
 
     private void cancelAlarmInSystem(long id) {
@@ -644,6 +770,13 @@ public class MainActivity extends Activity {
 
     private ReconcileReport reconcileAndPresent() {
         ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_RESUME);
+        loadAlarms();
+        mProtectionPresenter.present(report);
+        return report;
+    }
+
+    private ReconcileReport reconcileAlarmAndPresent(long alarmId) {
+        ReconcileReport report = mApplication.reconciler().reconcileAlarm(alarmId);
         loadAlarms();
         mProtectionPresenter.present(report);
         return report;

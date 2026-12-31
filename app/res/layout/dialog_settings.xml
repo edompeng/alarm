@@ -482,7 +482,55 @@
                 android:text="@string/sync_now" />
         </LinearLayout>
 
-        <!-- 5. OEM / OriginOS Optimization -->
+        <!-- Divider -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/outline"
+            android:layout_marginBottom="16dp" />
+
+        <!-- 5. Backup & restore -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/backup_restore_title"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="@color/text_primary"
+            android:layout_marginBottom="6dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/backup_restore_summary"
+            android:textSize="12sp"
+            android:textColor="@color/text_secondary"
+            android:layout_marginBottom="12dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:baselineAligned="false"
+            android:layout_marginBottom="16dp">
+
+            <Button style="@style/AlarmButton"
+                android:id="@+id/btn_export_json"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/backup_export_json"
+                android:layout_marginEnd="8dp" />
+
+            <Button style="@style/AlarmButton"
+                android:id="@+id/btn_import_json"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/backup_import_json" />
+        </LinearLayout>
+
+        <!-- 6. OEM / OriginOS Optimization -->
         <LinearLayout
             android:id="@+id/layout_oem_settings"
             android:layout_width="match_parent"

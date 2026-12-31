@@ -71,10 +71,87 @@ public final class AlarmScheduleStoreContractTest {
         store.acknowledgeMissedOutcome(outcome.outcomeId);
         AlarmDeliveryTestSupport.assertTrue(store.loadPendingMissedOutcomes().isEmpty(),
                 "acknowledgement is idempotent");
+
+        batchedMissedTransitionsPreserveDeduplicationUnknownKeysAndOrdering();
+    }
+
+    private static void batchedMissedTransitionsPreserveDeduplicationUnknownKeysAndOrdering() {
+        MemoryPersistence persistence = new MemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+        StoredAlarm kept = alarmWithId(10L, LEGACY_FIXTURE).withOccurrence(2_000L, 1L);
+        StoredAlarm updated = alarmWithId(11L, LEGACY_FIXTURE).withOccurrence(3_000L, 1L);
+        StoredAlarm deleted = alarmWithId(12L, LEGACY_FIXTURE).withOccurrence(4_000L, 1L);
+        store.save(kept);
+        store.save(updated);
+        store.save(deleted);
+
+        MissedAlarmOutcome existingOutcome = MissedAlarmOutcome.create(
+                updated, MissedState.MISSED_RECURRING, 5_000L);
+        store.applyBatch(Collections.singletonList(existingOutcome),
+                Collections.emptyList(), Collections.emptyList());
+
+        persistence.operations.clear();
+        persistence.writeOutcomeCount = 0;
+        persistence.writeAlarmCount = 0;
+
+        MissedAlarmOutcome newOutcome = MissedAlarmOutcome.create(
+                deleted, MissedState.MISSED_QUICK_NAP, 5_000L);
+        StoredAlarm advanced = updated.withOccurrence(9_000L, 2L);
+        // Include already-persisted outcome and duplicate new outcome in the same batch.
+        store.applyBatch(
+                Arrays.asList(existingOutcome, newOutcome, newOutcome),
+                Collections.singletonList(advanced),
+                Collections.singletonList(12L));
+
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.writeOutcomeCount,
+                "batch writes outcomes at most once");
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.writeAlarmCount,
+                "batch writes alarms at most once");
+        AlarmDeliveryTestSupport.assertEquals(
+                Arrays.asList("writeOutcomes", "writeAlarms"),
+                persistence.operations,
+                "batched missed transitions persist outcomes before alarms");
+        AlarmDeliveryTestSupport.assertEquals(2L, store.loadPendingMissedOutcomes().size(),
+                "duplicate outcomes are deduplicated across existing state and within the batch");
+        AlarmDeliveryTestSupport.assertEquals(LEGACY_FIXTURE, store.findById(11L).sourceJson,
+                "unknown JSON keys survive batched alarm updates");
+        AlarmDeliveryTestSupport.assertEquals(9_000L, store.findById(11L).nextTriggerAtMs,
+                "batched alarm update is persisted");
+        AlarmDeliveryTestSupport.assertEquals(null, store.findById(12L),
+                "batched alarm delete removes target alarm");
+        AlarmDeliveryTestSupport.assertEquals(2_000L, store.findById(10L).nextTriggerAtMs,
+                "unchanged alarm in store is preserved when merging partial batch");
+
+        // Verify outcome-before-alarm durability: if writeOutcomes fails, alarms must not change.
+        persistence.operations.clear();
+        persistence.failWriteOutcomes = true;
+        MissedAlarmOutcome failingOutcome = MissedAlarmOutcome.create(
+                kept, MissedState.MISSED_ONCE, 6_000L);
+        boolean threw = false;
+        try {
+            store.applyBatch(
+                    Collections.singletonList(failingOutcome),
+                    Collections.singletonList(kept.withEnabled(false)),
+                    Collections.emptyList());
+        } catch (IllegalStateException expected) {
+            threw = true;
+        }
+        AlarmDeliveryTestSupport.assertTrue(threw,
+                "outcome persistence failure propagates from applyBatch");
+        AlarmDeliveryTestSupport.assertEquals(
+                Collections.singletonList("writeOutcomes"),
+                persistence.operations,
+                "alarm write is skipped when outcome persistence fails");
+        AlarmDeliveryTestSupport.assertTrue(store.findById(10L).enabled,
+                "alarm remains enabled when outcome persistence fails");
     }
 
     private static StoredAlarm alarm(String sourceJson) {
-        return new StoredAlarm(7L, 6, 30, true, 1, 62, "Work", false,
+        return alarmWithId(7L, sourceJson);
+    }
+
+    private static StoredAlarm alarmWithId(long id, String sourceJson) {
+        return new StoredAlarm(id, 6, 30, true, 1, 62, "Work", false,
                 "content://tone", "Tone", true,
                 Collections.singleton("2026-09-15"), 0L, 0L, "", "",
                 MissedState.NONE, sourceJson);
@@ -84,6 +161,10 @@ public final class AlarmScheduleStoreContractTest {
             implements SynchronizedAlarmScheduleStore.Persistence {
         private List<StoredAlarm> alarms = new ArrayList<>();
         private List<MissedAlarmOutcome> outcomes = new ArrayList<>();
+        private final List<String> operations = new ArrayList<>();
+        private int writeAlarmCount;
+        private int writeOutcomeCount;
+        private boolean failWriteOutcomes;
 
         @Override
         public List<StoredAlarm> readAlarms() {
@@ -92,6 +173,8 @@ public final class AlarmScheduleStoreContractTest {
 
         @Override
         public void writeAlarms(List<StoredAlarm> value) {
+            operations.add("writeAlarms");
+            writeAlarmCount++;
             alarms = new ArrayList<>(value);
         }
 
@@ -102,6 +185,11 @@ public final class AlarmScheduleStoreContractTest {
 
         @Override
         public void writeOutcomes(List<MissedAlarmOutcome> value) {
+            operations.add("writeOutcomes");
+            if (failWriteOutcomes) {
+                throw new IllegalStateException("simulated outcome write failure");
+            }
+            writeOutcomeCount++;
             outcomes = new ArrayList<>(value);
         }
     }

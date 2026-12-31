@@ -7,9 +7,12 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.json.JSONArray;
@@ -92,6 +95,58 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             RemovalResult result = removeAlarm(alarms, alarmId);
             if (result.removed) {
                 commitJson(ALARMS_KEY, result.alarms);
+            }
+        }
+    }
+
+    /**
+     * Replaces all persisted alarms and clears pending missed-alarm outcomes in one durable commit.
+     * Used by manual JSON backup import.
+     */
+    public void replaceAll(List<StoredAlarm> alarms) {
+        Objects.requireNonNull(alarms, "alarms");
+        synchronized (PREFERENCES_LOCK) {
+            JSONArray encoded = new JSONArray();
+            for (StoredAlarm alarm : alarms) {
+                encoded.put(encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null));
+            }
+            if (!preferences.edit()
+                    .putString(ALARMS_KEY, encoded.toString())
+                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
+                    .commit()) {
+                throw new IllegalStateException("Unable to durably write restored alarm state");
+            }
+        }
+    }
+
+    /**
+     * Clears transient runtime delivery state after an Auto Backup restore so stale occurrences
+     * and missed-alarm outcomes cannot misfire on the new device or reinstall.
+     */
+    public void sanitizeRestoredState() {
+        synchronized (PREFERENCES_LOCK) {
+            JSONArray alarms;
+            try {
+                alarms = readJsonArray(ALARMS_KEY);
+            } catch (IllegalStateException invalid) {
+                alarms = new JSONArray();
+            }
+            JSONArray sanitized = new JSONArray();
+            for (int i = 0; i < alarms.length(); i++) {
+                try {
+                    JSONObject item = alarms.getJSONObject(i);
+                    StoredAlarm decoded = decodeAlarm(item);
+                    StoredAlarm clean = AlarmBackupCodec.sanitizeAlarm(decoded);
+                    sanitized.put(encodeAlarm(clean, null));
+                } catch (JSONException | IllegalArgumentException ignored) {
+                    // Skip corrupted individual records rather than crashing restore.
+                }
+            }
+            if (!preferences.edit()
+                    .putString(ALARMS_KEY, sanitized.toString())
+                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
+                    .commit()) {
+                throw new IllegalStateException("Unable to durably sanitize restored alarm state");
             }
         }
     }
@@ -228,6 +283,113 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             } else if (updatedAlarm != null) {
                 commitJson(ALARMS_KEY,
                         upsertAlarm(readJsonArray(ALARMS_KEY), updatedAlarm));
+            }
+        }
+    }
+
+    @Override
+    public void applyBatch(
+            List<MissedAlarmOutcome> outcomes,
+            List<StoredAlarm> updatedAlarms,
+            List<Long> deletedAlarmIds) {
+        List<MissedAlarmOutcome> outcomeList =
+                outcomes == null ? Collections.emptyList() : outcomes;
+        List<StoredAlarm> upsertList =
+                updatedAlarms == null ? Collections.emptyList() : updatedAlarms;
+        List<Long> deleteList =
+                deletedAlarmIds == null ? Collections.emptyList() : deletedAlarmIds;
+        if (outcomeList.isEmpty() && upsertList.isEmpty() && deleteList.isEmpty()) {
+            return;
+        }
+
+        for (MissedAlarmOutcome outcome : outcomeList) {
+            Objects.requireNonNull(outcome, "outcome");
+        }
+        Map<Long, StoredAlarm> upsertsById = new LinkedHashMap<>();
+        for (StoredAlarm alarm : upsertList) {
+            Objects.requireNonNull(alarm, "alarm");
+            upsertsById.put(alarm.id, alarm);
+        }
+        Set<Long> deleteIds = new LinkedHashSet<>();
+        for (Long alarmId : deleteList) {
+            Objects.requireNonNull(alarmId, "alarmId");
+            if (upsertsById.containsKey(alarmId)) {
+                throw new IllegalArgumentException(
+                        "A batch cannot update and delete the same alarm: " + alarmId);
+            }
+            deleteIds.add(alarmId);
+        }
+
+        synchronized (PREFERENCES_LOCK) {
+            boolean outcomesChanged = false;
+            JSONArray outcomesJson = null;
+            if (!outcomeList.isEmpty()) {
+                outcomesJson = readJsonArray(MISSED_OUTCOMES_KEY);
+                Set<String> existingOutcomeIds = new LinkedHashSet<>(outcomesJson.length());
+                for (int i = 0; i < outcomesJson.length(); i++) {
+                    try {
+                        JSONObject existing = outcomesJson.getJSONObject(i);
+                        existingOutcomeIds.add(existing.optString("outcome_id", ""));
+                    } catch (JSONException exception) {
+                        throw invalidStoredJson(MISSED_OUTCOMES_KEY, exception);
+                    }
+                }
+                for (MissedAlarmOutcome outcome : outcomeList) {
+                    if (existingOutcomeIds.add(outcome.outcomeId)) {
+                        outcomesJson.put(encodeOutcome(outcome));
+                        outcomesChanged = true;
+                    }
+                }
+            }
+
+            boolean alarmsChanged = false;
+            JSONArray alarmsJson = null;
+            if (!upsertsById.isEmpty() || !deleteIds.isEmpty()) {
+                JSONArray currentAlarms = readJsonArray(ALARMS_KEY);
+                JSONArray updated = new JSONArray();
+                Set<Long> handledUpserts = new LinkedHashSet<>();
+                for (int i = 0; i < currentAlarms.length(); i++) {
+                    try {
+                        JSONObject json = currentAlarms.getJSONObject(i);
+                        long id = json.optLong("id", Long.MIN_VALUE);
+                        if (deleteIds.contains(id)) {
+                            alarmsChanged = true;
+                            continue;
+                        }
+                        StoredAlarm replacement = upsertsById.get(id);
+                        if (replacement != null) {
+                            if (handledUpserts.add(id)) {
+                                updated.put(encodeAlarm(replacement, json));
+                            }
+                            alarmsChanged = true;
+                        } else {
+                            updated.put(json);
+                        }
+                    } catch (JSONException exception) {
+                        throw invalidStoredJson(ALARMS_KEY, exception);
+                    }
+                }
+                for (StoredAlarm alarm : upsertsById.values()) {
+                    if (!handledUpserts.contains(alarm.id)) {
+                        updated.put(encodeAlarm(alarm, null));
+                        alarmsChanged = true;
+                    }
+                }
+                alarmsJson = updated;
+            }
+
+            if (outcomesChanged || alarmsChanged) {
+                SharedPreferences.Editor editor = preferences.edit();
+                if (outcomesChanged) {
+                    editor.putString(MISSED_OUTCOMES_KEY, outcomesJson.toString());
+                }
+                if (alarmsChanged) {
+                    editor.putString(ALARMS_KEY, alarmsJson.toString());
+                }
+                if (!editor.commit()) {
+                    throw new IllegalStateException(
+                            "Unable to durably write SharedPreferences batch");
+                }
             }
         }
     }

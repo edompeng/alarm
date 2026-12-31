@@ -4,7 +4,9 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-RES = Path(__file__).resolve().parents[1] / "app" / "res"
+APP = Path(__file__).resolve().parents[1] / "app"
+RES = APP / "res"
+ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 
 
 class AndroidResourceTest(unittest.TestCase):
@@ -29,8 +31,6 @@ class AndroidResourceTest(unittest.TestCase):
         self.assertIn("FormLabel", styles)
 
     def test_dialog_form_controls_accessibility(self):
-        ns = "{http://schemas.android.com/apk/res/android}"
-
         def bare_id(value):
             if not value:
                 return None
@@ -45,20 +45,20 @@ class AndroidResourceTest(unittest.TestCase):
         for filename in dialog_files:
             root = ET.parse(RES / "layout" / filename).getroot()
             all_ids = {
-                bare_id(elem.attrib.get(f"{ns}id"))
+                bare_id(elem.attrib.get(f"{ANDROID_NS}id"))
                 for elem in root.iter()
-                if elem.attrib.get(f"{ns}id")
+                if elem.attrib.get(f"{ANDROID_NS}id")
             }
             labeled_ids = set()
             for elem in root.iter():
-                target = bare_id(elem.attrib.get(f"{ns}labelFor"))
+                target = bare_id(elem.attrib.get(f"{ANDROID_NS}labelFor"))
                 if target:
                     self.assertIn(target, all_ids, f"{filename}: labelFor target '{target}' not found")
                     labeled_ids.add(target)
 
             for elem in root.iter():
-                view_id = bare_id(elem.attrib.get(f"{ns}id"))
-                content_desc = elem.attrib.get(f"{ns}contentDescription")
+                view_id = bare_id(elem.attrib.get(f"{ANDROID_NS}id"))
+                content_desc = elem.attrib.get(f"{ANDROID_NS}contentDescription")
 
                 if elem.tag == "EditText":
                     self.assertIn(
@@ -101,3 +101,47 @@ class AndroidResourceTest(unittest.TestCase):
                     len(strings[key]), min_len,
                     f"{folder}: {key}='{strings[key]}' should be a full weekday name",
                 )
+
+    def test_auto_backup_manifest_and_rules(self):
+        manifest = ET.parse(APP / "AndroidManifest.xml").getroot()
+        permissions = {
+            node.attrib.get(f"{ANDROID_NS}name")
+            for node in manifest.findall("uses-permission")
+        }
+        self.assertNotIn("android.permission.READ_EXTERNAL_STORAGE", permissions)
+        self.assertNotIn("android.permission.WRITE_EXTERNAL_STORAGE", permissions)
+
+        application = manifest.find("application")
+        self.assertIsNotNone(application)
+        self.assertEqual(application.attrib.get(f"{ANDROID_NS}allowBackup"), "true")
+        self.assertEqual(
+            application.attrib.get(f"{ANDROID_NS}backupAgent"),
+            ".core.scheduler.AlarmBackupAgent",
+        )
+        self.assertEqual(
+            application.attrib.get(f"{ANDROID_NS}fullBackupContent"),
+            "@xml/backup_rules",
+        )
+        self.assertEqual(
+            application.attrib.get(f"{ANDROID_NS}dataExtractionRules"),
+            "@xml/data_extraction_rules",
+        )
+
+        backup_rules = ET.parse(RES / "xml" / "backup_rules.xml").getroot()
+        self.assertEqual(backup_rules.tag, "full-backup-content")
+        includes = {(n.attrib.get("domain"), n.attrib.get("path")) for n in backup_rules.findall("include")}
+        excludes = {(n.attrib.get("domain"), n.attrib.get("path")) for n in backup_rules.findall("exclude")}
+        self.assertIn(("sharedpref", "smart_alarm_prefs.xml"), includes)
+        self.assertIn(("sharedpref", "app_updates.xml"), excludes)
+        self.assertIn(("root", "cache"), excludes)
+
+        extraction_rules = ET.parse(RES / "xml" / "data_extraction_rules.xml").getroot()
+        self.assertEqual(extraction_rules.tag, "data-extraction-rules")
+        for section_name in ("cloud-backup", "device-transfer"):
+            section = extraction_rules.find(section_name)
+            self.assertIsNotNone(section, f"Missing {section_name} section")
+            sec_includes = {(n.attrib.get("domain"), n.attrib.get("path")) for n in section.findall("include")}
+            sec_excludes = {(n.attrib.get("domain"), n.attrib.get("path")) for n in section.findall("exclude")}
+            self.assertIn(("sharedpref", "smart_alarm_prefs.xml"), sec_includes)
+            self.assertIn(("sharedpref", "app_updates.xml"), sec_excludes)
+            self.assertIn(("root", "cache"), sec_excludes)

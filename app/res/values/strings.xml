@@ -206,8 +206,13 @@
     <string name="snooze_action">Snooze %1$d min</string>
     <string name="snooze_exhausted">No snoozes left</string>
     <string name="snooze_failure">Could not snooze. Dismiss or try again.</string>
+    <string name="ring_swipe_hint_both">Swipe left to snooze · Swipe right to dismiss</string>
+    <string name="ring_swipe_hint_dismiss_only">Swipe right to dismiss</string>
+    <string name="ring_swipe_a11y_both">Alarm controls. Swipe left to %1$s, or swipe right to %2$s.</string>
+    <string name="ring_swipe_a11y_dismiss_only">Alarm controls. Swipe right to %1$s.</string>
     <string name="volume_snooze">Press a volume key to snooze</string>
     <string name="dismiss_power_hint">Press the power button to dismiss</string>
+    <string name="alarm_audio_fallback_hint">Alarm sound unavailable · Using vibration alert</string>
     <string name="snooze_success">Snoozed until %1$s</string>
     <string name="alarm_at_time">Alarm · %1$s</string>
     <string name="ring_command_retry">Could not apply that action. Please try again.</string>
@@ -271,4 +276,22 @@
     <string name="updates_no_package">Cannot read the installed version.</string>
     <string name="updates_incompatible">Different signing certificate</string>
     <string name="updates_incompatible_hint">This APK cannot update your installed app. Keep the existing app to preserve your alarms and settings.</string>
+
+    <!-- Backup & restore -->
+    <string name="backup_restore_title">Backup &amp; restore</string>
+    <string name="backup_restore_summary">Android Auto Backup saves your alarms and settings automatically when enabled in system settings. Use JSON files for offline transfer.</string>
+    <string name="backup_export_json">Export JSON</string>
+    <string name="backup_import_json">Import JSON</string>
+    <string name="backup_export_success">Backup exported</string>
+    <string name="backup_export_failed">Could not export backup file</string>
+    <string name="backup_picker_unavailable">No file manager available to choose a backup file</string>
+    <string name="backup_import_mode_title">Import alarms</string>
+    <string name="backup_import_mode_message">Found %1$d alarms in this backup. Choose how to restore them:</string>
+    <string name="backup_import_merge">Merge with existing alarms</string>
+    <string name="backup_import_replace">Replace existing alarms</string>
+    <string name="backup_import_success">Restored %1$d alarms and settings</string>
+    <string name="backup_import_failed_title">Import failed</string>
+    <string name="backup_import_invalid_json">This file is not a valid Smart Alarm JSON backup. Existing alarms and settings were kept unchanged.</string>
+    <string name="backup_import_unsupported_version">This backup uses an unsupported format version. Existing alarms and settings were kept unchanged.</string>
+    <string name="backup_import_read_failed">Could not read the selected backup file. Existing alarms and settings were kept unchanged.</string>
 </resources>
