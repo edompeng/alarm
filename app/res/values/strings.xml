@@ -194,6 +194,10 @@
     <string name="snooze_action">Snooze %1$d min</string>
     <string name="snooze_exhausted">No snoozes left</string>
     <string name="snooze_failure">Could not snooze. Dismiss or try again.</string>
+    <string name="ring_swipe_hint_both">Swipe left to snooze · Swipe right to dismiss</string>
+    <string name="ring_swipe_hint_dismiss_only">Swipe right to dismiss</string>
+    <string name="ring_swipe_a11y_both">Alarm controls. Swipe left to %1$s, or swipe right to %2$s.</string>
+    <string name="ring_swipe_a11y_dismiss_only">Alarm controls. Swipe right to %1$s.</string>
     <string name="volume_snooze">Press a volume key to snooze</string>
     <string name="dismiss_power_hint">Press the power button to dismiss</string>
     <string name="snooze_success">Snoozed until %1$s</string>
