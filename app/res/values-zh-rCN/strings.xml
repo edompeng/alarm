@@ -264,6 +264,28 @@
     <string name="updates_no_package">无法读取当前安装版本。</string>
     <string name="updates_incompatible">应用签名不一致</string>
     <string name="updates_incompatible_hint">该安装包无法覆盖当前应用，已停止保存。请保留现有应用，避免卸载后丢失闹钟和设置。</string>
+    <string name="alarm_reliability_title">闹钟可靠响铃</string>
+    <string name="alarm_reliability_settings_btn">检查响铃权限与后台保活</string>
+    <string name="alarm_reliability_banner_single">还有 1 项权限设置未完成，请先配置以确保准时响铃。</string>
+    <string name="alarm_reliability_banner_plural">还有 %1$d 项权限设置未完成，请先配置以确保准时响铃。</string>
+    <string name="alarm_reliability_summary_single">还需完成 1 项设置</string>
+    <string name="alarm_reliability_summary_plural">还需完成 %1$d 项设置</string>
+    <string name="alarm_reliability_summary_hint">完成以下检查项，确保闹钟按时可靠响铃。</string>
+    <string name="alarm_reliability_summary_ready">全部设置已完成</string>
+    <string name="alarm_reliability_summary_ready_hint">您的闹钟已配置完成，可按时可靠响铃。</string>
+    <string name="alarm_reliability_status_allowed">已允许</string>
+    <string name="alarm_reliability_status_action_needed">需要设置</string>
+    <string name="alarm_reliability_exact_title">精确闹钟</string>
+    <string name="alarm_reliability_exact_desc">确保闹钟按设定时间准时触发。</string>
+    <string name="alarm_reliability_notifications_title">通知与响铃渠道</string>
+    <string name="alarm_reliability_notifications_desc">允许高优先级响铃通知。</string>
+    <string name="alarm_reliability_full_screen_title">锁屏全屏提醒</string>
+    <string name="alarm_reliability_full_screen_desc">在锁屏界面直接展示闹钟控制页。</string>
+    <string name="alarm_reliability_battery_title">电池与后台保活</string>
+    <string name="alarm_reliability_battery_desc">将智能闹钟加入电池优化白名单，避免后台被系统停止。</string>
+    <string name="alarm_reliability_allow">允许</string>
+    <string name="alarm_reliability_force_stop_title">强行停止后恢复</string>
+    <string name="alarm_reliability_force_stop_desc">如果你在系统设置中强行停止了智能闹钟，重新打开一次应用即可恢复已安排的闹钟。</string>
 
     <!-- Backup & restore -->
     <string name="backup_restore_title">备份与恢复</string>

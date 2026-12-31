@@ -516,7 +516,7 @@
                 android:text="@string/backup_import_json" />
         </LinearLayout>
 
-        <!-- 6. OEM / OriginOS Optimization -->
+        <!-- 6. Alarm Reliability & Background Keep-Alive -->
         <LinearLayout
             android:id="@+id/layout_oem_settings"
             android:layout_width="match_parent"
@@ -534,7 +534,7 @@
                 android:id="@+id/tv_oem_settings_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/oem_settings_title"
+                android:text="@string/alarm_reliability_title"
                 android:textSize="16sp"
                 android:textStyle="bold"
                 android:textColor="@color/text_primary"
@@ -544,7 +544,7 @@
                 android:id="@+id/btn_oem_whitelist_guide"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/oem_settings_btn" />
+                android:text="@string/alarm_reliability_settings_btn" />
         </LinearLayout>
 
         <!-- Divider -->
