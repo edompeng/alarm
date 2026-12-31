@@ -33,7 +33,10 @@ public class LocalizationManager {
     public static void setLanguage(Context context, String langCode) {
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         prefs.edit().putString(KEY_APP_LANGUAGE, langCode).apply();
+        applySystemLocale(context, langCode);
+    }
 
+    static void applySystemLocale(Context context, String langCode) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             LocaleManager lm = context.getSystemService(LocaleManager.class);
             if (lm != null) {

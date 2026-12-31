@@ -4,6 +4,7 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupSettings;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.MergeResult;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.NapPreset;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
@@ -29,6 +30,7 @@ public final class AlarmBackupCodecTest {
     private static void run() throws Exception {
         roundTripExportAndImport();
         stripsTransientDeliveryFieldsOnExportAndImport();
+        excludesQuickNapAlarmsOnExportAndImport();
         mergeAndReplaceModesWithRingtoneFallback();
         rejectsMalformedAndUnsupportedInputs();
         restoredSanitizedAlarmsReconcileWithoutMissedOutcomes();
@@ -49,7 +51,9 @@ public final class AlarmBackupCodecTest {
                 false,
                 false,
                 "https://example.com/holidays.json",
-                presets);
+                presets,
+                new LinkedHashSet<>(Arrays.asList("2026-01-01", "2026-10-01")),
+                new LinkedHashSet<>(Collections.singletonList("2026-02-14")));
     }
 
     private static StoredAlarm alarmWithTransientState(long id, int hour, int minute, String label) {
@@ -102,6 +106,14 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(2, decoded.settings.quickNapPresets.get(2).value, "nap slot 3 val");
         AlarmDeliveryTestSupport.assertEquals(
                 AlarmBackupCodec.UNIT_HOURS, decoded.settings.quickNapPresets.get(2).unit, "nap slot 3 unit");
+        AlarmDeliveryTestSupport.assertEquals(
+                2, decoded.settings.cachedHolidayDates.size(), "cached holiday count");
+        AlarmDeliveryTestSupport.assertTrue(
+                decoded.settings.cachedHolidayDates.contains("2026-01-01"), "cached holiday 1");
+        AlarmDeliveryTestSupport.assertEquals(
+                1, decoded.settings.cachedWorkdayDates.size(), "cached workday count");
+        AlarmDeliveryTestSupport.assertTrue(
+                decoded.settings.cachedWorkdayDates.contains("2026-02-14"), "cached workday 1");
 
         AlarmDeliveryTestSupport.assertEquals(1, decoded.alarms.size(), "alarm count");
         StoredAlarm restored = decoded.alarms.get(0);
@@ -166,6 +178,39 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(MissedState.NONE, clean.missedState, "missedState reset");
     }
 
+    private static void excludesQuickNapAlarmsOnExportAndImport() throws Exception {
+        StoredAlarm regular = alarmWithTransientState(1L, 7, 0, "Workday");
+        StoredAlarm quickNap = new StoredAlarm(
+                2L, 14, 30, true, 0, 0, "Quick Nap (30m)", true,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 1_750_000_000_000L, 1L, "2:1:1750000000000", "",
+                MissedState.NONE, "");
+
+        BackupDocument document = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                1000L,
+                sampleSettings(),
+                Arrays.asList(regular, quickNap));
+        AlarmDeliveryTestSupport.assertEquals(1, document.alarms.size(), "quick nap excluded from document");
+        AlarmDeliveryTestSupport.assertEquals(1L, document.alarms.get(0).id, "regular alarm kept");
+
+        String encoded = AlarmBackupCodec.encode(document);
+        AlarmDeliveryTestSupport.assertFalse(
+                encoded.contains("Quick Nap (30m)"), "export omits quick-nap timer");
+
+        String importedWithQuickNap = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"settings\": {},\n"
+                + "  \"alarms\": [\n"
+                + "    {\"id\": 1, \"hour\": 7, \"minute\": 0, \"isEnabled\": true, \"repeatMode\": 0, \"isQuickNap\": false},\n"
+                + "    {\"id\": 2, \"hour\": 14, \"minute\": 30, \"isEnabled\": true, \"repeatMode\": 0, \"isQuickNap\": true}\n"
+                + "  ]\n"
+                + "}";
+        BackupDocument decoded = AlarmBackupCodec.decode(importedWithQuickNap);
+        AlarmDeliveryTestSupport.assertEquals(1, decoded.alarms.size(), "quick nap excluded on decode");
+        AlarmDeliveryTestSupport.assertEquals(1L, decoded.alarms.get(0).id, "non-nap alarm kept on decode");
+    }
+
     private static void mergeAndReplaceModesWithRingtoneFallback() {
         StoredAlarm existing1 = AlarmBackupCodec.sanitizeAlarm(
                 alarmWithTransientState(10L, 7, 0, "Existing Morning"));
@@ -178,13 +223,15 @@ public final class AlarmBackupCodecTest {
                 "content://media/missing/999", "Missing Tone", true,
                 Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
 
-        List<StoredAlarm> merged = AlarmBackupCodec.mergeAlarms(
+        MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
                 Collections.singletonList(existing1),
                 Arrays.asList(importedSame, importedCollision, importedUnavailableTone),
                 ImportMode.MERGE,
                 uri -> "content://media/internal/audio/media/42".equals(uri),
                 "Default Alarm Sound");
+        List<StoredAlarm> merged = mergeResult.alarms;
 
+        AlarmDeliveryTestSupport.assertEquals(1, mergeResult.ringtoneFallbackCount, "merge fallback count");
         AlarmDeliveryTestSupport.assertEquals(3, merged.size(), "merge keeps existing, skips duplicate, adds 2");
         AlarmDeliveryTestSupport.assertEquals(10L, merged.get(0).id, "existing ID preserved");
         AlarmDeliveryTestSupport.assertTrue(merged.get(1).id != 10L, "colliding ID remapped");
@@ -195,12 +242,14 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(
                 "Default Alarm Sound", merged.get(2).ringtoneTitle, "fallback ringtone title");
 
-        List<StoredAlarm> replaced = AlarmBackupCodec.mergeAlarms(
+        MergeResult replaceResult = AlarmBackupCodec.mergeAlarmsWithReport(
                 Collections.singletonList(existing1),
                 Collections.singletonList(importedUnavailableTone),
                 ImportMode.REPLACE,
                 uri -> false,
                 "Default Alarm Sound");
+        List<StoredAlarm> replaced = replaceResult.alarms;
+        AlarmDeliveryTestSupport.assertEquals(1, replaceResult.ringtoneFallbackCount, "replace fallback count");
         AlarmDeliveryTestSupport.assertEquals(1, replaced.size(), "replace discards previous alarms");
         AlarmDeliveryTestSupport.assertEquals(20L, replaced.get(0).id, "replaced alarm id");
         AlarmDeliveryTestSupport.assertEquals(null, replaced.get(0).ringtoneUri, "replaced ringtone fallback");
@@ -238,6 +287,24 @@ public final class AlarmBackupCodecTest {
                 "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"skippedDates\": [\"2026-02-30\"]}]}",
                 BackupFormatException.Reason.INVALID_SCHEMA,
                 "invalid skipped date");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {\"cachedHolidayDates\": [\"2026-02-30\"]}, \"alarms\": []}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "invalid cached holiday date");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {\"cachedHolidayDates\": [\"2026-05-01\"], \"cachedWorkdayDates\": [\"2026-05-01\"]}, \"alarms\": []}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "overlapping cached holiday and workday date");
+        StringBuilder huge = new StringBuilder(AlarmBackupCodec.MAX_BACKUP_BYTES + 128);
+        huge.append("{\"schemaVersion\":1,\"settings\":{},\"alarms\":[],\"pad\":\"");
+        while (huge.length() <= AlarmBackupCodec.MAX_BACKUP_BYTES + 16) {
+            huge.append('a');
+        }
+        huge.append("\"}");
+        assertDecodeFails(
+                huge.toString(),
+                BackupFormatException.Reason.PAYLOAD_TOO_LARGE,
+                "payload exceeds 2 MiB limit");
     }
 
     private static void assertDecodeFails(

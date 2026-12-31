@@ -11,6 +11,7 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupSettings;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.MergeResult;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.NapPreset;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
@@ -39,16 +40,19 @@ final class AlarmBackupStorage {
     static final class ImportResult {
         final int importedAlarmCount;
         final int totalAlarmCount;
+        final int ringtoneFallbackCount;
         final boolean languageChanged;
         final boolean holidayUrlChanged;
 
         ImportResult(
                 int importedAlarmCount,
                 int totalAlarmCount,
+                int ringtoneFallbackCount,
                 boolean languageChanged,
                 boolean holidayUrlChanged) {
             this.importedAlarmCount = importedAlarmCount;
             this.totalAlarmCount = totalAlarmCount;
+            this.ringtoneFallbackCount = ringtoneFallbackCount;
             this.languageChanged = languageChanged;
             this.holidayUrlChanged = holidayUrlChanged;
         }
@@ -118,13 +122,80 @@ final class AlarmBackupStorage {
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         List<StoredAlarm> existing = store.loadAll();
         String defaultTitle = context.getString(R.string.default_alarm_sound);
-        List<StoredAlarm> merged = AlarmBackupCodec.mergeAlarms(
+        MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
                 existing,
                 document.alarms,
                 mode,
                 uriStr -> isRingtoneAvailable(context, uriStr),
                 defaultTitle);
+        List<StoredAlarm> merged = mergeResult.alarms;
 
+        String previousLang = LocalizationManager.getLanguage(context);
+        BackupSettings settings = document.settings;
+        List<NapPreset> presets = settings.quickNapPresets;
+        String targetUrl = settings.holidaySyncUrl.isEmpty()
+                ? HolidaySyncManager.DEFAULT_SYNC_URL : settings.holidaySyncUrl;
+        boolean holidayUrlChanged = !targetUrl.equals(HolidaySyncManager.getSyncUrl(prefs));
+        boolean hasCachedCalendar = !settings.cachedHolidayDates.isEmpty()
+                || !settings.cachedWorkdayDates.isEmpty();
+        boolean languageChanged = !settings.language.equals(previousLang);
+
+        java.util.function.Consumer<SharedPreferences.Editor> applySettingsEdits = editor -> {
+            editor.putBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, settings.advanceNotificationEnabled)
+                    .putInt(SettingsDialog.KEY_ADVANCE_MINUTES, settings.advanceNotificationMinutes)
+                    .putInt(SnoozePolicy.KEY_MINUTES, settings.snoozeIntervalMinutes)
+                    .putInt(SnoozePolicy.KEY_LIMIT, settings.snoozeMaxCount)
+                    .putBoolean(SettingsDialog.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
+                    .putBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
+                    .putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
+                    .putString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, presets.get(0).unit)
+                    .putInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, presets.get(1).value)
+                    .putString(SettingsDialog.KEY_NAP_SLOT_2_UNIT, presets.get(1).unit)
+                    .putInt(SettingsDialog.KEY_NAP_SLOT_3_VAL, presets.get(2).value)
+                    .putString(SettingsDialog.KEY_NAP_SLOT_3_UNIT, presets.get(2).unit)
+                    .putInt(SettingsDialog.KEY_NAP_SLOT_4_VAL, presets.get(3).value)
+                    .putString(SettingsDialog.KEY_NAP_SLOT_4_UNIT, presets.get(3).unit)
+                    .putString(LocalizationManager.KEY_APP_LANGUAGE, settings.language);
+            if (holidayUrlChanged) {
+                editor.putString(HolidaySyncManager.KEY_HOLIDAY_SYNC_URL, targetUrl)
+                        .remove(HolidaySyncManager.KEY_LAST_SYNC_TIME)
+                        .putBoolean(HolidaySyncManager.KEY_LAST_SYNC_STATUS, false);
+            }
+            if (hasCachedCalendar) {
+                editor.putStringSet(
+                                HolidaySyncManager.KEY_CACHED_HOLIDAYS,
+                                new HashSet<>(settings.cachedHolidayDates))
+                        .putStringSet(
+                                HolidaySyncManager.KEY_CACHED_WORKDAYS,
+                                new HashSet<>(settings.cachedWorkdayDates));
+            }
+        };
+
+        if (store instanceof SharedPreferencesAlarmScheduleStore) {
+            ((SharedPreferencesAlarmScheduleStore) store).replaceAllAtomically(
+                    merged, applySettingsEdits);
+        } else {
+            SharedPreferences.Editor editor = prefs.edit();
+            applySettingsEdits.accept(editor);
+            if (!editor.commit()) {
+                throw new IllegalStateException("Unable to durably write imported settings");
+            }
+            if (mode == ImportMode.REPLACE) {
+                for (StoredAlarm old : existing) {
+                    store.delete(old.id);
+                }
+            }
+            for (StoredAlarm alarm : merged) {
+                store.save(alarm);
+            }
+        }
+
+        if (hasCachedCalendar) {
+            HolidaySyncManager.invalidateCache();
+        }
+        if (languageChanged) {
+            LocalizationManager.applySystemLocale(context, settings.language);
+        }
         if (mode == ImportMode.REPLACE) {
             Set<Long> retainedIds = new HashSet<>();
             for (StoredAlarm alarm : merged) {
@@ -138,53 +209,12 @@ final class AlarmBackupStorage {
             }
         }
 
-        if (store instanceof SharedPreferencesAlarmScheduleStore) {
-            ((SharedPreferencesAlarmScheduleStore) store).replaceAll(merged);
-        } else {
-            if (mode == ImportMode.REPLACE) {
-                for (StoredAlarm old : existing) {
-                    store.delete(old.id);
-                }
-            }
-            for (StoredAlarm alarm : merged) {
-                store.save(alarm);
-            }
-        }
-
-        String previousLang = LocalizationManager.getLanguage(context);
-        BackupSettings settings = document.settings;
-        List<NapPreset> presets = settings.quickNapPresets;
-        boolean savedPrefs = prefs.edit()
-                .putBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, settings.advanceNotificationEnabled)
-                .putInt(SettingsDialog.KEY_ADVANCE_MINUTES, settings.advanceNotificationMinutes)
-                .putInt(SnoozePolicy.KEY_MINUTES, settings.snoozeIntervalMinutes)
-                .putInt(SnoozePolicy.KEY_LIMIT, settings.snoozeMaxCount)
-                .putBoolean(SettingsDialog.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
-                .putBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
-                .putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
-                .putString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, presets.get(0).unit)
-                .putInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, presets.get(1).value)
-                .putString(SettingsDialog.KEY_NAP_SLOT_2_UNIT, presets.get(1).unit)
-                .putInt(SettingsDialog.KEY_NAP_SLOT_3_VAL, presets.get(2).value)
-                .putString(SettingsDialog.KEY_NAP_SLOT_3_UNIT, presets.get(2).unit)
-                .putInt(SettingsDialog.KEY_NAP_SLOT_4_VAL, presets.get(3).value)
-                .putString(SettingsDialog.KEY_NAP_SLOT_4_UNIT, presets.get(3).unit)
-                .commit();
-        if (!savedPrefs) {
-            throw new IllegalStateException("Unable to durably write imported settings");
-        }
-
-        String targetUrl = settings.holidaySyncUrl.isEmpty()
-                ? HolidaySyncManager.DEFAULT_SYNC_URL : settings.holidaySyncUrl;
-        boolean holidayUrlChanged = HolidaySyncManager.saveSubscription(prefs, targetUrl);
-
-        boolean languageChanged = !settings.language.equals(previousLang);
-        if (languageChanged) {
-            LocalizationManager.setLanguage(context, settings.language);
-        }
-
         return new ImportResult(
-                document.alarms.size(), merged.size(), languageChanged, holidayUrlChanged);
+                document.alarms.size(),
+                merged.size(),
+                mergeResult.ringtoneFallbackCount,
+                languageChanged,
+                holidayUrlChanged);
     }
 
     static boolean isRingtoneAvailable(Context context, String uriString) {
@@ -256,7 +286,9 @@ final class AlarmBackupStorage {
                 powerDismiss,
                 deleteExpired,
                 holidayUrl,
-                presets);
+                presets,
+                HolidaySyncManager.getCachedHolidays(context),
+                HolidaySyncManager.getCachedWorkdays(context));
     }
 
     private static NapPreset readPreset(

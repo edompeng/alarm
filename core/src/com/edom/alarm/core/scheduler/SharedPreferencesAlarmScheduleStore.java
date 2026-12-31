@@ -103,16 +103,29 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
      * Used by manual JSON backup import.
      */
     public void replaceAll(List<StoredAlarm> alarms) {
+        replaceAllAtomically(alarms, null);
+    }
+
+    /**
+     * Replaces all persisted alarms, clears pending missed-alarm outcomes, and applies optional
+     * preference edits in a single atomic {@link SharedPreferences.Editor#commit()} transaction.
+     */
+    public void replaceAllAtomically(
+            List<StoredAlarm> alarms,
+            java.util.function.Consumer<SharedPreferences.Editor> additionalEdits) {
         Objects.requireNonNull(alarms, "alarms");
         synchronized (PREFERENCES_LOCK) {
             JSONArray encoded = new JSONArray();
             for (StoredAlarm alarm : alarms) {
                 encoded.put(encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null));
             }
-            if (!preferences.edit()
+            SharedPreferences.Editor editor = preferences.edit()
                     .putString(ALARMS_KEY, encoded.toString())
-                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
-                    .commit()) {
+                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY);
+            if (additionalEdits != null) {
+                additionalEdits.accept(editor);
+            }
+            if (!editor.commit()) {
                 throw new IllegalStateException("Unable to durably write restored alarm state");
             }
         }
