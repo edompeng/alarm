@@ -125,7 +125,8 @@ public final class AlarmScheduleReconciler {
                 || reason == ReconcileReason.TIME_CHANGED
                 || (alarm.repeatMode == 2 && (reason == ReconcileReason.HOLIDAY_RULES_CHANGED
                         || reason == ReconcileReason.PACKAGE_REPLACED
-                        || reason == ReconcileReason.APP_LAUNCH));
+                        || reason == ReconcileReason.APP_LAUNCH
+                        || reason == ReconcileReason.BACKUP_RESTORED));
     }
 
     private StoredAlarm applyExpiredPolicy(StoredAlarm alarm, long nowMs) {
