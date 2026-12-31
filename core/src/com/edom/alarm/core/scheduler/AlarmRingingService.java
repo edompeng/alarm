@@ -12,6 +12,8 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
@@ -50,12 +52,14 @@ public final class AlarmRingingService extends Service {
 
     private PowerManager.WakeLock wakeLock;
     private MediaPlayer mediaPlayer;
+    private AudioFocusRequest audioFocusRequest;
     private Vibrator vibrator;
     private BroadcastReceiver powerButtonReceiver;
     private final android.os.Handler mainHandler = new android.os.Handler();
     private Runnable timeoutAction;
     private long activeAlarmId = -1L;
     private String activeOccurrenceId = "";
+    private long activeTriggerAtMs;
     private long activeSessionToken;
     private boolean audioFallbackAttempted;
     private final Runnable checkClaim = () -> {
@@ -141,6 +145,7 @@ public final class AlarmRingingService extends Service {
 
         long trigger = intent.getLongExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS,
                 System.currentTimeMillis());
+        activeTriggerAtMs = trigger;
         try {
             ensureChannel(this);
             Notification notification = buildNotification(
@@ -189,6 +194,13 @@ public final class AlarmRingingService extends Service {
 
     static Notification buildNotification(Context context, String channelId,
             StoredAlarm alarm, String occurrence, long trigger, PendingIntent onFallbackDismiss) {
+        return buildNotification(context, channelId, alarm, occurrence, trigger,
+                onFallbackDismiss, false);
+    }
+
+    static Notification buildNotification(Context context, String channelId,
+            StoredAlarm alarm, String occurrence, long trigger, PendingIntent onFallbackDismiss,
+            boolean audioFailed) {
         Context localized = LocalizationManager.wrapContext(context);
         Intent presentation = new Intent(context, RingingActivity.class)
                 .setAction(ACTION_START)
@@ -202,12 +214,21 @@ public final class AlarmRingingService extends Service {
                 AlarmDeliveryPolicy.deterministicRequestCode(alarm.id), presentation,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
+        String contentText;
+        if (audioFailed) {
+            String fallbackCue = localized.getString(R.string.alarm_audio_fallback_hint);
+            contentText = alarm.label.isEmpty()
+                    ? fallbackCue : alarm.label + " · " + fallbackCue;
+        } else {
+            contentText = alarm.label.isEmpty()
+                    ? localized.getString(R.string.alarm_ringing) : alarm.label;
+        }
+
         Notification.Builder builder = new Notification.Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle(localized.getString(R.string.alarm_at_time,
                         RingCountdownFormatter.time(localized, trigger)))
-                .setContentText(alarm.label.isEmpty()
-                        ? localized.getString(R.string.alarm_ringing) : alarm.label)
+                .setContentText(contentText)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setPriority(Notification.PRIORITY_MAX)
@@ -275,12 +296,54 @@ public final class AlarmRingingService extends Service {
         }
     }
 
+    private static AudioAttributes alarmAudioAttributes() {
+        return new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+    }
+
+    private void requestAudioFocus() {
+        abandonAudioFocus();
+        AudioManager manager = getSystemService(AudioManager.class);
+        if (manager == null) {
+            return;
+        }
+        AudioFocusRequest request = new AudioFocusRequest.Builder(
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                .setAudioAttributes(alarmAudioAttributes())
+                .setAcceptsDelayedFocusGain(false)
+                .build();
+        int result = manager.requestAudioFocus(request);
+        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            audioFocusRequest = request;
+        } else {
+            Log.w(TAG, "Audio focus not granted (" + result + "); continuing alarm playback");
+        }
+    }
+
+    private void abandonAudioFocus() {
+        if (audioFocusRequest == null) {
+            return;
+        }
+        AudioManager manager = getSystemService(AudioManager.class);
+        if (manager != null) {
+            try {
+                manager.abandonAudioFocusRequest(audioFocusRequest);
+            } catch (RuntimeException ignored) {
+                // Best-effort cleanup during teardown.
+            }
+        }
+        audioFocusRequest = null;
+    }
+
     private void startAudio(String ringtoneUri) {
         audioFallbackAttempted = false;
+        requestAudioFocus();
         Uri primary = ringtoneUri == null || ringtoneUri.isEmpty()
                 ? Settings.System.DEFAULT_ALARM_ALERT_URI : Uri.parse(ringtoneUri);
         if (!prepareAudio(primary) && !tryDefaultAudio(primary)) {
-            Log.e(TAG, "Unable to play any alarm sound for the active occurrence");
+            handleAudioFailure();
         }
     }
 
@@ -300,24 +363,32 @@ public final class AlarmRingingService extends Service {
         }
         try {
             mediaPlayer = new MediaPlayer();
-            mediaPlayer.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
+            mediaPlayer.setAudioAttributes(alarmAudioAttributes());
             mediaPlayer.setDataSource(this, uri);
             mediaPlayer.setLooping(true);
             mediaPlayer.setOnPreparedListener(player -> {
-                if (player == mediaPlayer) {
+                if (player != mediaPlayer || activeAlarmId < 0L) {
+                    return;
+                }
+                try {
                     player.start();
+                } catch (IllegalStateException failure) {
+                    Log.e(TAG, "Unable to start prepared alarm audio", failure);
+                    releasePlayer();
+                    if (!tryDefaultAudio(uri)) {
+                        handleAudioFailure();
+                    }
                 }
             });
             mediaPlayer.setOnErrorListener((player, what, extra) -> {
-                if (player != mediaPlayer) {
+                if (player != mediaPlayer || activeAlarmId < 0L) {
                     return true;
                 }
                 Log.e(TAG, "MediaPlayer error " + what + "/" + extra);
                 releasePlayer();
-                tryDefaultAudio(uri);
+                if (!tryDefaultAudio(uri)) {
+                    handleAudioFailure();
+                }
                 return true;
             });
             mediaPlayer.prepareAsync();
@@ -326,6 +397,29 @@ public final class AlarmRingingService extends Service {
             Log.e(TAG, "Unable to prepare alarm audio: " + failure.getClass().getSimpleName());
             releasePlayer();
             return false;
+        }
+    }
+
+    private void handleAudioFailure() {
+        if (activeAlarmId < 0L) {
+            return;
+        }
+        Log.e(TAG, "Unable to play any alarm sound for the active occurrence");
+        if (vibrator == null) {
+            startVibration();
+        }
+        AlarmApplication application = AlarmApplication.from(this);
+        application.audioGate().markAudioFailed(activeAlarmId, activeOccurrenceId);
+        StoredAlarm current = application.alarmStore().findById(activeAlarmId);
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (current != null && manager != null) {
+            try {
+                Notification updated = buildNotification(this, CHANNEL_ID, current,
+                        activeOccurrenceId, activeTriggerAtMs, null, true);
+                manager.notify(AlarmDeliveryPolicy.deterministicRequestCode(activeAlarmId), updated);
+            } catch (RuntimeException failure) {
+                Log.w(TAG, "Unable to update notification with audio fallback cue", failure);
+            }
         }
     }
 
@@ -341,8 +435,12 @@ public final class AlarmRingingService extends Service {
     }
 
     private void startVibration() {
-        vibrator = getSystemService(Vibrator.class);
-        if (vibrator != null && vibrator.hasVibrator()) {
+        if (vibrator != null) {
+            return;
+        }
+        Vibrator candidate = getSystemService(Vibrator.class);
+        if (candidate != null && candidate.hasVibrator()) {
+            vibrator = candidate;
             vibrator.vibrate(VibrationEffect.createWaveform(VIBRATION_PATTERN, 0));
         }
     }
@@ -478,6 +576,7 @@ public final class AlarmRingingService extends Service {
             mediaPlayer.release();
             mediaPlayer = null;
         }
+        abandonAudioFocus();
         if (vibrator != null) {
             vibrator.cancel();
             vibrator = null;
@@ -489,6 +588,7 @@ public final class AlarmRingingService extends Service {
         AlarmApplication.from(this).audioGate().end(activeAlarmId, activeOccurrenceId);
         activeAlarmId = -1L;
         activeOccurrenceId = "";
+        activeTriggerAtMs = 0L;
         activeSessionToken++;
     }
 

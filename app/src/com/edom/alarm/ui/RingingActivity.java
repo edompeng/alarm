@@ -27,6 +27,7 @@ public final class RingingActivity extends Activity {
     private boolean canSnooze;
     private boolean commandPending;
     private RingingSwipeBar swipeBar;
+    private final Runnable audioStateChanged = this::renderAlarmDetails;
     private final SharedPreferences.OnSharedPreferenceChangeListener alarmChanges = (prefs, key) -> {
         if (SharedPreferencesAlarmScheduleStore.ALARMS_KEY.equals(key)) {
             // A failed registration may restore the original claim in the same event.
@@ -126,11 +127,12 @@ public final class RingingActivity extends Activity {
         super.onStart();
         getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
                 .registerOnSharedPreferenceChangeListener(alarmChanges);
-        renderAlarmDetails();
+        AlarmApplication.from(this).audioGate().observe(audioStateChanged);
     }
 
     @Override
     protected void onStop() {
+        AlarmApplication.from(this).audioGate().remove(audioStateChanged);
         getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
                 .unregisterOnSharedPreferenceChangeListener(alarmChanges);
         super.onStop();
@@ -193,8 +195,15 @@ public final class RingingActivity extends Activity {
         }
         ((TextView) findViewById(R.id.tv_ring_swipe_hint)).setText(
                 canSnooze ? R.string.ring_swipe_hint_both : R.string.ring_swipe_hint_dismiss_only);
-        String hint = canSnooze ? getString(R.string.volume_snooze)
+        String hint = "";
+        if (AlarmApplication.from(this).audioGate().isAudioFailed(alarmId, occurrenceId)) {
+            hint = getString(R.string.alarm_audio_fallback_hint);
+        }
+        String snoozeHint = canSnooze ? getString(R.string.volume_snooze)
                 : policy.limit > 0 ? getString(R.string.snooze_exhausted) : "";
+        if (!snoozeHint.isEmpty()) {
+            hint += (hint.isEmpty() ? "" : "\n") + snoozeHint;
+        }
         if (getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
                 .getBoolean(SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
             hint += (hint.isEmpty() ? "" : "\n") + getString(R.string.dismiss_power_hint);
@@ -206,6 +215,7 @@ public final class RingingActivity extends Activity {
         commandPending = pending;
         if (swipeBar != null) {
             swipeBar.setLocked(pending);
+            swipeBar.setAlpha(pending ? 0.5f : 1.0f);
             if (!pending) {
                 swipeBar.resetPosition();
             }

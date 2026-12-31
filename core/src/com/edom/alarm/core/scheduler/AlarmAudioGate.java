@@ -14,11 +14,13 @@ public final class AlarmAudioGate {
         public final long alarmId;
         public final String occurrenceId;
         public final long triggerAtMs;
+        public final boolean audioFailed;
 
-        Ring(long alarmId, String occurrenceId, long triggerAtMs) {
+        Ring(long alarmId, String occurrenceId, long triggerAtMs, boolean audioFailed) {
             this.alarmId = alarmId;
             this.occurrenceId = occurrenceId;
             this.triggerAtMs = triggerAtMs;
+            this.audioFailed = audioFailed;
         }
     }
 
@@ -32,6 +34,14 @@ public final class AlarmAudioGate {
         return current != null;
     }
 
+    public boolean isAudioFailed() {
+        return current != null && current.audioFailed;
+    }
+
+    public boolean isAudioFailed(long alarmId, String occurrenceId) {
+        return matches(alarmId, occurrenceId) && current.audioFailed;
+    }
+
     public void observe(Runnable listener) {
         listeners.add(listener);
         listener.run();
@@ -43,7 +53,13 @@ public final class AlarmAudioGate {
 
     void begin(long alarmId, String occurrenceId, long triggerAtMs) {
         if (matches(alarmId, occurrenceId)) return;
-        current = new Ring(alarmId, occurrenceId, triggerAtMs);
+        current = new Ring(alarmId, occurrenceId, triggerAtMs, false);
+        interruptPreviews();
+    }
+
+    void markAudioFailed(long alarmId, String occurrenceId) {
+        if (!matches(alarmId, occurrenceId) || current.audioFailed) return;
+        current = new Ring(current.alarmId, current.occurrenceId, current.triggerAtMs, true);
         interruptPreviews();
     }
 
