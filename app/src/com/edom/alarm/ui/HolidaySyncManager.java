@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -82,7 +83,7 @@ public class HolidaySyncManager {
         }
 
         final Context appContext = context.getApplicationContext();
-        String originalUrl = getSyncUrl(appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
+        String originalUrl = getSyncUrl(DirectBootStorage.alarmPreferences(appContext));
         EXECUTOR.execute(() -> {
             try {
                 SyncResult result = executeFetchAndParse(urlString);
@@ -102,7 +103,7 @@ public class HolidaySyncManager {
                 }
             } catch (Exception e) {
                 // Record failure status
-                SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                SharedPreferences prefs = DirectBootStorage.alarmPreferences(appContext);
                 prefs.edit().putBoolean(KEY_LAST_SYNC_STATUS, false).apply();
 
                 if (callback != null) {
@@ -129,7 +130,7 @@ public class HolidaySyncManager {
     public static void checkAndSyncAuto(
             Context context, OnHolidayRulesUpdatedListener rulesUpdatedListener) {
         final Context appContext = context.getApplicationContext();
-        SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(appContext);
 
         long lastSyncTime = prefs.getLong(KEY_LAST_SYNC_TIME, 0);
         boolean lastSyncStatus = prefs.getBoolean(KEY_LAST_SYNC_STATUS, false);
@@ -199,6 +200,11 @@ public class HolidaySyncManager {
         return rules(context).workdays;
     }
 
+    /** Clears the in-memory holiday rules cache so the next read reloads from storage. */
+    public static synchronized void invalidateCache() {
+        cached = null;
+    }
+
     static HolidayRules rules(Context context) {
         HolidayRules current = cached;
         return current != null ? current : loadRules(context);
@@ -208,7 +214,7 @@ public class HolidaySyncManager {
         if (cached != null) {
             return cached;
         }
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         HolidayRules existing = new HolidayRules(
                 prefs.getStringSet(KEY_CACHED_HOLIDAYS, Collections.emptySet()),
                 prefs.getStringSet(KEY_CACHED_WORKDAYS, Collections.emptySet()));
@@ -395,7 +401,7 @@ public class HolidaySyncManager {
 
     private static synchronized boolean persistSyncResult(Context context, SyncResult result,
             String originalUrl, String requestUrl) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         if (!HolidayRules.acceptsResponse(originalUrl, requestUrl, getSyncUrl(prefs))) {
             return false;
         }

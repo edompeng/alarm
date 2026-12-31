@@ -16,6 +16,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 
 /**
@@ -77,7 +78,7 @@ public class SettingsDialog extends AlarmDialog {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.dialog_settings);
 
-        SharedPreferences prefs = mActivity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(mActivity);
 
         // 1. Language
         RadioGroup rgLanguage = findViewById(R.id.rg_language);

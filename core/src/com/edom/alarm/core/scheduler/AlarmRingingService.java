@@ -75,7 +75,7 @@ public final class AlarmRingingService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+        DirectBootStorage.alarmPreferences(this)
                 .registerOnSharedPreferenceChangeListener(alarmChanges);
     }
 
@@ -175,7 +175,7 @@ public final class AlarmRingingService extends Service {
 
     @Override
     public void onDestroy() {
-        getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+        DirectBootStorage.alarmPreferences(this)
                 .unregisterOnSharedPreferenceChangeListener(alarmChanges);
         mainHandler.removeCallbacks(checkClaim);
         releaseResources();
@@ -498,8 +498,7 @@ public final class AlarmRingingService extends Service {
      * screen-off broadcast is the only reliable signal available to a normal app.
      */
     private void registerPowerButtonDismiss() {
-        SharedPreferences preferences = getSharedPreferences(
-                SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, Context.MODE_PRIVATE);
+        SharedPreferences preferences = DirectBootStorage.alarmPreferences(this);
         if (!preferences.getBoolean(
                 SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
             return;

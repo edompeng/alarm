@@ -103,8 +103,7 @@ public final class AlarmSystemScheduler implements AlarmRegistrationGateway {
         if (alarmManager == null) {
             return;
         }
-        SharedPreferences preferences = context.getSharedPreferences(
-                "smart_alarm_prefs", Context.MODE_PRIVATE);
+        SharedPreferences preferences = DirectBootStorage.alarmPreferences(context);
         if (alarm.isSnoozed() || !preferences.getBoolean("advance_notif_enabled", true)) {
             cancelAdvanceNotification(alarm.id);
             return;

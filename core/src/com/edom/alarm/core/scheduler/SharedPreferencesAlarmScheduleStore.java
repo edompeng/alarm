@@ -44,8 +44,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     private final SharedPreferences preferences;
 
     public SharedPreferencesAlarmScheduleStore(Context context) {
-        this(Objects.requireNonNull(context, "context")
-                .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE));
+        this(DirectBootStorage.alarmPreferences(Objects.requireNonNull(context, "context")));
     }
 
     /** Injection constructor for Android integration tests and alternate Context owners. */
@@ -374,7 +373,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     }
 
     public static SnoozePolicy snoozePolicy(Context context, StoredAlarm alarm) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         try {
             JSONObject source = alarm == null || alarm.sourceJson.isEmpty()
                     ? new JSONObject() : new JSONObject(alarm.sourceJson);

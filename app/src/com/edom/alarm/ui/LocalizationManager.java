@@ -8,6 +8,7 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.os.Build;
 import android.os.LocaleList;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 
 import java.util.Locale;
 
@@ -25,12 +26,12 @@ public class LocalizationManager {
     public static final String LANG_EN = "en";
 
     public static String getLanguage(Context context) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         return prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM);
     }
 
     public static void setLanguage(Context context, String langCode) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         prefs.edit().putString(KEY_APP_LANGUAGE, langCode).apply();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

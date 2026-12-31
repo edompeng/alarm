@@ -23,6 +23,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmDeliveryPolicy;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -151,8 +152,7 @@ public final class AlarmProtectionPresenter {
                     && !capabilities.notificationsAvailable
                     && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                             != PackageManager.PERMISSION_GRANTED) {
-                SharedPreferences prefs = activity.getSharedPreferences(
-                        SettingsDialog.PREFS_NAME, Activity.MODE_PRIVATE);
+                SharedPreferences prefs = DirectBootStorage.alarmPreferences(activity);
                 // After a permanent denial Android suppresses requestPermissions().
                 // An explicit tap must still offer a way into notification settings.
                 if (!prefs.getBoolean(NOTIFICATIONS_REQUESTED, false)
