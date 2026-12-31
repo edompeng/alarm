@@ -9,8 +9,10 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -23,6 +25,10 @@ public final class AlarmScheduleReconciler {
     private final LongSupplier clock;
     private final Supplier<ZoneId> zoneSupplier;
     private final Predicate<StoredAlarm> deleteExpiredAlarms;
+    private final Object stateLock = new Object();
+    private final Set<Long> lastFailedAlarmIds = new HashSet<>();
+    private Boolean lastExactAlarmAvailable;
+    private boolean lastPassIncomplete;
 
     public AlarmScheduleReconciler(
             AlarmScheduleStore store,
@@ -60,19 +66,33 @@ public final class AlarmScheduleReconciler {
         try {
             alarms = store.loadAll();
         } catch (RuntimeException failure) {
+            synchronized (stateLock) {
+                lastPassIncomplete = true;
+            }
             return new ReconcileReport(reason, false, entries, failedAlarmIds, nowMs);
+        }
+
+        Set<Long> previouslyFailed;
+        Boolean previousExactAvailable;
+        boolean previousIncomplete;
+        synchronized (stateLock) {
+            previouslyFailed = new HashSet<>(lastFailedAlarmIds);
+            previousExactAvailable = lastExactAlarmAvailable;
+            previousIncomplete = lastPassIncomplete;
         }
 
         List<MissedAlarmOutcome> stagedOutcomes = new ArrayList<>();
         List<StoredAlarm> stagedUpserts = new ArrayList<>();
         List<Long> stagedDeletes = new ArrayList<>();
         List<PlannedAction> plannedActions = new ArrayList<>();
+        boolean hasEnabled = false;
 
         // Phase 1: compute per-alarm decisions, stage store mutations, and plan gateway actions.
         for (StoredAlarm original : alarms) {
             if (!original.enabled) {
                 continue;
             }
+            hasEnabled = true;
             try {
                 AlarmPlan plan = planAlarm(original, reason, nowMs);
                 if (plan.stagedOutcome != null) {
@@ -95,44 +115,213 @@ public final class AlarmScheduleReconciler {
             try {
                 store.applyBatch(stagedOutcomes, stagedUpserts, stagedDeletes);
             } catch (RuntimeException failure) {
+                synchronized (stateLock) {
+                    lastPassIncomplete = true;
+                }
                 return new ReconcileReport(reason, false, entries, failedAlarmIds, nowMs);
             }
         }
 
+        Boolean evaluatedExact = hasEnabled ? registrationGateway.canScheduleExactAlarms() : null;
+        boolean exactAlarmAvailable = evaluatedExact != null && evaluatedExact;
+        boolean exactCapabilityChanged = evaluatedExact != null
+                && previousExactAvailable != null
+                && previousExactAvailable.booleanValue() != exactAlarmAvailable;
+        boolean allowSkipUnchanged = reason == ReconcileReason.APP_RESUME
+                && !previousIncomplete
+                && !exactCapabilityChanged;
+
         // Phase 3: execute planned gateway cancellations and schedules against committed state.
         for (PlannedAction action : plannedActions) {
-            if (action.kind == ActionKind.PRE_COMMIT_FAILURE) {
-                entries.add(action.failedEntry);
-                failedAlarmIds.add(action.original.id);
-                continue;
-            }
-            try {
-                if (action.kind == ActionKind.CANCEL_ONLY) {
-                    registrationGateway.cancel(action.original.id);
-                    registrationGateway.cancelAdvanceNotification(action.original.id);
-                    if (action.failedEntry != null) {
-                        entries.add(action.failedEntry);
-                        failedAlarmIds.add(action.original.id);
-                    }
-                } else {
-                    if (action.cancelAdvanceFirst) {
-                        registrationGateway.cancelAdvanceNotification(action.alarmToSchedule.id);
-                    }
-                    Registration result = registrationGateway.schedule(action.alarmToSchedule);
-                    entries.add(result);
-                    if (result.isRegistered()) {
-                        registrationGateway.scheduleAdvanceNotification(
-                                action.alarmToSchedule, action.alarmToSchedule.nextTriggerAtMs);
-                    } else {
-                        failedAlarmIds.add(action.alarmToSchedule.id);
-                    }
-                }
-            } catch (RuntimeException failure) {
-                entries.add(failedRegistration(action.original, failure.getMessage()));
-                failedAlarmIds.add(action.original.id);
+            executePlannedAction(
+                    action,
+                    nowMs,
+                    exactAlarmAvailable,
+                    allowSkipUnchanged && !previouslyFailed.contains(action.original.id),
+                    entries,
+                    failedAlarmIds);
+        }
+
+        synchronized (stateLock) {
+            lastFailedAlarmIds.clear();
+            lastFailedAlarmIds.addAll(failedAlarmIds);
+            lastPassIncomplete = false;
+            if (evaluatedExact != null) {
+                lastExactAlarmAvailable = evaluatedExact;
             }
         }
         return new ReconcileReport(reason, true, entries, failedAlarmIds, nowMs);
+    }
+
+    /**
+     * Reconciles a single alarm (created, edited, toggled, or deleted) without issuing
+     * AlarmManager gateway calls for other unchanged enabled alarms.
+     */
+    public ReconcileReport reconcileAlarm(long alarmId) {
+        long nowMs = clock.getAsLong();
+        List<Registration> entries = new ArrayList<>();
+        List<Long> failedAlarmIds = new ArrayList<>();
+        List<StoredAlarm> alarms;
+        try {
+            alarms = store.loadAll();
+        } catch (RuntimeException failure) {
+            return new ReconcileReport(ReconcileReason.APP_RESUME, false, entries, failedAlarmIds, nowMs);
+        }
+
+        Set<Long> previouslyFailed;
+        synchronized (stateLock) {
+            previouslyFailed = new HashSet<>(lastFailedAlarmIds);
+        }
+
+        boolean hasEnabled = false;
+        StoredAlarm target = null;
+        for (StoredAlarm alarm : alarms) {
+            if (alarm.enabled) {
+                hasEnabled = true;
+            }
+            if (alarm.id == alarmId) {
+                target = alarm;
+            }
+        }
+
+        PlannedAction targetAction = null;
+        if (target != null && target.enabled) {
+            List<MissedAlarmOutcome> stagedOutcomes = new ArrayList<>();
+            List<StoredAlarm> stagedUpserts = new ArrayList<>();
+            List<Long> stagedDeletes = new ArrayList<>();
+            try {
+                AlarmPlan plan = planAlarm(target, ReconcileReason.APP_RESUME, nowMs);
+                if (plan.stagedOutcome != null) {
+                    stagedOutcomes.add(plan.stagedOutcome);
+                }
+                if (plan.stagedDeleteId != null) {
+                    stagedDeletes.add(plan.stagedDeleteId);
+                } else if (plan.stagedUpsert != null) {
+                    stagedUpserts.add(plan.stagedUpsert);
+                }
+                targetAction = plan.action;
+            } catch (RuntimeException failure) {
+                targetAction = PlannedAction.failed(
+                        target, failedRegistration(target, failure.getMessage()));
+            }
+            if (!stagedOutcomes.isEmpty() || !stagedUpserts.isEmpty() || !stagedDeletes.isEmpty()) {
+                try {
+                    store.applyBatch(stagedOutcomes, stagedUpserts, stagedDeletes);
+                } catch (RuntimeException failure) {
+                    return new ReconcileReport(
+                            ReconcileReason.APP_RESUME, false, entries, failedAlarmIds, nowMs);
+                }
+            }
+        }
+
+        Boolean evaluatedExact = hasEnabled ? registrationGateway.canScheduleExactAlarms() : null;
+        boolean exactAlarmAvailable = evaluatedExact != null && evaluatedExact;
+
+        if (target == null || !target.enabled) {
+            registrationGateway.cancel(alarmId);
+            registrationGateway.cancelAdvanceNotification(alarmId);
+        }
+
+        boolean targetFailed = false;
+        for (StoredAlarm original : alarms) {
+            if (!original.enabled) {
+                continue;
+            }
+            if (original.id == alarmId && targetAction != null) {
+                int failuresBefore = failedAlarmIds.size();
+                executePlannedAction(
+                        targetAction,
+                        nowMs,
+                        exactAlarmAvailable,
+                        false,
+                        entries,
+                        failedAlarmIds);
+                targetFailed = failedAlarmIds.size() > failuresBefore;
+            } else if (previouslyFailed.contains(original.id)) {
+                entries.add(failedRegistration(original, "Registration failed"));
+                failedAlarmIds.add(original.id);
+            } else if (original.nextTriggerAtMs > nowMs && !original.occurrenceId.isEmpty()) {
+                entries.add(unchangedRegistration(original, exactAlarmAvailable, nowMs));
+            }
+        }
+
+        synchronized (stateLock) {
+            if (targetFailed) {
+                lastFailedAlarmIds.add(alarmId);
+            } else {
+                lastFailedAlarmIds.remove(alarmId);
+            }
+            if (evaluatedExact != null && lastExactAlarmAvailable == null) {
+                lastExactAlarmAvailable = evaluatedExact;
+            }
+        }
+        return new ReconcileReport(ReconcileReason.APP_RESUME, true, entries, failedAlarmIds, nowMs);
+    }
+
+    /** Reschedules only advance notifications without re-registering main alarm triggers. */
+    public void rescheduleAdvanceNotifications() {
+        long nowMs = clock.getAsLong();
+        List<StoredAlarm> alarms;
+        try {
+            alarms = store.loadAll();
+        } catch (RuntimeException failure) {
+            return;
+        }
+        for (StoredAlarm alarm : alarms) {
+            if (alarm.enabled && alarm.nextTriggerAtMs > nowMs && !alarm.occurrenceId.isEmpty()) {
+                registrationGateway.scheduleAdvanceNotification(alarm, alarm.nextTriggerAtMs);
+            } else {
+                registrationGateway.cancelAdvanceNotification(alarm.id);
+            }
+        }
+    }
+
+    private void executePlannedAction(
+            PlannedAction action,
+            long nowMs,
+            boolean exactAlarmAvailable,
+            boolean canSkipIfUnchanged,
+            List<Registration> entries,
+            List<Long> failedAlarmIds) {
+        if (action.kind == ActionKind.PRE_COMMIT_FAILURE) {
+            entries.add(action.failedEntry);
+            failedAlarmIds.add(action.original.id);
+            return;
+        }
+        try {
+            if (action.kind == ActionKind.CANCEL_ONLY) {
+                registrationGateway.cancel(action.original.id);
+                registrationGateway.cancelAdvanceNotification(action.original.id);
+                if (action.failedEntry != null) {
+                    entries.add(action.failedEntry);
+                    failedAlarmIds.add(action.original.id);
+                }
+            } else {
+                if (canSkipIfUnchanged
+                        && !action.changed
+                        && action.alarmToSchedule.nextTriggerAtMs > nowMs
+                        && !action.alarmToSchedule.occurrenceId.isEmpty()) {
+                    entries.add(unchangedRegistration(
+                            action.alarmToSchedule, exactAlarmAvailable, nowMs));
+                    return;
+                }
+                if (action.cancelAdvanceFirst) {
+                    registrationGateway.cancelAdvanceNotification(action.alarmToSchedule.id);
+                }
+                Registration result = registrationGateway.schedule(
+                        action.alarmToSchedule, exactAlarmAvailable);
+                entries.add(result);
+                if (result.isRegistered()) {
+                    registrationGateway.scheduleAdvanceNotification(
+                            action.alarmToSchedule, action.alarmToSchedule.nextTriggerAtMs);
+                } else {
+                    failedAlarmIds.add(action.alarmToSchedule.id);
+                }
+            }
+        } catch (RuntimeException failure) {
+            entries.add(failedRegistration(action.original, failure.getMessage()));
+            failedAlarmIds.add(action.original.id);
+        }
     }
 
     private AlarmPlan planAlarm(StoredAlarm original, ReconcileReason reason, long nowMs) {
@@ -140,11 +329,13 @@ public final class AlarmScheduleReconciler {
         StoredAlarm stagedUpsert = null;
         Long stagedDeleteId = null;
         boolean cancelAdvanceFirst = false;
+        boolean changed = false;
 
         StoredAlarm alarm = original;
         AlarmDeliveryPolicy.ExpirationDecision expiration =
                 AlarmDeliveryPolicy.expireOccurrence(original, nowMs);
         if (expiration.action != AlarmDeliveryPolicy.ExpirationAction.NONE) {
+            changed = true;
             stagedOutcome = MissedAlarmOutcome.create(original, expiration.missedState, nowMs);
             if (expiration.action == AlarmDeliveryPolicy.ExpirationAction.DELETE) {
                 stagedDeleteId = original.id;
@@ -213,6 +404,7 @@ public final class AlarmScheduleReconciler {
                         .withClaimedOccurrence(alarm.lastClaimedOccurrenceId);
                 stagedUpsert = alarm;
                 cancelAdvanceFirst = true;
+                changed = true;
             }
         }
 
@@ -220,7 +412,7 @@ public final class AlarmScheduleReconciler {
                 stagedOutcome,
                 stagedUpsert,
                 stagedDeleteId,
-                PlannedAction.schedule(original, alarm, cancelAdvanceFirst));
+                PlannedAction.schedule(original, alarm, cancelAdvanceFirst, changed));
     }
 
     private boolean needsCalendarRefresh(StoredAlarm alarm, ReconcileReason reason) {
@@ -247,6 +439,7 @@ public final class AlarmScheduleReconciler {
         final StoredAlarm original;
         final StoredAlarm alarmToSchedule;
         final boolean cancelAdvanceFirst;
+        final boolean changed;
         final Registration failedEntry;
 
         private PlannedAction(
@@ -254,27 +447,38 @@ public final class AlarmScheduleReconciler {
                 StoredAlarm original,
                 StoredAlarm alarmToSchedule,
                 boolean cancelAdvanceFirst,
+                boolean changed,
                 Registration failedEntry) {
             this.kind = kind;
             this.original = original;
             this.alarmToSchedule = alarmToSchedule;
             this.cancelAdvanceFirst = cancelAdvanceFirst;
+            this.changed = changed;
             this.failedEntry = failedEntry;
         }
 
         static PlannedAction failed(StoredAlarm original, Registration failedEntry) {
             return new PlannedAction(
-                    ActionKind.PRE_COMMIT_FAILURE, original, null, false, failedEntry);
+                    ActionKind.PRE_COMMIT_FAILURE, original, null, false, false, failedEntry);
         }
 
         static PlannedAction cancelOnly(StoredAlarm original, Registration failedEntry) {
-            return new PlannedAction(ActionKind.CANCEL_ONLY, original, null, false, failedEntry);
+            return new PlannedAction(
+                    ActionKind.CANCEL_ONLY, original, null, false, true, failedEntry);
         }
 
         static PlannedAction schedule(
-                StoredAlarm original, StoredAlarm alarmToSchedule, boolean cancelAdvanceFirst) {
+                StoredAlarm original,
+                StoredAlarm alarmToSchedule,
+                boolean cancelAdvanceFirst,
+                boolean changed) {
             return new PlannedAction(
-                    ActionKind.SCHEDULE, original, alarmToSchedule, cancelAdvanceFirst, null);
+                    ActionKind.SCHEDULE,
+                    original,
+                    alarmToSchedule,
+                    cancelAdvanceFirst,
+                    changed,
+                    null);
         }
     }
 
@@ -294,6 +498,23 @@ public final class AlarmScheduleReconciler {
             this.stagedDeleteId = stagedDeleteId;
             this.action = action;
         }
+    }
+
+    private Registration unchangedRegistration(
+            StoredAlarm alarm, boolean exactAlarmAvailable, long nowMs) {
+        AlarmDeliveryPolicy.TriggerDescriptor identity =
+                AlarmDeliveryPolicy.createTriggerDescriptor(alarm.id);
+        RegistrationMode mode = AlarmDeliveryPolicy.chooseRegistrationMode(
+                exactAlarmAvailable, alarm.enabled, alarm.nextTriggerAtMs, nowMs);
+        return new Registration(
+                alarm.id,
+                alarm.occurrenceId,
+                alarm.nextTriggerAtMs,
+                mode,
+                identity.requestCode,
+                identity.action,
+                identity.dataUri,
+                "");
     }
 
     private Registration failedRegistration(StoredAlarm alarm, String message) {

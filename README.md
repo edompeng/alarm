@@ -119,14 +119,14 @@ bash scripts/package_releases.sh
 
 ## 签名和发布
 
-[CI 工作流](.github/workflows/ci.yml) 在推送到 `master` 或 `main`、推送 `v*` 标签和手动触发时构建正式包。拉取请求使用本地测试签名走验证流程，跳过正式凭据恢复、产物上传和发布。只有发布任务有仓库内容写权限。拉取请求推送新提交时会自动取消旧的运行；分支推送、`v*` 标签发布和手动触发不会中途取消正在运行的任务，同一分支的后续推送会在当前发布完成后排队执行（同一并发组最多保留一个运行中和一个排队中的任务）。
+[CI 工作流](.github/workflows/ci.yml) 将测试验证与正式签名隔离为独立任务：`build-android-and-linux` 仅运行 Python、Java、Bazel 测试及本地测试签名打包校验，不读取任何正式签名凭据。推送到 `master` 或 `main`、推送 `v*` 标签或手动触发时，测试通过后由 `sign-and-package-release` 任务在受保护的 `production-release` GitHub Environment 中从源码重新构建并签名正式包，再交由 `publish-release` 发布。拉取请求跳过 `sign-and-package-release` 和 `publish-release`。只有 `publish-release` 具有仓库内容写权限。拉取请求推送新提交时会自动取消旧的运行；分支推送、`v*` 标签发布和手动触发不会中途取消正在运行的任务，同一分支的后续推送会在当前发布完成后排队执行（同一并发组最多保留一个运行中和一个排队中的任务）。
 
 - 版本名由基准标签和东八区构建时间组成，版本代码取构建时的 Unix 秒数。工作流验证包名、版本、签名证书、对齐和校验和。
 - 建议安装 `SmartAlarm-v<版本>-android-universal.apk`。当前没有按 CPU 架构区分的原生库，`arm64-v8a`、`armeabi-v7a`、`x86_64` 三个旧文件名提供相同的签名 APK。每次发布生成 [update.json](https://github.com/edompeng/alarm/releases/latest/download/update.json)，记录包名、版本名、Android 版本代码、通用 APK 字节数和 SHA-256。流水线逐项核对，`SHA256SUMS.txt` 覆盖四个 APK 和更新清单。如果引入原生库，打包脚本会停止并要求调整分包方式。
-- 正式签名依赖现有 GitHub Actions Secrets。缺少任意一项或签名与已发布版本不符时，流水线会在上传前失败。公开证书 SHA-256 记录在 [scripts/release_certificate.sha256](scripts/release_certificate.sha256)，可用 `apksigner verify --print-certs` 对照历史正式包。密钥轮换前应先验证 [Android 签名升级兼容性](https://developer.android.com/studio/publish/app-signing)，避免仅替换摘要。
+- 正式签名依赖配置在 `production-release` GitHub Environment 作用域下的四个 Environment Secrets（而非仓库级 Secrets），该环境应配置部署分支与标签规则，仅允许 `master`、`main` 和 `v*` 标签访问。缺少任意一项或签名与已发布版本不符时，`sign-and-package-release` 会在上传前失败。公开证书 SHA-256 记录在 [scripts/release_certificate.sha256](scripts/release_certificate.sha256)，可用 `apksigner verify --print-certs` 对照历史正式包。密钥轮换前应先验证 [Android 签名升级兼容性](https://developer.android.com/studio/publish/app-signing)，避免仅替换摘要。
 - 本地发行构建通过 `ALARM_RELEASE_KEYSTORE` 指向受保护的 keystore，并使用下表中的别名和口令变量。没有指定文件时脚本会使用或生成 `scripts/release.keystore`，该路径仅供本地调试。不要提交密钥或把口令写入命令行历史。
 
-| GitHub Actions Secret | 内容 |
+| `production-release` Environment Secret | 内容 |
 |---|---|
 | `ALARM_RELEASE_KEYSTORE_BASE64` | 现有发布签名文件的 Base64 文本 |
 | `ALARM_RELEASE_KEY_ALIAS` | 已有私钥的别名 |
