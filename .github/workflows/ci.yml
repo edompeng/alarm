@@ -312,6 +312,8 @@ jobs:
     if: github.event_name != 'pull_request'
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout Code
@@ -352,6 +354,13 @@ jobs:
           EOF
           cat SHA256SUMS.txt >> ../release_notes.md
           echo '```' >> ../release_notes.md
+
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-dist/SmartAlarm-v*.apk
+            release-dist/update.json
 
       - name: Publish Release to GitHub Releases
         uses: softprops/action-gh-release@v2
