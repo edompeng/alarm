@@ -27,19 +27,16 @@
             android:maxLines="3" android:ellipsize="end" android:gravity="center"
             android:textSize="22sp" android:textColor="#FFFFFF" />
         <Space android:layout_width="1dp" android:layout_height="32dp" android:layout_weight="1.5" />
-        <Button
-            android:id="@+id/btn_snooze" style="@style/AlarmButton.Primary"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:minHeight="68dp" android:textSize="20sp" android:textColor="#0A3635"
-            android:backgroundTint="#86E4D2" />
-        <Button
-            android:id="@+id/btn_dismiss" style="@style/AlarmButton.Primary"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:minHeight="68dp" android:layout_marginTop="16dp" android:textSize="20sp"
-            android:text="@string/dismiss_alarm" android:backgroundTint="#2B444B" />
+        <com.edom.alarm.ui.RingingSwipeBar
+            android:id="@+id/ringing_swipe_bar"
+            android:layout_width="match_parent" android:layout_height="68dp" />
+        <TextView
+            android:id="@+id/tv_ring_swipe_hint" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="20dp"
+            android:gravity="center" android:textSize="13sp" android:textColor="#8ABEB7" />
         <TextView
             android:id="@+id/tv_ring_hint" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:layout_marginTop="20dp"
-            android:gravity="center" android:textSize="14sp" android:textColor="#BDD5D4" />
+            android:layout_height="wrap_content" android:layout_marginTop="8dp"
+            android:gravity="center" android:textSize="13sp" android:textColor="#7DA29E" />
     </LinearLayout>
 </ScrollView>

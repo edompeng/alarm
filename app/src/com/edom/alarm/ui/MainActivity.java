@@ -144,13 +144,20 @@ public class MainActivity extends Activity {
         versionEntry.setOnClickListener(v -> AppUpdateActivity.open(this));
 
         findViewById(R.id.btn_settings).setOnClickListener(v -> {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            boolean prevAdvEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
+            int prevAdvMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
             new SettingsDialog(MainActivity.this, languageChanged -> {
                 if (languageChanged) {
                     recreate();
                 } else {
                     loadNapPresets();
                     updateNapButtons();
-                    rescheduleAllAdvanceNotifications();
+                    boolean newAdvEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
+                    int newAdvMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
+                    if (newAdvEnabled != prevAdvEnabled || newAdvMinutes != prevAdvMinutes) {
+                        rescheduleAllAdvanceNotifications();
+                    }
                 }
             }, this::onHolidayRulesUpdated).show();
         });
@@ -432,7 +439,7 @@ public class MainActivity extends Activity {
 
         StoredAlarm nap = napItem.toStoredAlarm().withOccurrence(triggerMs, 1L);
         mAlarmStore.save(nap);
-        if (!confirmRegistration(nap, reconcileAndPresent())) {
+        if (!confirmRegistration(nap, reconcileAlarmAndPresent(nap.id))) {
             return;
         }
         for (int index = 0; index < mAlarms.size(); index++) {
@@ -533,8 +540,7 @@ public class MainActivity extends Activity {
 
     private void removeAlarm(long id) {
         mAlarmStore.delete(id);
-        cancelAlarmInSystem(id);
-        reconcileAndPresent();
+        reconcileAlarmAndPresent(id);
     }
 
     private boolean isCurrent(AlarmListAdapter.AlarmItemModel item) {
@@ -559,10 +565,10 @@ public class MainActivity extends Activity {
         }
         StoredAlarm updated = item.toStoredAlarm();
         mAlarmStore.save(updated);
-        if (!updated.enabled || updated.occurrenceId.isEmpty()) {
+        if (updated.enabled && updated.occurrenceId.isEmpty()) {
             cancelAlarmInSystem(updated.id);
         }
-        return confirmRegistration(updated, reconcileAndPresent());
+        return confirmRegistration(updated, reconcileAlarmAndPresent(updated.id));
     }
 
     private boolean confirmRegistration(StoredAlarm alarm, ReconcileReport report) {
@@ -626,7 +632,7 @@ public class MainActivity extends Activity {
     }
 
     private void rescheduleAllAdvanceNotifications() {
-        reconcileAndPresent();
+        mApplication.reconciler().rescheduleAdvanceNotifications();
     }
 
     private void cancelAlarmInSystem(long id) {
@@ -644,6 +650,13 @@ public class MainActivity extends Activity {
 
     private ReconcileReport reconcileAndPresent() {
         ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_RESUME);
+        loadAlarms();
+        mProtectionPresenter.present(report);
+        return report;
+    }
+
+    private ReconcileReport reconcileAlarmAndPresent(long alarmId) {
+        ReconcileReport report = mApplication.reconciler().reconcileAlarm(alarmId);
         loadAlarms();
         mProtectionPresenter.present(report);
         return report;

@@ -34,7 +34,7 @@ public class SettingsDialog extends AlarmDialog {
     public static final String KEY_ADVANCE_ENABLED = "advance_notif_enabled";
     public static final String KEY_ADVANCE_MINUTES = "advance_notif_minutes";
     public static final String KEY_POWER_DISMISS = "power_button_dismiss_enabled";
-    public static final boolean DEFAULT_POWER_DISMISS = true;
+    public static final boolean DEFAULT_POWER_DISMISS = RingingSwipeGuard.DEFAULT_POWER_DISMISS;
     public static final String KEY_DELETE_EXPIRED_ALARMS = "delete_expired_alarms_enabled";
     public static final boolean DEFAULT_DELETE_EXPIRED_ALARMS = true;
 
