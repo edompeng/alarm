@@ -15,6 +15,7 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.NapPreset;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.NapDuration;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
@@ -58,8 +59,7 @@ final class AlarmBackupStorage {
     }
 
     static String exportJson(Context context, AlarmScheduleStore store) {
-        SharedPreferences prefs = context.getSharedPreferences(
-                SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         BackupSettings settings = readSettings(context, prefs);
         List<StoredAlarm> alarms = store.loadAll();
         BackupDocument document = new BackupDocument(
@@ -115,8 +115,7 @@ final class AlarmBackupStorage {
             AlarmRegistrationGateway gateway,
             BackupDocument document,
             ImportMode mode) {
-        SharedPreferences prefs = context.getSharedPreferences(
-                SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         List<StoredAlarm> existing = store.loadAll();
         String defaultTitle = context.getString(R.string.default_alarm_sound);
         List<StoredAlarm> merged = AlarmBackupCodec.mergeAlarms(

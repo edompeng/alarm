@@ -40,6 +40,11 @@ public final class AlarmBackupAgent extends BackupAgent {
         super.onRestoreFinished();
         Context context = getApplicationContext() != null ? getApplicationContext() : this;
         try {
+            if (context instanceof AlarmApplication) {
+                ((AlarmApplication) context).ensureStorageMigrated();
+            } else {
+                DirectBootStorage.migrateIfNeeded(context);
+            }
             SharedPreferencesAlarmScheduleStore store =
                     new SharedPreferencesAlarmScheduleStore(context);
             store.sanitizeRestoredState();

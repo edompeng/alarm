@@ -17,6 +17,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingingService;
 import com.edom.alarm.core.scheduler.AlarmDeliveryPolicy;
 import com.edom.alarm.core.scheduler.AlarmTriggerReceiver;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 
@@ -125,7 +126,7 @@ public final class RingingActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+        DirectBootStorage.alarmPreferences(this)
                 .registerOnSharedPreferenceChangeListener(alarmChanges);
         AlarmApplication.from(this).audioGate().observe(audioStateChanged);
     }
@@ -133,7 +134,7 @@ public final class RingingActivity extends Activity {
     @Override
     protected void onStop() {
         AlarmApplication.from(this).audioGate().remove(audioStateChanged);
-        getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+        DirectBootStorage.alarmPreferences(this)
                 .unregisterOnSharedPreferenceChangeListener(alarmChanges);
         super.onStop();
     }
@@ -204,7 +205,7 @@ public final class RingingActivity extends Activity {
         if (!snoozeHint.isEmpty()) {
             hint += (hint.isEmpty() ? "" : "\n") + snoozeHint;
         }
-        if (getSharedPreferences(SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, MODE_PRIVATE)
+        if (DirectBootStorage.alarmPreferences(this)
                 .getBoolean(SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
             hint += (hint.isEmpty() ? "" : "\n") + getString(R.string.dismiss_power_hint);
         }

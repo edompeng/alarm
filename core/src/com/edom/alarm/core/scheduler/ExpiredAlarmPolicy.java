@@ -18,8 +18,7 @@ public final class ExpiredAlarmPolicy {
      * kept in the disabled state.
      */
     public static boolean shouldDeleteExpired(Context context) {
-        SharedPreferences preferences = context.getSharedPreferences(
-                SharedPreferencesAlarmScheduleStore.PREFERENCES_NAME, Context.MODE_PRIVATE);
+        SharedPreferences preferences = DirectBootStorage.alarmPreferences(context);
         return preferences.getBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS,
                 SettingsDialog.DEFAULT_DELETE_EXPIRED_ALARMS);
     }

@@ -25,6 +25,7 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
 import com.edom.alarm.core.scheduler.NapDuration;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
@@ -43,7 +44,6 @@ import java.util.List;
  */
 public class MainActivity extends Activity {
 
-    private static final String PREFS_NAME = "smart_alarm_prefs";
     private static final int REQUEST_CODE_EXPORT_BACKUP = 2002;
     private static final int REQUEST_CODE_IMPORT_BACKUP = 2003;
     private ListView mAlarmListView;
@@ -123,10 +123,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        mApplication = AlarmApplication.from(this);
+        mApplication.ensureStorageMigrated();
         LocalizationManager.updateActivityLocale(this);
         setContentView(R.layout.activity_main);
 
-        mApplication = AlarmApplication.from(this);
         mAlarmStore = mApplication.alarmStore();
 
         mActiveAlarm = findViewById(R.id.btn_active_alarm);
@@ -271,7 +272,7 @@ public class MainActivity extends Activity {
     }
 
     private void openSettings(Bundle draft) {
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
         boolean prevAdvEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
         int prevAdvMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
         SettingsDialog dialog = new SettingsDialog(this, languageChanged -> {
@@ -572,7 +573,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         mApplication.audioGate().observe(mRingChanged);
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        DirectBootStorage.alarmPreferences(this)
                 .registerOnSharedPreferenceChangeListener(mAlarmChanges);
         if (mFirstResume) {
             mFirstResume = false;
@@ -587,7 +588,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         mApplication.audioGate().remove(mRingChanged);
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        DirectBootStorage.alarmPreferences(this)
                 .unregisterOnSharedPreferenceChangeListener(mAlarmChanges);
         mCountdownHandler.removeCallbacks(mListRefresh);
         mCountdownHandler.removeCallbacks(mShowMissed);
@@ -621,7 +622,7 @@ public class MainActivity extends Activity {
 
     private void openNapEdit(int slotIndex, int currentVal, String currentUnit, Bundle draft) {
         NapEditDialog dialog = new NapEditDialog(this, slotIndex, currentVal, currentUnit, (idx, newVal, newUnit) -> {
-            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
             SharedPreferences.Editor edit = prefs.edit();
             if (idx == 1) {
                 edit.putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, newVal);
@@ -645,7 +646,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadNapPresets() {
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
         mNapSlot1Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, 15);
         mNapSlot1Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, SettingsDialog.UNIT_MINUTES);
         mNapSlot2Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, 30);

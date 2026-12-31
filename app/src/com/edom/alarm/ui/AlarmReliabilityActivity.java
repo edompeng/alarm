@@ -21,6 +21,7 @@ import com.edom.alarm.core.scheduler.AlarmCapabilityEvaluator;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.CapabilitySnapshot;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryPolicy;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 
 /** Unified alarm delivery readiness checklist and background keep-alive setup screen. */
 public final class AlarmReliabilityActivity extends Activity {
@@ -178,8 +179,7 @@ public final class AlarmReliabilityActivity extends Activity {
                 && !capabilities.notificationsAvailable
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                         != PackageManager.PERMISSION_GRANTED) {
-            SharedPreferences prefs = getSharedPreferences(
-                    SettingsDialog.PREFS_NAME, Activity.MODE_PRIVATE);
+            SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
             // After a permanent denial Android suppresses requestPermissions().
             // An explicit tap must still open system notification settings.
             if (!prefs.getBoolean(NOTIFICATIONS_REQUESTED, false)

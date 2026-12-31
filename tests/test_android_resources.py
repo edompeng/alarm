@@ -131,6 +131,7 @@ class AndroidResourceTest(unittest.TestCase):
         self.assertEqual(backup_rules.tag, "full-backup-content")
         includes = {(n.attrib.get("domain"), n.attrib.get("path")) for n in backup_rules.findall("include")}
         excludes = {(n.attrib.get("domain"), n.attrib.get("path")) for n in backup_rules.findall("exclude")}
+        self.assertIn(("device_sharedpref", "smart_alarm_prefs.xml"), includes)
         self.assertIn(("sharedpref", "smart_alarm_prefs.xml"), includes)
         self.assertIn(("sharedpref", "app_updates.xml"), excludes)
         self.assertIn(("root", "cache"), excludes)
@@ -142,6 +143,7 @@ class AndroidResourceTest(unittest.TestCase):
             self.assertIsNotNone(section, f"Missing {section_name} section")
             sec_includes = {(n.attrib.get("domain"), n.attrib.get("path")) for n in section.findall("include")}
             sec_excludes = {(n.attrib.get("domain"), n.attrib.get("path")) for n in section.findall("exclude")}
+            self.assertIn(("device_sharedpref", "smart_alarm_prefs.xml"), sec_includes)
             self.assertIn(("sharedpref", "smart_alarm_prefs.xml"), sec_includes)
             self.assertIn(("sharedpref", "app_updates.xml"), sec_excludes)
             self.assertIn(("root", "cache"), sec_excludes)
