@@ -32,6 +32,7 @@ public final class AlarmProtectionPresenter {
 
     private static final String NOTIFICATIONS_REQUESTED = "notification_permission_requested";
     private AlertDialog missedDialog;
+    private AlertDialog forceStopDialog;
     private final Activity activity;
     private final View warningContainer;
     private final TextView warningText;
@@ -129,20 +130,35 @@ public final class AlarmProtectionPresenter {
                     ? activity.getString(R.string.default_alarm_label) : outcome.label;
             message.append(activity.getString(resource, label));
         }
-        missedDialog = new AlertDialog.Builder(activity)
+        AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle(R.string.missed_rings_title)
                 .setMessage(message.toString())
-                .setPositiveButton(R.string.confirm, (dialog, which) -> {
+                .setPositiveButton(R.string.confirm, (d, which) -> {
                     for (MissedAlarmOutcome outcome : outcomes) {
                         store.acknowledgeMissedOutcome(outcome.outcomeId);
                     }
                 })
                 .setCancelable(false)
                 .show();
+        missedDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (missedDialog == d) {
+                missedDialog = null;
+            }
+        });
     }
 
     void dispose() {
-        if (missedDialog != null) missedDialog.dismiss();
+        if (missedDialog != null) {
+            AlertDialog dialog = missedDialog;
+            missedDialog = null;
+            dialog.dismiss();
+        }
+        if (forceStopDialog != null) {
+            AlertDialog dialog = forceStopDialog;
+            forceStopDialog = null;
+            dialog.dismiss();
+        }
     }
 
     private void openSettingsOnClick(CapabilitySnapshot capabilities) {
@@ -190,12 +206,26 @@ public final class AlarmProtectionPresenter {
         }
     }
 
-    private void showForceStopGuidance() {
-        new AlertDialog.Builder(activity)
+    void showForceStopGuidance() {
+        if (activity.isFinishing() || activity.isDestroyed()
+                || (forceStopDialog != null && forceStopDialog.isShowing())) {
+            return;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle(R.string.alarm_protection_help)
                 .setMessage(activity.getString(
                         R.string.alarm_force_stop_guidance) + "\n\nAndroid API " + Build.VERSION.SDK_INT)
                 .setPositiveButton(android.R.string.ok, null)
                 .show();
+        forceStopDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (forceStopDialog == d) {
+                forceStopDialog = null;
+            }
+        });
+    }
+
+    boolean isForceStopGuidanceShowing() {
+        return forceStopDialog != null && forceStopDialog.isShowing();
     }
 }
