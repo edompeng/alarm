@@ -183,6 +183,11 @@
     <string name="calendar_ring">将响铃</string>
     <string name="calendar_skip">已跳过</string>
     <string name="calendar_off">不响铃</string>
+    <string name="calendar_status_skipped">已跳过 %1$s</string>
+    <string name="calendar_status_restored">已恢复 %1$s</string>
+    <string name="calendar_status_cleared_one">已清除 1 个跳过日期</string>
+    <string name="calendar_status_cleared_many">已清除 %1$d 个跳过日期</string>
+    <string name="calendar_status_cleared_none">没有可清除的跳过日期</string>
     <string name="ring_in_days_minutes">%1$d 天 %2$d 分钟</string>
     <string name="snooze_duration">稍后提醒间隔</string>
     <string name="snooze_max">最多提醒次数</string>

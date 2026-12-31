@@ -76,6 +76,7 @@ POLICY_SOURCES=(
   "app/src/com/edom/alarm/ui/HolidaySyncState.java"
   "app/src/com/edom/alarm/ui/RingingSwipeGuard.java"
   "app/src/com/edom/alarm/ui/UpdateRelease.java"
+  "app/src/com/edom/alarm/ui/VacationCalendarAccessibilityHelper.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmDeliveryModels.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmScheduleStore.java"
   "core/src/com/edom/alarm/core/scheduler/SynchronizedAlarmScheduleStore.java"
