@@ -116,7 +116,7 @@ fi
 if [ -d "${ANDROID_HOME}/build-tools/34.0.0" ]; then
   BUILD_TOOLS="${ANDROID_HOME}/build-tools/34.0.0"
 elif [ -d "${ANDROID_HOME}/build-tools" ]; then
-  BUILD_TOOLS="$(ls -d "${ANDROID_HOME}/build-tools/"* 2>/dev/null | sort -V | tail -n 1)"
+  BUILD_TOOLS="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
 else
   echo "error: Android build-tools not found under ${ANDROID_HOME}/build-tools" >&2
   exit 1
@@ -208,7 +208,7 @@ sign_apk() {
 if [ -f "${ANDROID_HOME}/platforms/android-34/android.jar" ]; then
   PLATFORM_JAR="${ANDROID_HOME}/platforms/android-34/android.jar"
 elif [ -d "${ANDROID_HOME}/platforms" ]; then
-  PLATFORM_JAR="$(ls -d "${ANDROID_HOME}/platforms/android-"*/android.jar 2>/dev/null | sort -V | tail -n 1)"
+  PLATFORM_JAR="$(find "${ANDROID_HOME}/platforms" -mindepth 2 -maxdepth 2 -path "${ANDROID_HOME}/platforms/android-*/android.jar" -type f 2>/dev/null | sort -V | tail -n 1)"
 else
   echo "error: android.jar not found under ${ANDROID_HOME}/platforms" >&2
   exit 1

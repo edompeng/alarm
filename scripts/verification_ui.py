@@ -28,12 +28,13 @@ def matching_nodes(xml, target, condition=""):
                 continue
         elif widget_id(node) != target:
             continue
-        if condition in ("checked", "unchecked"):
-            if node.get("checked") != ("true" if condition == "checked" else "false"):
-                continue
+        if condition in ("checked", "unchecked") and node.get("checked") != (
+            "true" if condition == "checked" else "false"
+        ):
+            continue
         if condition == "week":
             days = [child.get("text") for child in node if child.get("text")]
-            if days not in (list("日一二三四五六"), "Sun Mon Tue Wed Thu Fri Sat".split()):
+            if days not in (list("日一二三四五六"), ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]):
                 continue
         if condition == "single" and not re.search(r"\b1$", node.get("text", "")):
             continue

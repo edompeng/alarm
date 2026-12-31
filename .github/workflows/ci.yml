@@ -21,6 +21,44 @@ env:
   JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8
 
 jobs:
+  lint:
+    name: Lint (C++, Python, Shell)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Pinned Linters
+        run: |
+          set -euo pipefail
+          python3 -m pip install --no-cache-dir \
+            clang-format==18.1.8 \
+            ruff==0.17.6 \
+            shellcheck-py==0.10.0.1
+
+      - name: Check C++ Formatting (clang-format)
+        run: |
+          set -euo pipefail
+          find app core data tests -type f \( -name '*.cc' -o -name '*.h' \) -print0 \
+            | xargs -0 clang-format --dry-run --Werror --style=file
+
+      - name: Lint Python (ruff)
+        run: |
+          set -euo pipefail
+          ruff check scripts/ tests/
+
+      - name: Lint Shell Scripts (shellcheck)
+        run: |
+          set -euo pipefail
+          shellcheck -x scripts/*.sh
+
   init-version:
     name: Initialize Release Version
     runs-on: ubuntu-latest
@@ -307,7 +345,7 @@ jobs:
 
   publish-release:
     name: Publish Android Release
-    needs: [init-version, sign-and-package-release]
+    needs: [init-version, lint, sign-and-package-release]
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request'
     permissions:
