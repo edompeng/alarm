@@ -25,6 +25,7 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.AutoBackupRestorePolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
 import com.edom.alarm.core.scheduler.NapDuration;
@@ -221,7 +222,7 @@ public class MainActivity extends Activity {
 
         loadNapPresets();
         updateNapButtons();
-        ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_LAUNCH);
+        ReconcileReport report = reconcileForLifecycle(ReconcileReason.APP_LAUNCH);
         loadAlarms();
         mProtectionPresenter.present(report);
         if (savedInstanceState != null && savedInstanceState.containsKey(STATE_ACTIVE_DIALOG)) {
@@ -916,9 +917,20 @@ public class MainActivity extends Activity {
     }
 
     private ReconcileReport reconcileAndPresent() {
-        ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_RESUME);
+        ReconcileReport report = reconcileForLifecycle(ReconcileReason.APP_RESUME);
         loadAlarms();
         mProtectionPresenter.present(report);
+        return report;
+    }
+
+    private ReconcileReport reconcileForLifecycle(ReconcileReason defaultReason) {
+        boolean pendingRestore = SharedPreferencesAlarmScheduleStore.hasPendingRestoreReconcile(this);
+        ReconcileReason reason = AutoBackupRestorePolicy.reconcileReasonForLifecycle(
+                pendingRestore, defaultReason);
+        ReconcileReport report = mApplication.reconciler().reconcile(reason);
+        if (pendingRestore && AutoBackupRestorePolicy.shouldClearPendingRestoreReconcile(report)) {
+            SharedPreferencesAlarmScheduleStore.clearPendingRestoreReconcile(this);
+        }
         return report;
     }
 

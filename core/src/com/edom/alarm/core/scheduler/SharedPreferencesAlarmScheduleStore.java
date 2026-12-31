@@ -23,7 +23,7 @@ import org.json.JSONObject;
 public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleStore {
     public static final String PREFERENCES_NAME = "smart_alarm_prefs";
     public static final String ALARMS_KEY = "alarms_list";
-    public static final String MISSED_OUTCOMES_KEY = "missed_alarm_outcomes";
+    public static final String MISSED_OUTCOMES_KEY = AutoBackupRestorePolicy.KEY_MISSED_OUTCOMES;
 
     private static final String EMPTY_JSON_ARRAY = "[]";
     private static final Object PREFERENCES_LOCK = new Object();
@@ -119,8 +119,10 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     }
 
     /**
-     * Clears transient runtime delivery state after an Auto Backup restore so stale occurrences
-     * and missed-alarm outcomes cannot misfire on the new device or reinstall.
+     * Clears transient runtime delivery state after an Auto Backup restore so stale occurrences,
+     * ephemeral quick-naps, device-specific permission markers, and missed-alarm outcomes cannot
+     * misfire on the new device or reinstall, and records a pending-reconcile flag until
+     * reconciliation succeeds.
      */
     public void sanitizeRestoredState() {
         synchronized (PREFERENCES_LOCK) {
@@ -130,24 +132,55 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             } catch (IllegalStateException invalid) {
                 alarms = new JSONArray();
             }
-            JSONArray sanitized = new JSONArray();
+            List<StoredAlarm> decodedAlarms = new ArrayList<>(alarms.length());
             for (int i = 0; i < alarms.length(); i++) {
                 try {
-                    JSONObject item = alarms.getJSONObject(i);
-                    StoredAlarm decoded = decodeAlarm(item);
-                    StoredAlarm clean = AlarmBackupCodec.sanitizeAlarm(decoded);
-                    sanitized.put(encodeAlarm(clean, null));
+                    decodedAlarms.add(decodeAlarm(alarms.getJSONObject(i)));
                 } catch (JSONException | IllegalArgumentException ignored) {
                     // Skip corrupted individual records rather than crashing restore.
                 }
             }
+            JSONArray sanitized = new JSONArray();
+            for (StoredAlarm clean : AutoBackupRestorePolicy.sanitizeRestoredAlarms(decodedAlarms)) {
+                sanitized.put(encodeAlarm(clean, null));
+            }
             if (!preferences.edit()
                     .putString(ALARMS_KEY, sanitized.toString())
-                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
+                    .remove(MISSED_OUTCOMES_KEY)
+                    .remove(AutoBackupRestorePolicy.KEY_NOTIFICATIONS_REQUESTED)
+                    .putBoolean(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE, true)
                     .commit()) {
                 throw new IllegalStateException("Unable to durably sanitize restored alarm state");
             }
         }
+    }
+
+    /** Returns true when an Auto Backup restore still requires schedule reconciliation. */
+    public boolean hasPendingRestoreReconcile() {
+        synchronized (PREFERENCES_LOCK) {
+            return preferences.getBoolean(
+                    AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE, false);
+        }
+    }
+
+    /** Clears the pending Auto Backup restore reconciliation flag once scheduling succeeds. */
+    public void clearPendingRestoreReconcile() {
+        synchronized (PREFERENCES_LOCK) {
+            if (!preferences.edit()
+                    .remove(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE)
+                    .commit()) {
+                throw new IllegalStateException(
+                        "Unable to clear pending restore reconciliation flag");
+            }
+        }
+    }
+
+    public static boolean hasPendingRestoreReconcile(Context context) {
+        return new SharedPreferencesAlarmScheduleStore(context).hasPendingRestoreReconcile();
+    }
+
+    public static void clearPendingRestoreReconcile(Context context) {
+        new SharedPreferencesAlarmScheduleStore(context).clearPendingRestoreReconcile();
     }
 
     /**
