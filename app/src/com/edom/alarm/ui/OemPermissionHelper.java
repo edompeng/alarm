@@ -99,7 +99,16 @@ public class OemPermissionHelper {
             try {
                 Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.getPackageName()));
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(fallback);
+                if (fallback.resolveActivity(context.getPackageManager()) != null) {
+                    context.startActivity(fallback);
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                Intent systemSettings = new Intent(Settings.ACTION_SETTINGS);
+                systemSettings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(systemSettings);
             } catch (Exception e) {
                 Toast.makeText(context, R.string.alarm_protection_open_settings_failed, Toast.LENGTH_SHORT).show();
             }
@@ -107,21 +116,29 @@ public class OemPermissionHelper {
     }
 
     /**
-     * Prompts standard battery optimization exemption dialog.
+     * Prompts standard battery optimization exemption dialog, with safe fallbacks
+     * to battery optimization settings, app details, or system settings.
      */
     @SuppressLint("BatteryLife")
     public static void requestIgnoreBatteryOptimizations(Context context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            boolean alreadyIgnored = false;
             try {
                 PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-                if (pm != null && !pm.isIgnoringBatteryOptimizations(context.getPackageName())) {
-                    Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-                    intent.setData(Uri.parse("package:" + context.getPackageName()));
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    context.startActivity(intent);
-                }
+                alreadyIgnored = pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
             } catch (Exception ignored) {
             }
+            if (alreadyIgnored) {
+                return;
+            }
+            Intent[] intents = new Intent[] {
+                new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + context.getPackageName())),
+                new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + context.getPackageName()))
+            };
+            launchFirstResolvable(context, intents);
         }
     }
 }

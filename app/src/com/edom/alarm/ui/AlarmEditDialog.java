@@ -1,5 +1,6 @@
 package com.edom.alarm.ui;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.provider.Settings;
@@ -31,6 +32,7 @@ public class AlarmEditDialog extends AlarmDialog {
     private static final String ORIGINAL_OCCURRENCE = "original_occurrence";
     private static final String ORIGINAL_CLAIM = "original_claim";
     private static final String ORIGINAL_ENABLED = "original_enabled";
+    private static final String STATE_DELETE_CONFIRM_OPEN = "delete_confirm_open";
     private final AlarmListAdapter.AlarmItemModel mExistingItem;
     private final OnAlarmSavedListener mListener;
 
@@ -49,6 +51,7 @@ public class AlarmEditDialog extends AlarmDialog {
 
     private String mSelectedRingtoneUri;
     private String mSelectedRingtoneTitle;
+    private AlertDialog mDeleteConfirmDialog;
 
     public AlarmEditDialog(Context context, AlarmListAdapter.AlarmItemModel existingItem,
                            OnAlarmSavedListener listener) {
@@ -102,18 +105,7 @@ public class AlarmEditDialog extends AlarmDialog {
             mSwVibrate.setChecked(mExistingItem.vibrateEnabled);
 
             mBtnDelete.setVisibility(View.VISIBLE);
-            mBtnDelete.setOnClickListener(v -> {
-                new android.app.AlertDialog.Builder(getContext())
-                        .setTitle(R.string.delete_alarm)
-                        .setMessage(R.string.delete_alarm_confirm)
-                        .setNegativeButton(R.string.cancel, null)
-                        .setPositiveButton(R.string.delete, (dialog, which) -> {
-                            if (mListener != null) {
-                                mListener.onAlarmDeleted(mExistingItem);
-                            }
-                            dismiss();
-                        }).show();
-            });
+            mBtnDelete.setOnClickListener(v -> showDeleteConfirmation());
         } else {
             tvTitle.setText(R.string.add_alarm_title);
             Calendar now = Calendar.getInstance();
@@ -163,19 +155,28 @@ public class AlarmEditDialog extends AlarmDialog {
     public Bundle onSaveInstanceState() {
         Bundle state = super.onSaveInstanceState();
         if (mExistingItem != null) {
-            StoredAlarm original = mExistingItem.original;
-            state.putLong(ORIGINAL_ID, original.id);
-            state.putString(ORIGINAL_OCCURRENCE, original.occurrenceId);
-            state.putString(ORIGINAL_CLAIM, original.lastClaimedOccurrenceId);
-            state.putBoolean(ORIGINAL_ENABLED, original.enabled);
+            writeOccurrence(state, mExistingItem.original);
         }
         state.putString(RingtonePickerActivity.EXTRA_SELECTED_URI, mSelectedRingtoneUri);
         state.putString(RingtonePickerActivity.EXTRA_SELECTED_TITLE, mSelectedRingtoneTitle);
+        state.putBoolean(STATE_DELETE_CONFIRM_OPEN,
+                mDeleteConfirmDialog != null && mDeleteConfirmDialog.isShowing());
         return state;
     }
 
+    static void writeOccurrence(Bundle state, StoredAlarm original) {
+        if (state == null || original == null) {
+            return;
+        }
+        state.putLong(ORIGINAL_ID, original.id);
+        state.putString(ORIGINAL_OCCURRENCE, original.occurrenceId);
+        state.putString(ORIGINAL_CLAIM, original.lastClaimedOccurrenceId);
+        state.putBoolean(ORIGINAL_ENABLED, original.enabled);
+    }
+
     static boolean sameOccurrence(Bundle state, StoredAlarm alarm) {
-        return alarm.enabled == state.getBoolean(ORIGINAL_ENABLED)
+        return state != null && alarm != null
+                && alarm.enabled == state.getBoolean(ORIGINAL_ENABLED)
                 && alarm.occurrenceId.equals(state.getString(ORIGINAL_OCCURRENCE))
                 && alarm.lastClaimedOccurrenceId.equals(state.getString(ORIGINAL_CLAIM));
     }
@@ -188,6 +189,48 @@ public class AlarmEditDialog extends AlarmDialog {
         mLayoutCustomDays.setVisibility(mRgRepeat.getCheckedRadioButtonId() == R.id.rb_repeat_custom
                 ? View.VISIBLE : View.GONE);
         updatePreview();
+        if (mExistingItem != null && state.getBoolean(STATE_DELETE_CONFIRM_OPEN, false)) {
+            showDeleteConfirmation();
+        }
+    }
+
+    private void showDeleteConfirmation() {
+        if (mExistingItem == null || (mDeleteConfirmDialog != null && mDeleteConfirmDialog.isShowing())) {
+            return;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(getContext())
+                .setTitle(R.string.delete_alarm)
+                .setMessage(R.string.delete_alarm_confirm)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.delete, (d, which) -> {
+                    if (mListener != null) {
+                        mListener.onAlarmDeleted(mExistingItem);
+                    }
+                    dismiss();
+                })
+                .show();
+        mDeleteConfirmDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (mDeleteConfirmDialog == d) {
+                mDeleteConfirmDialog = null;
+            }
+        });
+    }
+
+    private void dismissDeleteConfirmation() {
+        if (mDeleteConfirmDialog != null) {
+            AlertDialog dialog = mDeleteConfirmDialog;
+            mDeleteConfirmDialog = null;
+            if (dialog.isShowing()) {
+                dialog.dismiss();
+            }
+        }
+    }
+
+    @Override
+    public void dismiss() {
+        dismissDeleteConfirmation();
+        super.dismiss();
     }
 
     @Override
@@ -198,6 +241,7 @@ public class AlarmEditDialog extends AlarmDialog {
 
     @Override
     protected void onStop() {
+        dismissDeleteConfirmation();
         mPreview.removeCallbacks(mRefreshPreview);
         super.onStop();
     }

@@ -195,6 +195,11 @@
     <string name="calendar_ring">Will ring</string>
     <string name="calendar_skip">Skipped</string>
     <string name="calendar_off">No alarm</string>
+    <string name="calendar_status_skipped">Skipped %1$s</string>
+    <string name="calendar_status_restored">Restored %1$s</string>
+    <string name="calendar_status_cleared_one">Cleared 1 skipped date</string>
+    <string name="calendar_status_cleared_many">Cleared %1$d skipped dates</string>
+    <string name="calendar_status_cleared_none">No skipped dates to clear</string>
     <string name="ring_in_days_minutes">%1$d d %2$d min</string>
     <string name="snooze_duration">Snooze length</string>
     <string name="snooze_max">Snooze limit</string>
@@ -276,6 +281,28 @@
     <string name="updates_no_package">Cannot read the installed version.</string>
     <string name="updates_incompatible">Different signing certificate</string>
     <string name="updates_incompatible_hint">This APK cannot update your installed app. Keep the existing app to preserve your alarms and settings.</string>
+    <string name="alarm_reliability_title">Alarm reliability</string>
+    <string name="alarm_reliability_settings_btn">Check permissions &amp; battery keep-alive</string>
+    <string name="alarm_reliability_banner_single">1 setup step needed so alarms ring reliably.</string>
+    <string name="alarm_reliability_banner_plural">%1$d setup steps needed so alarms ring reliably.</string>
+    <string name="alarm_reliability_summary_single">1 setup step needed</string>
+    <string name="alarm_reliability_summary_plural">%1$d setup steps needed</string>
+    <string name="alarm_reliability_summary_hint">Complete the items below so alarms ring reliably on time.</string>
+    <string name="alarm_reliability_summary_ready">All setup steps complete</string>
+    <string name="alarm_reliability_summary_ready_hint">Your alarms are configured to ring reliably on time.</string>
+    <string name="alarm_reliability_status_allowed">Allowed</string>
+    <string name="alarm_reliability_status_action_needed">Action needed</string>
+    <string name="alarm_reliability_exact_title">Exact alarms</string>
+    <string name="alarm_reliability_exact_desc">Scheduled for exact wake-up time.</string>
+    <string name="alarm_reliability_notifications_title">Notifications &amp; alarm channel</string>
+    <string name="alarm_reliability_notifications_desc">Allow high-priority ringing alerts.</string>
+    <string name="alarm_reliability_full_screen_title">Full-screen lock-screen alerts</string>
+    <string name="alarm_reliability_full_screen_desc">Shows alarm controls over the lock screen.</string>
+    <string name="alarm_reliability_battery_title">Battery &amp; background keep-alive</string>
+    <string name="alarm_reliability_battery_desc">Exempt Smart Alarm from battery restrictions so alarms do not stop in the background.</string>
+    <string name="alarm_reliability_allow">Allow</string>
+    <string name="alarm_reliability_force_stop_title">Force-stop recovery</string>
+    <string name="alarm_reliability_force_stop_desc">If you force-stop Smart Alarm in Android Settings, reopen the app once to restore scheduled alarms.</string>
 
     <!-- Backup & restore -->
     <string name="backup_restore_title">Backup &amp; restore</string>
