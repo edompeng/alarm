@@ -56,6 +56,13 @@ public final class AlarmApplication extends Application {
                     ZoneId::systemDefault,
                     alarm -> ExpiredAlarmPolicy.shouldDeleteExpired(storageContext));
             serviceHandoff = alarm -> startForegroundService(createRingingIntent(alarm));
+            HolidaySyncManager.preloadAsync(
+                    storageContext,
+                    () -> {
+                        if (reconciler != null) {
+                            reconciler.reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED);
+                        }
+                    });
         });
     }
 
@@ -76,6 +83,13 @@ public final class AlarmApplication extends Application {
                     System::currentTimeMillis,
                     ZoneId::systemDefault,
                     alarm -> ExpiredAlarmPolicy.shouldDeleteExpired(storageContext));
+            HolidaySyncManager.preloadAsync(
+                    storageContext,
+                    () -> {
+                        if (reconciler != null) {
+                            reconciler.reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED);
+                        }
+                    });
             return true;
         }
         return false;

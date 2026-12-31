@@ -16,7 +16,9 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -40,9 +42,18 @@ public class HolidaySyncManager {
     private static final long SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000L;
     private static final String KEY_BASELINE_VERSION = "holiday_baseline_version";
     private static final String BASELINE_VERSION = "2027.1";
-    private static volatile HolidayRules cached;
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final Map<OnHolidayRulesUpdatedListener, Runnable> LISTENER_ADAPTERS =
+            new ConcurrentHashMap<>();
+    private static final HolidaySyncCoordinator COORDINATOR = new HolidaySyncCoordinator(
+            EXECUTOR,
+            MAIN_HANDLER::post,
+            System::currentTimeMillis,
+            failure -> android.util.Log.w("SmartAlarm:Calendar", "Keeping the previous calendar", failure),
+            DEFAULT_SYNC_URL,
+            BASELINE_VERSION,
+            SEVEN_DAYS_MS);
 
     public interface OnSyncCallback {
         void onSuccess(int year, int holidayCount, int workdayCount);
@@ -56,6 +67,52 @@ public class HolidaySyncManager {
      */
     public interface OnHolidayRulesUpdatedListener {
         void onHolidayRulesUpdated();
+    }
+
+    /**
+     * Registers an active listener notified on the main thread whenever cached
+     * holiday rules are updated by async baseline preload or remote sync.
+     */
+    public static void addRulesUpdatedListener(OnHolidayRulesUpdatedListener listener) {
+        if (listener == null) {
+            return;
+        }
+        Runnable adapter = LISTENER_ADAPTERS.computeIfAbsent(listener, l -> l::onHolidayRulesUpdated);
+        COORDINATOR.addListener(adapter);
+    }
+
+    /**
+     * Unregisters a previously registered rules update listener.
+     */
+    public static void removeRulesUpdatedListener(OnHolidayRulesUpdatedListener listener) {
+        if (listener == null) {
+            return;
+        }
+        Runnable adapter = LISTENER_ADAPTERS.remove(listener);
+        if (adapter != null) {
+            COORDINATOR.removeListener(adapter);
+        }
+    }
+
+    /**
+     * Asynchronously preloads and merges the bundled statutory holiday baseline off the main thread.
+     */
+    public static void preloadAsync(Context context) {
+        preloadAsync(context, null);
+    }
+
+    /**
+     * Asynchronously preloads and merges the bundled statutory holiday baseline off the main thread,
+     * notifying {@code rulesUpdatedListener} and any active listeners on the main thread if the
+     * baseline updates the cached rules.
+     */
+    public static void preloadAsync(
+            Context context, OnHolidayRulesUpdatedListener rulesUpdatedListener) {
+        final Context appContext = resolveAppContext(context);
+        COORDINATOR.preloadAsync(
+                storageFor(appContext),
+                baselineLoaderFor(appContext),
+                adaptListener(rulesUpdatedListener));
     }
 
     /**
@@ -82,29 +139,33 @@ public class HolidaySyncManager {
             return;
         }
 
-        final Context appContext = context.getApplicationContext();
-        String originalUrl = getSyncUrl(DirectBootStorage.alarmPreferences(appContext));
+        final Context appContext = resolveAppContext(context);
+        final HolidaySyncCoordinator.Storage storage = storageFor(appContext);
+        final HolidaySyncCoordinator.ManualSyncContext syncContext =
+                COORDINATOR.captureManualSync(storage);
+        final Runnable adaptedListener = adaptListener(rulesUpdatedListener);
         EXECUTOR.execute(() -> {
             try {
                 SyncResult result = executeFetchAndParse(urlString);
-                if (!persistSyncResult(appContext, result, originalUrl, urlString)) {
+                if (!persistSyncResult(
+                        storage,
+                        result,
+                        syncContext.originalUrl,
+                        urlString,
+                        syncContext.capturedGeneration)) {
                     if (callback != null) {
                         MAIN_HANDLER.post(() -> callback.onError(context.getString(R.string.sync_source_changed)));
                     }
                     return;
                 }
-                if (rulesUpdatedListener != null || callback != null) {
-                    MAIN_HANDLER.post(() -> {
-                        notifyRulesUpdated(rulesUpdatedListener);
-                        if (callback != null) {
-                            callback.onSuccess(result.year, result.holidays.size(), result.workdays.size());
-                        }
-                    });
-                }
+                MAIN_HANDLER.post(() -> {
+                    COORDINATOR.notifyListenersDirectly(adaptedListener);
+                    if (callback != null) {
+                        callback.onSuccess(result.year, result.holidays.size(), result.workdays.size());
+                    }
+                });
             } catch (Exception e) {
-                // Record failure status
-                SharedPreferences prefs = DirectBootStorage.alarmPreferences(appContext);
-                prefs.edit().putBoolean(KEY_LAST_SYNC_STATUS, false).apply();
+                COORDINATOR.recordSyncFailure(storage, syncContext.capturedGeneration);
 
                 if (callback != null) {
                     final String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
@@ -129,55 +190,61 @@ public class HolidaySyncManager {
      */
     public static void checkAndSyncAuto(
             Context context, OnHolidayRulesUpdatedListener rulesUpdatedListener) {
-        final Context appContext = context.getApplicationContext();
-        SharedPreferences prefs = DirectBootStorage.alarmPreferences(appContext);
-
-        long lastSyncTime = prefs.getLong(KEY_LAST_SYNC_TIME, 0);
-        boolean lastSyncStatus = prefs.getBoolean(KEY_LAST_SYNC_STATUS, false);
-        long now = System.currentTimeMillis();
-
-        boolean isDue = lastSyncTime == 0 || !lastSyncStatus || now < lastSyncTime
-                || now - lastSyncTime >= SEVEN_DAYS_MS;
-        if (!isDue) {
+        final Context appContext = resolveAppContext(context);
+        final HolidaySyncCoordinator.Storage storage = storageFor(appContext);
+        final HolidaySyncCoordinator.AutoSyncPlan plan = COORDINATOR.planAutoSync(storage);
+        if (!plan.due) {
             return;
         }
 
-        final String effectiveSyncUrl = getSyncUrl(prefs);
+        final String effectiveSyncUrl = plan.effectiveSyncUrl;
+        final long capturedGeneration = plan.capturedGeneration;
+        final Runnable adaptedListener = adaptListener(rulesUpdatedListener);
         EXECUTOR.execute(() -> {
             try {
                 SyncResult result = executeFetchAndParse(effectiveSyncUrl);
-                if (!persistSyncResult(appContext, result, effectiveSyncUrl, effectiveSyncUrl)) {
+                if (!persistSyncResult(
+                        storage,
+                        result,
+                        effectiveSyncUrl,
+                        effectiveSyncUrl,
+                        capturedGeneration)) {
                     return;
                 }
-                if (rulesUpdatedListener != null) {
-                    MAIN_HANDLER.post(() -> notifyRulesUpdated(rulesUpdatedListener));
-                }
+                COORDINATOR.notifyListeners(adaptedListener);
             } catch (Exception ignored) {
                 // Auto-sync failure is completely silent; mark status false to retry next launch
-                prefs.edit().putBoolean(KEY_LAST_SYNC_STATUS, false).apply();
+                COORDINATOR.recordSyncFailure(storage, capturedGeneration);
             }
         });
     }
 
-    private static void notifyRulesUpdated(OnHolidayRulesUpdatedListener rulesUpdatedListener) {
-        if (rulesUpdatedListener == null) {
-            return;
+    private static Runnable adaptListener(OnHolidayRulesUpdatedListener listener) {
+        if (listener == null) {
+            return null;
         }
-        rulesUpdatedListener.onHolidayRulesUpdated();
+        Runnable existing = LISTENER_ADAPTERS.get(listener);
+        return existing != null ? existing : listener::onHolidayRulesUpdated;
+    }
+
+    private static Context resolveAppContext(Context context) {
+        Context appContext = context.getApplicationContext();
+        return appContext != null ? appContext : context;
+    }
+
+    private static String normalizeSyncUrl(String url) {
+        if (url == null || LEGACY_SYNC_URL.equals(url) || PREVIOUS_SYNC_URL.equals(url)) {
+            return DEFAULT_SYNC_URL;
+        }
+        return url;
     }
 
     static String getSyncUrl(SharedPreferences prefs) {
-        String url = prefs.getString(KEY_HOLIDAY_SYNC_URL, DEFAULT_SYNC_URL);
-        return LEGACY_SYNC_URL.equals(url) || PREVIOUS_SYNC_URL.equals(url) ? DEFAULT_SYNC_URL : url;
+        return COORDINATOR.getSyncUrl(storageFor(prefs));
     }
 
-    static synchronized boolean saveSubscription(SharedPreferences prefs, String url) {
-        if (url.equals(getSyncUrl(prefs))) {
-            return false;
-        }
-        prefs.edit().putString(KEY_HOLIDAY_SYNC_URL, url)
-                .remove(KEY_LAST_SYNC_TIME).putBoolean(KEY_LAST_SYNC_STATUS, false).apply();
-        return true;
+    static boolean saveSubscription(SharedPreferences prefs, String url) {
+        return COORDINATOR.saveSubscription(storageFor(prefs), url);
     }
 
     public static boolean isStatutoryWorkday(Context context, LocalDate date) {
@@ -201,49 +268,98 @@ public class HolidaySyncManager {
     }
 
     /** Clears the in-memory holiday rules cache so the next read reloads from storage. */
-    public static synchronized void invalidateCache() {
-        cached = null;
+    public static void invalidateCache() {
+        COORDINATOR.invalidateCache();
     }
 
     static HolidayRules rules(Context context) {
-        HolidayRules current = cached;
-        return current != null ? current : loadRules(context);
+        final Context appContext = resolveAppContext(context);
+        return COORDINATOR.rules(storageFor(appContext), baselineLoaderFor(appContext));
     }
 
-    private static synchronized HolidayRules loadRules(Context context) {
-        if (cached != null) {
-            return cached;
-        }
-        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        HolidayRules existing = new HolidayRules(
-                prefs.getStringSet(KEY_CACHED_HOLIDAYS, Collections.emptySet()),
-                prefs.getStringSet(KEY_CACHED_WORKDAYS, Collections.emptySet()));
-        if (!BASELINE_VERSION.equals(prefs.getString(KEY_BASELINE_VERSION, ""))) {
-            try (InputStream stream = context.getResources().openRawResource(
+    private static HolidaySyncCoordinator.Storage storageFor(Context appContext) {
+        return new SharedPrefsStorage(DirectBootStorage.alarmPreferences(appContext));
+    }
+
+    private static HolidaySyncCoordinator.Storage storageFor(SharedPreferences prefs) {
+        return new SharedPrefsStorage(prefs);
+    }
+
+    private static HolidaySyncCoordinator.BaselineLoader baselineLoaderFor(Context appContext) {
+        return () -> {
+            try (InputStream stream = appContext.getResources().openRawResource(
                     R.raw.statutory_holidays_baseline)) {
-                SyncResult baseline = parsePayload(HolidayRules.readPayload(stream));
-                if (DEFAULT_SYNC_URL.equals(getSyncUrl(prefs))) {
-                    existing = existing.replaceYears(baseline.years, baseline.snapshot());
-                } else {
-                    // Preserve subscribed years while filling gaps on offline upgrades.
-                    Set<String> covered = new HashSet<>();
-                    for (String date : existing.holidays) {
-                        if (date.length() >= 4) covered.add(date.substring(0, 4));
-                    }
-                    for (String date : existing.workdays) {
-                        if (date.length() >= 4) covered.add(date.substring(0, 4));
-                    }
-                    existing = baseline.snapshot().replaceYears(covered, existing);
-                }
-                prefs.edit().putStringSet(KEY_CACHED_HOLIDAYS, existing.holidays)
-                        .putStringSet(KEY_CACHED_WORKDAYS, existing.workdays)
-                        .putString(KEY_BASELINE_VERSION, BASELINE_VERSION).apply();
-            } catch (Exception failure) {
-                android.util.Log.w("SmartAlarm:Calendar", "Keeping the previous calendar", failure);
+                return parsePayload(HolidayRules.readPayload(stream)).toParsedRules();
             }
+        };
+    }
+
+    private static final class SharedPrefsStorage implements HolidaySyncCoordinator.Storage {
+        private final SharedPreferences prefs;
+
+        SharedPrefsStorage(SharedPreferences prefs) {
+            this.prefs = prefs;
         }
-        cached = existing;
-        return existing;
+
+        @Override
+        public String readSyncUrl() {
+            return normalizeSyncUrl(prefs.getString(KEY_HOLIDAY_SYNC_URL, DEFAULT_SYNC_URL));
+        }
+
+        @Override
+        public long readLastSyncTime() {
+            return prefs.getLong(KEY_LAST_SYNC_TIME, 0L);
+        }
+
+        @Override
+        public boolean readLastSyncStatus() {
+            return prefs.getBoolean(KEY_LAST_SYNC_STATUS, false);
+        }
+
+        @Override
+        public HolidayRules readCachedRules() {
+            return new HolidayRules(
+                    prefs.getStringSet(KEY_CACHED_HOLIDAYS, Collections.emptySet()),
+                    prefs.getStringSet(KEY_CACHED_WORKDAYS, Collections.emptySet()));
+        }
+
+        @Override
+        public String readBaselineVersion() {
+            return prefs.getString(KEY_BASELINE_VERSION, "");
+        }
+
+        @Override
+        public void writeSubscriptionReset(String url) {
+            prefs.edit()
+                    .putString(KEY_HOLIDAY_SYNC_URL, url)
+                    .remove(KEY_LAST_SYNC_TIME)
+                    .putBoolean(KEY_LAST_SYNC_STATUS, false)
+                    .commit();
+        }
+
+        @Override
+        public void writeSyncFailure() {
+            prefs.edit().putBoolean(KEY_LAST_SYNC_STATUS, false).apply();
+        }
+
+        @Override
+        public boolean commitSyncResult(HolidayRules merged, long syncTimeMs) {
+            return prefs.edit()
+                    .putStringSet(KEY_CACHED_HOLIDAYS, merged.holidays)
+                    .putStringSet(KEY_CACHED_WORKDAYS, merged.workdays)
+                    .putLong(KEY_LAST_SYNC_TIME, syncTimeMs)
+                    .putBoolean(KEY_LAST_SYNC_STATUS, true)
+                    .commit();
+        }
+
+        @Override
+        public void writeBaselineRules(HolidayRules merged, String baselineVersion) {
+            prefs.edit()
+                    .putStringSet(KEY_CACHED_HOLIDAYS, merged.holidays)
+                    .putStringSet(KEY_CACHED_WORKDAYS, merged.workdays)
+                    .putString(KEY_BASELINE_VERSION, baselineVersion)
+                    .commit();
+        }
     }
 
     private static class SyncResult {
@@ -253,8 +369,8 @@ public class HolidaySyncManager {
         Set<String> workdays = new HashSet<>();
         Set<String> years = new HashSet<>();
 
-        HolidayRules snapshot() {
-            return new HolidayRules(holidays, workdays);
+        HolidaySyncCoordinator.ParsedRules toParsedRules() {
+            return new HolidaySyncCoordinator.ParsedRules(year, complete, holidays, workdays, years);
         }
     }
 
@@ -399,25 +515,17 @@ public class HolidaySyncManager {
         }
     }
 
-    private static synchronized boolean persistSyncResult(Context context, SyncResult result,
-            String originalUrl, String requestUrl) {
-        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        if (!HolidayRules.acceptsResponse(originalUrl, requestUrl, getSyncUrl(prefs))) {
-            return false;
-        }
-        HolidayRules merged = result.complete
-                ? rules(context).replaceYears(result.years, result.snapshot())
-                : rules(context).overlay(result.snapshot());
-        boolean saved = prefs.edit()
-                .putStringSet(KEY_CACHED_HOLIDAYS, merged.holidays)
-                .putStringSet(KEY_CACHED_WORKDAYS, merged.workdays)
-                .putLong(KEY_LAST_SYNC_TIME, System.currentTimeMillis())
-                .putBoolean(KEY_LAST_SYNC_STATUS, true)
-                .commit();
-        if (!saved) {
-            throw new IllegalStateException("Cannot save holiday calendar");
-        }
-        cached = merged;
-        return true;
+    private static boolean persistSyncResult(
+            HolidaySyncCoordinator.Storage storage,
+            SyncResult result,
+            String originalUrl,
+            String requestUrl,
+            long capturedGeneration) {
+        return COORDINATOR.persistSyncResult(
+                storage,
+                result.toParsedRules(),
+                originalUrl,
+                requestUrl,
+                capturedGeneration);
     }
 }
