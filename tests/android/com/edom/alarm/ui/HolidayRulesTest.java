@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.HashSet;
 import java.util.Set;
 
 public final class HolidayRulesTest {
@@ -60,5 +61,24 @@ public final class HolidayRulesTest {
             AlarmDeliveryTestSupport.assertTrue(expected.getMessage().contains("1 MiB"),
                     "the limit includes every byte");
         }
+
+        Set<String> dirtyHolidays = new HashSet<>();
+        dirtyHolidays.add("not-a-date");
+        dirtyHolidays.add("");
+        dirtyHolidays.add(null);
+        dirtyHolidays.add("2027-05-01");
+        dirtyHolidays.add("2027-05-02");
+        Set<String> dirtyWorkdays = new HashSet<>();
+        dirtyWorkdays.add("bad-workday");
+        dirtyWorkdays.add(null);
+        dirtyWorkdays.add("2027-05-02");
+        HolidayRules dirty = new HolidayRules(dirtyHolidays, dirtyWorkdays);
+        AlarmDeliveryTestSupport.assertFalse(dirty.isWorkday(LocalDate.of(2027, 5, 1)),
+                "valid holidays still apply when malformed or null entries are present");
+        AlarmDeliveryTestSupport.assertTrue(dirty.isWorkday(LocalDate.of(2027, 5, 2)),
+                "workdays take precedence over holidays on the same date");
+        AlarmDeliveryTestSupport.assertTrue(dirty.holidays.contains("2027-05-01")
+                        && dirty.workdays.contains("2027-05-02"),
+                "raw string sets remain available for persistence and getters");
     }
 }
