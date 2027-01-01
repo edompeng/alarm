@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "data/src/model/alarm_entity.h"
-#include "data/src/model/skip_rule_entity.h"
 
 namespace edom::alarm::data {
 

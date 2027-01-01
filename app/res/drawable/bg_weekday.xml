@@ -10,6 +10,7 @@
     <item android:state_focused="true" android:state_pressed="false">
         <shape android:shape="rectangle">
             <solid android:color="@color/surface_tint" />
+            <stroke android:width="2dp" android:color="@color/focus_ring" />
             <corners android:radius="15dp" />
         </shape>
     </item>

@@ -5,7 +5,6 @@ import com.edom.alarm.R;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 /** Formats the remaining time until the next alarm ring for cards and toasts. */
@@ -14,8 +13,11 @@ public final class RingCountdownFormatter {
     private RingCountdownFormatter() {}
 
     public static String time(Context context, long trigger) {
-        return Instant.ofEpochMilli(trigger).atZone(ZoneId.systemDefault()).format(
-                DateTimeFormatter.ofPattern("HH:mm", LocalizationManager.getTargetLocale(context)));
+        return time(trigger, LocalizationManager.getTargetLocale(context));
+    }
+
+    static String time(long trigger, Locale locale) {
+        return AlarmDisplayFormatter.formatTime(trigger, ZoneId.systemDefault(), locale);
     }
 
     public static String date(Context context, long now, long trigger) {
@@ -28,9 +30,13 @@ public final class RingCountdownFormatter {
         if (date.equals(today.plusDays(1))) {
             return context.getString(R.string.next_day_tomorrow);
         }
-        Locale locale = LocalizationManager.getTargetLocale(context);
-        String pattern = "zh".equals(locale.getLanguage()) ? "M月d日 E" : "EEE, MMM d";
-        return date.format(DateTimeFormatter.ofPattern(pattern, locale));
+        return AlarmDisplayFormatter.formatDate(date, LocalizationManager.getTargetLocale(context));
+    }
+
+    static String date(
+            long now, long trigger, Locale locale, String todayLabel, String tomorrowLabel) {
+        return AlarmDisplayFormatter.formatDate(
+                now, trigger, ZoneId.systemDefault(), locale, todayLabel, tomorrowLabel);
     }
 
     /**
