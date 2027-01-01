@@ -11,13 +11,16 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -56,7 +59,7 @@ public final class AlarmRingingService extends Service {
     private AudioFocusRequest audioFocusRequest;
     private Vibrator vibrator;
     private BroadcastReceiver powerButtonReceiver;
-    private final android.os.Handler mainHandler = new android.os.Handler();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable timeoutAction;
     private long activeAlarmId = -1L;
     private String activeOccurrenceId = "";
@@ -235,7 +238,6 @@ public final class AlarmRingingService extends Service {
                 .setContentText(contentText)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setCategory(Notification.CATEGORY_ALARM)
-                .setPriority(Notification.PRIORITY_MAX)
                 .setOngoing(true)
                 .setContentIntent(fullScreen);
         if (onFallbackDismiss == null) {
@@ -272,7 +274,8 @@ public final class AlarmRingingService extends Service {
         PendingIntent command = PendingIntent.getService(context,
                 AlarmDeliveryPolicy.deterministicRequestCode(alarmId), intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Action.Builder(icon, label, command).build();
+        return new Notification.Action.Builder(
+                Icon.createWithResource(context, icon), label, command).build();
     }
 
     public static void ensureChannel(Context context) {

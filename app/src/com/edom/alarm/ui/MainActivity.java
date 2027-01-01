@@ -134,7 +134,6 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         mApplication = AlarmApplication.from(this);
         mApplication.ensureStorageMigrated();
-        LocalizationManager.updateActivityLocale(this);
         setContentView(R.layout.activity_main);
 
         mAlarmStore = mApplication.alarmStore();
