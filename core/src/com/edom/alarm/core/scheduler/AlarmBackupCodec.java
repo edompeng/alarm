@@ -1,5 +1,7 @@
 package com.edom.alarm.core.scheduler;
 
+import com.edom.alarm.core.challenge.MathChallenge;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.net.URI;
@@ -82,6 +84,9 @@ public final class AlarmBackupCodec {
         public final int snoozeIntervalMinutes;
         public final int snoozeMaxCount;
         public final boolean powerButtonDismissEnabled;
+        public final String volumeKeyAction;
+        public final boolean mathChallengeEnabled;
+        public final int mathChallengeDifficulty;
         public final boolean deleteExpiredAlarmsEnabled;
         public final String holidaySyncUrl;
         public final List<NapPreset> quickNapPresets;
@@ -96,12 +101,45 @@ public final class AlarmBackupCodec {
                 boolean deleteExpiredAlarmsEnabled,
                 String holidaySyncUrl,
                 List<NapPreset> quickNapPresets) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    powerButtonDismissEnabled,
+                    RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                    MathChallenge.DEFAULT_ENABLED,
+                    MathChallenge.DEFAULT_DIFFICULTY,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                boolean powerButtonDismissEnabled,
+                String volumeKeyAction,
+                boolean mathChallengeEnabled,
+                int mathChallengeDifficulty,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets) {
             this.language = validateLanguage(language);
             this.advanceNotificationEnabled = advanceNotificationEnabled;
             this.advanceNotificationMinutes = validateAdvanceMinutes(advanceNotificationMinutes);
             this.snoozeIntervalMinutes = validateSnoozeMinutes(snoozeIntervalMinutes);
             this.snoozeMaxCount = validateSnoozeLimit(snoozeMaxCount);
             this.powerButtonDismissEnabled = powerButtonDismissEnabled;
+            this.volumeKeyAction =
+                    RingingKeyPolicy.VolumeAction.fromPreference(volumeKeyAction).toPreference();
+            this.mathChallengeEnabled = mathChallengeEnabled;
+            this.mathChallengeDifficulty =
+                    MathChallenge.normalizeDifficulty(mathChallengeDifficulty);
             this.deleteExpiredAlarmsEnabled = deleteExpiredAlarmsEnabled;
             this.holidaySyncUrl = validateHolidayUrl(holidaySyncUrl);
             if (quickNapPresets == null || quickNapPresets.size() != NAP_PRESET_COUNT) {
@@ -332,6 +370,9 @@ public final class AlarmBackupCodec {
         appendField(out, 4, "snoozeIntervalMinutes", s.snoozeIntervalMinutes, true);
         appendField(out, 4, "snoozeMaxCount", s.snoozeMaxCount, true);
         appendBoolField(out, 4, "powerButtonDismissEnabled", s.powerButtonDismissEnabled, true);
+        appendStringField(out, 4, "volumeKeyAction", s.volumeKeyAction, true);
+        appendBoolField(out, 4, "mathChallengeEnabled", s.mathChallengeEnabled, true);
+        appendField(out, 4, "mathChallengeDifficulty", s.mathChallengeDifficulty, true);
         appendBoolField(out, 4, "deleteExpiredAlarmsEnabled", s.deleteExpiredAlarmsEnabled, true);
         appendStringField(out, 4, "holidaySyncUrl", s.holidaySyncUrl, true);
         out.append("    \"quickNapPresets\": [\n");
@@ -473,6 +514,11 @@ public final class AlarmBackupCodec {
                     ? requireBoolean(map.get("powerButtonDismissEnabled"),
                             "settings.powerButtonDismissEnabled")
                     : true;
+            String volumeKeyAction = decodeVolumeKeyAction(map.get("volumeKeyAction"));
+            boolean mathChallengeEnabled =
+                    decodeMathChallengeEnabled(map.get("mathChallengeEnabled"));
+            int mathChallengeDifficulty =
+                    decodeMathChallengeDifficulty(map.get("mathChallengeDifficulty"));
             boolean deleteExpired = map.containsKey("deleteExpiredAlarmsEnabled")
                     ? requireBoolean(map.get("deleteExpiredAlarmsEnabled"),
                             "settings.deleteExpiredAlarmsEnabled")
@@ -510,6 +556,9 @@ public final class AlarmBackupCodec {
                     snoozeMinutes,
                     snoozeLimit,
                     powerDismiss,
+                    volumeKeyAction,
+                    mathChallengeEnabled,
+                    mathChallengeDifficulty,
                     deleteExpired,
                     holidayUrl,
                     presets);
@@ -645,6 +694,30 @@ public final class AlarmBackupCodec {
         defaults.add(new NapPreset(45, UNIT_MINUTES));
         defaults.add(new NapPreset(60, UNIT_MINUTES));
         return Collections.unmodifiableList(defaults);
+    }
+
+    private static String decodeVolumeKeyAction(Object raw) {
+        if (raw instanceof String) {
+            return RingingKeyPolicy.VolumeAction.fromPreference((String) raw).toPreference();
+        }
+        return RingingKeyPolicy.DEFAULT_VOLUME_ACTION;
+    }
+
+    private static boolean decodeMathChallengeEnabled(Object raw) {
+        if (raw instanceof Boolean) {
+            return (Boolean) raw;
+        }
+        return MathChallenge.DEFAULT_ENABLED;
+    }
+
+    private static int decodeMathChallengeDifficulty(Object raw) {
+        if (raw instanceof Long) {
+            long value = (Long) raw;
+            if (value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE) {
+                return MathChallenge.normalizeDifficulty((int) value);
+            }
+        }
+        return MathChallenge.DEFAULT_DIFFICULTY;
     }
 
     private static String validateLanguage(String value) {

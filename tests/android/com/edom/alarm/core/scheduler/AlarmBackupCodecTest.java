@@ -1,5 +1,7 @@
 package com.edom.alarm.core.scheduler;
 
+import com.edom.alarm.core.challenge.MathChallenge;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupSettings;
@@ -30,6 +32,7 @@ public final class AlarmBackupCodecTest {
         roundTripExportAndImport();
         roundTripTargetDateAndIntervalAlarmsAndVerifyRestoredNextTrigger();
         legacyBackupWithoutRecurrenceFieldsRemainsCompatible();
+        invalidVolumeAndMathSettingsFallBackToDefaults();
         stripsTransientDeliveryFieldsOnExportAndImport();
         mergeAndReplaceModesWithRingtoneFallback();
         mergePreservesAndDeduplicatesTargetDateAndIntervalFields();
@@ -50,6 +53,9 @@ public final class AlarmBackupCodecTest {
                 15,
                 5,
                 false,
+                RingingKeyPolicy.VOLUME_ACTION_DISMISS,
+                true,
+                MathChallenge.DIFFICULTY_MEDIUM,
                 false,
                 "https://example.com/holidays.json",
                 presets);
@@ -98,6 +104,16 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(15, decoded.settings.snoozeIntervalMinutes, "snooze mins");
         AlarmDeliveryTestSupport.assertEquals(5, decoded.settings.snoozeMaxCount, "snooze max");
         AlarmDeliveryTestSupport.assertFalse(decoded.settings.powerButtonDismissEnabled, "power dismiss");
+        AlarmDeliveryTestSupport.assertEquals(
+                RingingKeyPolicy.VOLUME_ACTION_DISMISS,
+                decoded.settings.volumeKeyAction,
+                "volumeKeyAction round-trip");
+        AlarmDeliveryTestSupport.assertTrue(
+                decoded.settings.mathChallengeEnabled, "mathChallengeEnabled round-trip");
+        AlarmDeliveryTestSupport.assertEquals(
+                MathChallenge.DIFFICULTY_MEDIUM,
+                decoded.settings.mathChallengeDifficulty,
+                "mathChallengeDifficulty round-trip");
         AlarmDeliveryTestSupport.assertFalse(decoded.settings.deleteExpiredAlarmsEnabled, "delete expired");
         AlarmDeliveryTestSupport.assertEquals(
                 "https://example.com/holidays.json", decoded.settings.holidaySyncUrl, "holiday url");
@@ -119,6 +135,37 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertFalse(restored.vibrateEnabled, "vibrate");
         AlarmDeliveryTestSupport.assertEquals(2, restored.skippedDates.size(), "skippedDates size");
         AlarmDeliveryTestSupport.assertTrue(restored.skippedDates.contains("2026-05-01"), "skipped date 1");
+
+        // Also verify round-trip for volumeKeyAction="none" and Easy difficulty.
+        BackupSettings noneEasySettings = new BackupSettings(
+                AlarmBackupCodec.LANG_EN,
+                true,
+                30,
+                10,
+                3,
+                true,
+                RingingKeyPolicy.VOLUME_ACTION_NONE,
+                false,
+                MathChallenge.DIFFICULTY_EASY,
+                true,
+                "",
+                AlarmBackupCodec.defaultNapPresets());
+        BackupDocument noneEasyDecoded = AlarmBackupCodec.decode(AlarmBackupCodec.encode(
+                new BackupDocument(
+                        AlarmBackupCodec.SCHEMA_VERSION,
+                        1_750_000_000_001L,
+                        noneEasySettings,
+                        Collections.emptyList())));
+        AlarmDeliveryTestSupport.assertEquals(
+                RingingKeyPolicy.VOLUME_ACTION_NONE,
+                noneEasyDecoded.settings.volumeKeyAction,
+                "volumeKeyAction none round-trip");
+        AlarmDeliveryTestSupport.assertFalse(
+                noneEasyDecoded.settings.mathChallengeEnabled, "mathChallengeEnabled false round-trip");
+        AlarmDeliveryTestSupport.assertEquals(
+                MathChallenge.DIFFICULTY_EASY,
+                noneEasyDecoded.settings.mathChallengeDifficulty,
+                "mathChallengeDifficulty easy round-trip");
     }
 
     private static void stripsTransientDeliveryFieldsOnExportAndImport() throws Exception {
@@ -466,6 +513,113 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals("", alarm.targetDate, "legacy targetDate defaults empty");
         AlarmDeliveryTestSupport.assertEquals(0, alarm.intervalDays, "legacy intervalDays defaults 0");
         AlarmDeliveryTestSupport.assertEquals("", alarm.anchorDate, "legacy anchorDate defaults empty");
+        AlarmDeliveryTestSupport.assertEquals(
+                RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                decoded.settings.volumeKeyAction,
+                "legacy backup defaults volumeKeyAction to snooze");
+        AlarmDeliveryTestSupport.assertEquals(
+                MathChallenge.DEFAULT_ENABLED,
+                decoded.settings.mathChallengeEnabled,
+                "legacy backup defaults mathChallengeEnabled to false");
+        AlarmDeliveryTestSupport.assertEquals(
+                MathChallenge.DEFAULT_DIFFICULTY,
+                decoded.settings.mathChallengeDifficulty,
+                "legacy backup defaults mathChallengeDifficulty to easy");
+    }
+
+    private static void invalidVolumeAndMathSettingsFallBackToDefaults() throws Exception {
+        String invalidValuesJson = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"app\": \"com.edom.alarm\",\n"
+                + "  \"settings\": {\n"
+                + "    \"volumeKeyAction\": \"mute_everything\",\n"
+                + "    \"mathChallengeEnabled\": \"yes\",\n"
+                + "    \"mathChallengeDifficulty\": 99\n"
+                + "  },\n"
+                + "  \"alarms\": []\n"
+                + "}";
+        BackupDocument decodedInvalid = AlarmBackupCodec.decode(invalidValuesJson);
+        AlarmDeliveryTestSupport.assertEquals(
+                RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                decodedInvalid.settings.volumeKeyAction,
+                "unknown volumeKeyAction falls back to snooze");
+        AlarmDeliveryTestSupport.assertEquals(
+                MathChallenge.DEFAULT_ENABLED,
+                decodedInvalid.settings.mathChallengeEnabled,
+                "non-boolean mathChallengeEnabled falls back to false");
+        AlarmDeliveryTestSupport.assertEquals(
+                MathChallenge.DEFAULT_DIFFICULTY,
+                decodedInvalid.settings.mathChallengeDifficulty,
+                "out-of-range mathChallengeDifficulty falls back to easy");
+
+        String wrongTypesAndNullsJson = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"app\": \"com.edom.alarm\",\n"
+                + "  \"settings\": {\n"
+                + "    \"volumeKeyAction\": 123,\n"
+                + "    \"mathChallengeEnabled\": null,\n"
+                + "    \"mathChallengeDifficulty\": \"hard\"\n"
+                + "  },\n"
+                + "  \"alarms\": []\n"
+                + "}";
+        BackupDocument decodedWrongTypes = AlarmBackupCodec.decode(wrongTypesAndNullsJson);
+        AlarmDeliveryTestSupport.assertEquals(
+                RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                decodedWrongTypes.settings.volumeKeyAction,
+                "non-string volumeKeyAction falls back to snooze");
+        AlarmDeliveryTestSupport.assertEquals(
+                MathChallenge.DEFAULT_ENABLED,
+                decodedWrongTypes.settings.mathChallengeEnabled,
+                "null mathChallengeEnabled falls back to false");
+        AlarmDeliveryTestSupport.assertEquals(
+                MathChallenge.DEFAULT_DIFFICULTY,
+                decodedWrongTypes.settings.mathChallengeDifficulty,
+                "non-integer mathChallengeDifficulty falls back to easy");
+
+        String negativeDifficultyJson = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"app\": \"com.edom.alarm\",\n"
+                + "  \"settings\": {\n"
+                + "    \"volumeKeyAction\": null,\n"
+                + "    \"mathChallengeEnabled\": true,\n"
+                + "    \"mathChallengeDifficulty\": -2\n"
+                + "  },\n"
+                + "  \"alarms\": []\n"
+                + "}";
+        BackupDocument decodedNegative = AlarmBackupCodec.decode(negativeDifficultyJson);
+        AlarmDeliveryTestSupport.assertEquals(
+                RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                decodedNegative.settings.volumeKeyAction,
+                "null volumeKeyAction falls back to snooze");
+        AlarmDeliveryTestSupport.assertTrue(
+                decodedNegative.settings.mathChallengeEnabled,
+                "valid true mathChallengeEnabled preserved alongside fallback fields");
+        AlarmDeliveryTestSupport.assertEquals(
+                MathChallenge.DEFAULT_DIFFICULTY,
+                decodedNegative.settings.mathChallengeDifficulty,
+                "negative mathChallengeDifficulty falls back to easy");
+
+        BackupSettings normalizedDirect = new BackupSettings(
+                AlarmBackupCodec.LANG_SYSTEM,
+                true,
+                30,
+                10,
+                3,
+                false,
+                "bogus",
+                true,
+                0,
+                true,
+                "",
+                AlarmBackupCodec.defaultNapPresets());
+        AlarmDeliveryTestSupport.assertEquals(
+                RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                normalizedDirect.volumeKeyAction,
+                "BackupSettings constructor normalizes invalid volumeKeyAction");
+        AlarmDeliveryTestSupport.assertEquals(
+                MathChallenge.DEFAULT_DIFFICULTY,
+                normalizedDirect.mathChallengeDifficulty,
+                "BackupSettings constructor normalizes invalid mathChallengeDifficulty");
     }
 
     private static void mergePreservesAndDeduplicatesTargetDateAndIntervalFields() {

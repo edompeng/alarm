@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.KeyEvent;
@@ -99,6 +100,7 @@ public final class RingingActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setVolumeControlStream(AudioManager.STREAM_ALARM);
         setShowWhenLocked(true);
         setTurnScreenOn(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -239,14 +241,17 @@ public final class RingingActivity extends Activity {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
+            RingingKeyPolicy.VolumeAction volumeAction =
+                    RingingKeyPolicy.VolumeAction.fromPreference(prefs.getString(
+                            SettingsDialog.KEY_VOLUME_KEY_ACTION,
+                            SettingsDialog.DEFAULT_VOLUME_KEY_ACTION));
+            RingingKeyPolicy.ActionOutcome outcome = RingingKeyPolicy.resolveVolumeKey(
+                    volumeAction, canSnooze, isMathChallengeEnabled(prefs));
+            if (!RingingKeyPolicy.shouldConsumeVolumeKey(outcome)) {
+                return super.onKeyDown(keyCode, event);
+            }
             if (event.getRepeatCount() == 0) {
-                SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
-                RingingKeyPolicy.VolumeAction volumeAction =
-                        RingingKeyPolicy.VolumeAction.fromPreference(prefs.getString(
-                                SettingsDialog.KEY_VOLUME_KEY_ACTION,
-                                SettingsDialog.DEFAULT_VOLUME_KEY_ACTION));
-                RingingKeyPolicy.ActionOutcome outcome = RingingKeyPolicy.resolveVolumeKey(
-                        volumeAction, canSnooze, isMathChallengeEnabled());
                 if (outcome == RingingKeyPolicy.ActionOutcome.SNOOZE) {
                     hideSoftKeyboard();
                     sendCommand(AlarmRingingService.ACTION_SNOOZE, false);

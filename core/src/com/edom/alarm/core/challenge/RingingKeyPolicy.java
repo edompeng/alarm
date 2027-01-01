@@ -64,6 +64,15 @@ public final class RingingKeyPolicy {
         }
     }
 
+    /**
+     * Returns {@code true} when {@code RingingActivity.onKeyDown} should consume the volume key
+     * event, or {@code false} when it should pass through to {@code super.onKeyDown} so the
+     * system can adjust {@code AudioManager.STREAM_ALARM} volume (WCAG 2.2 SC 1.4.2 / PR #51).
+     */
+    public static boolean shouldConsumeVolumeKey(ActionOutcome outcome) {
+        return outcome != null && outcome != ActionOutcome.NO_OP;
+    }
+
     /** Resolves an intentional dismiss gesture on the ringing screen. */
     public static ActionOutcome resolveDismissRequest(boolean mathChallengeEnabled) {
         return mathChallengeEnabled ? ActionOutcome.OPEN_CHALLENGE : ActionOutcome.DISMISS_DIRECT;

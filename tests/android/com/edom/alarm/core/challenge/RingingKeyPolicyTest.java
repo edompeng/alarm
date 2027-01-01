@@ -1,6 +1,8 @@
 package com.edom.alarm.core.challenge;
 
 import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertEquals;
+import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertFalse;
+import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertTrue;
 
 import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
 
@@ -13,6 +15,7 @@ public final class RingingKeyPolicyTest {
     private static void run() {
         testVolumePreferenceParsing();
         testVolumeKeyRouting();
+        testVolumeKeyPassThroughCompatibility();
         testPowerKeyAndNotificationRouting();
     }
 
@@ -60,6 +63,31 @@ public final class RingingKeyPolicyTest {
         assertEquals(RingingKeyPolicy.ActionOutcome.NO_OP,
                 RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.NONE, true, true),
                 "volume none does nothing when challenge is on");
+    }
+
+    private static void testVolumeKeyPassThroughCompatibility() {
+        assertTrue(RingingKeyPolicy.shouldConsumeVolumeKey(RingingKeyPolicy.ActionOutcome.SNOOZE),
+                "SNOOZE outcome consumes volume key");
+        assertTrue(RingingKeyPolicy.shouldConsumeVolumeKey(RingingKeyPolicy.ActionOutcome.DISMISS_DIRECT),
+                "DISMISS_DIRECT outcome consumes volume key");
+        assertTrue(RingingKeyPolicy.shouldConsumeVolumeKey(RingingKeyPolicy.ActionOutcome.OPEN_CHALLENGE),
+                "OPEN_CHALLENGE outcome consumes volume key");
+        assertFalse(RingingKeyPolicy.shouldConsumeVolumeKey(RingingKeyPolicy.ActionOutcome.NO_OP),
+                "NO_OP outcome passes volume key through to system alarm volume control");
+        assertFalse(RingingKeyPolicy.shouldConsumeVolumeKey(null),
+                "null outcome passes volume key through to system alarm volume control");
+
+        // PR #51 compatibility: when snooze is disabled/exhausted, volume keys must pass through
+        // so users can adjust STREAM_ALARM volume (WCAG 2.2 SC 1.4.2).
+        RingingKeyPolicy.ActionOutcome snoozeExhausted =
+                RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.SNOOZE, false, false);
+        assertFalse(RingingKeyPolicy.shouldConsumeVolumeKey(snoozeExhausted),
+                "exhausted snooze passes volume key through to system alarm volume");
+
+        RingingKeyPolicy.ActionOutcome noneAction =
+                RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.NONE, true, true);
+        assertFalse(RingingKeyPolicy.shouldConsumeVolumeKey(noneAction),
+                "NONE volume action passes volume key through to system alarm volume");
     }
 
     private static void testPowerKeyAndNotificationRouting() {

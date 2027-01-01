@@ -6,6 +6,8 @@ import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
 import android.provider.Settings;
 import com.edom.alarm.R;
+import com.edom.alarm.core.challenge.MathChallenge;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
@@ -161,6 +163,12 @@ final class AlarmBackupStorage {
                 .putInt(SnoozePolicy.KEY_MINUTES, settings.snoozeIntervalMinutes)
                 .putInt(SnoozePolicy.KEY_LIMIT, settings.snoozeMaxCount)
                 .putBoolean(SettingsDialog.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
+                .putString(SettingsDialog.KEY_VOLUME_KEY_ACTION, settings.volumeKeyAction)
+                .putBoolean(
+                        SettingsDialog.KEY_MATH_CHALLENGE_ENABLED, settings.mathChallengeEnabled)
+                .putInt(
+                        SettingsDialog.KEY_MATH_CHALLENGE_DIFFICULTY,
+                        settings.mathChallengeDifficulty)
                 .putBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
                 .putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
                 .putString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, presets.get(0).unit)
@@ -231,6 +239,18 @@ final class AlarmBackupStorage {
         }
         boolean powerDismiss = prefs.getBoolean(
                 SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS);
+        String volumeKeyAction = RingingKeyPolicy.VolumeAction.fromPreference(
+                        prefs.getString(
+                                SettingsDialog.KEY_VOLUME_KEY_ACTION,
+                                SettingsDialog.DEFAULT_VOLUME_KEY_ACTION))
+                .toPreference();
+        boolean mathChallengeEnabled = prefs.getBoolean(
+                SettingsDialog.KEY_MATH_CHALLENGE_ENABLED,
+                SettingsDialog.DEFAULT_MATH_CHALLENGE_ENABLED);
+        int mathChallengeDifficulty = MathChallenge.normalizeDifficulty(
+                prefs.getInt(
+                        SettingsDialog.KEY_MATH_CHALLENGE_DIFFICULTY,
+                        SettingsDialog.DEFAULT_MATH_CHALLENGE_DIFFICULTY));
         boolean deleteExpired = prefs.getBoolean(
                 SettingsDialog.KEY_DELETE_EXPIRED_ALARMS,
                 SettingsDialog.DEFAULT_DELETE_EXPIRED_ALARMS);
@@ -256,6 +276,9 @@ final class AlarmBackupStorage {
                 snoozeMinutes,
                 snoozeLimit,
                 powerDismiss,
+                volumeKeyAction,
+                mathChallengeEnabled,
+                mathChallengeDifficulty,
                 deleteExpired,
                 holidayUrl,
                 presets);
