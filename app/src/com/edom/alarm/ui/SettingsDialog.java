@@ -9,6 +9,7 @@ import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.Spinner;
@@ -57,6 +58,15 @@ public class SettingsDialog extends AlarmDialog {
     public static final String UNIT_MINUTES = "MINUTES";
     public static final String UNIT_HOURS = "HOURS";
 
+    static final String[] NAP_SLOT_VAL_KEYS = {
+            KEY_NAP_SLOT_1_VAL, KEY_NAP_SLOT_2_VAL, KEY_NAP_SLOT_3_VAL, KEY_NAP_SLOT_4_VAL
+    };
+    static final String[] NAP_SLOT_UNIT_KEYS = {
+            KEY_NAP_SLOT_1_UNIT, KEY_NAP_SLOT_2_UNIT, KEY_NAP_SLOT_3_UNIT, KEY_NAP_SLOT_4_UNIT
+    };
+    static final int[] NAP_SLOT_DEFAULTS = {15, 30, 45, 60};
+    static final int NAP_SLOT_COUNT = NAP_SLOT_DEFAULTS.length;
+
     private static final String STATE_LANGUAGE_ID = "language_id";
     private static final String STATE_ADVANCE_ENABLED = "advance_enabled";
     private static final String STATE_ADVANCE_TIME_ID = "advance_time_id";
@@ -64,14 +74,27 @@ public class SettingsDialog extends AlarmDialog {
     private static final String STATE_DELETE_EXPIRED = "delete_expired";
     private static final String STATE_SNOOZE_MINUTES_POS = "snooze_minutes_pos";
     private static final String STATE_SNOOZE_LIMIT_POS = "snooze_limit_pos";
-    private static final String STATE_NAP_1_VAL = "nap_1_val";
-    private static final String STATE_NAP_1_UNIT = "nap_1_unit";
-    private static final String STATE_NAP_2_VAL = "nap_2_val";
-    private static final String STATE_NAP_2_UNIT = "nap_2_unit";
-    private static final String STATE_NAP_3_VAL = "nap_3_val";
-    private static final String STATE_NAP_3_UNIT = "nap_3_unit";
-    private static final String STATE_NAP_4_VAL = "nap_4_val";
-    private static final String STATE_NAP_4_UNIT = "nap_4_unit";
+    private static final String[] STATE_NAP_VAL_KEYS = {
+            "nap_1_val", "nap_2_val", "nap_3_val", "nap_4_val"
+    };
+    private static final String[] STATE_NAP_UNIT_KEYS = {
+            "nap_1_unit", "nap_2_unit", "nap_3_unit", "nap_4_unit"
+    };
+    private static final int[] NAP_SLOT_LABEL_RES = {
+            R.string.nap_slot_1, R.string.nap_slot_2, R.string.nap_slot_3, R.string.nap_slot_4
+    };
+    private static final int[] NAP_SLOT_UNIT_DESC_RES = {
+            R.string.nap_slot_1_unit_desc,
+            R.string.nap_slot_2_unit_desc,
+            R.string.nap_slot_3_unit_desc,
+            R.string.nap_slot_4_unit_desc
+    };
+    private static final int[] NAP_SLOT_VAL_VIEW_IDS = {
+            R.id.et_nap_slot_1_val, R.id.et_nap_slot_2_val, R.id.et_nap_slot_3_val, R.id.et_nap_slot_4_val
+    };
+    private static final int[] NAP_SLOT_UNIT_VIEW_IDS = {
+            R.id.sp_nap_slot_1_unit, R.id.sp_nap_slot_2_unit, R.id.sp_nap_slot_3_unit, R.id.sp_nap_slot_4_unit
+    };
     private static final String STATE_HOLIDAY_SYNC_URL = "holiday_sync_url";
     private static final String STATE_SYNC_ERROR_MESSAGE = "sync_error_message";
 
@@ -89,14 +112,8 @@ public class SettingsDialog extends AlarmDialog {
     private RadioGroup mRgAdvanceTime;
     private Spinner mSpSnoozeMinutes;
     private Spinner mSpSnoozeLimit;
-    private EditText mEtSlot1Val;
-    private Spinner mSpSlot1Unit;
-    private EditText mEtSlot2Val;
-    private Spinner mSpSlot2Unit;
-    private EditText mEtSlot3Val;
-    private Spinner mSpSlot3Unit;
-    private EditText mEtSlot4Val;
-    private Spinner mSpSlot4Unit;
+    private final EditText[] mEtSlotVals = new EditText[NAP_SLOT_COUNT];
+    private final Spinner[] mSpSlotUnits = new Spinner[NAP_SLOT_COUNT];
     private EditText mEtHolidaySyncUrl;
     private Button mBtnSyncHolidaysNow;
     private AlertDialog mSyncErrorDialog;
@@ -191,37 +208,36 @@ public class SettingsDialog extends AlarmDialog {
         mRgAdvanceTime.setVisibility(advEnabled ? View.VISIBLE : View.GONE);
 
         // 3. Quick Nap Preset Slots
-        mEtSlot1Val = findViewById(R.id.et_nap_slot_1_val);
-        mSpSlot1Unit = findViewById(R.id.sp_nap_slot_1_unit);
-        mEtSlot2Val = findViewById(R.id.et_nap_slot_2_val);
-        mSpSlot2Unit = findViewById(R.id.sp_nap_slot_2_unit);
-        mEtSlot3Val = findViewById(R.id.et_nap_slot_3_val);
-        mSpSlot3Unit = findViewById(R.id.sp_nap_slot_3_unit);
-        mEtSlot4Val = findViewById(R.id.et_nap_slot_4_val);
-        mSpSlot4Unit = findViewById(R.id.sp_nap_slot_4_unit);
-
+        LinearLayout napSlotsContainer = findViewById(R.id.layout_nap_slots);
         String[] unitOptions = new String[]{
                 mActivity.getString(R.string.unit_minutes),
                 mActivity.getString(R.string.unit_hours)
         };
         ArrayAdapter<String> unitAdapter = new ArrayAdapter<>(mActivity, android.R.layout.simple_spinner_dropdown_item, unitOptions);
 
-        mSpSlot1Unit.setAdapter(unitAdapter);
-        mSpSlot2Unit.setAdapter(unitAdapter);
-        mSpSlot3Unit.setAdapter(unitAdapter);
-        mSpSlot4Unit.setAdapter(unitAdapter);
+        for (int i = 0; i < NAP_SLOT_COUNT; i++) {
+            View row = getLayoutInflater().inflate(R.layout.item_nap_slot_row, napSlotsContainer, false);
+            TextView tvLabel = row.findViewById(R.id.tv_nap_slot_label);
+            EditText etVal = row.findViewById(R.id.et_nap_slot_val);
+            Spinner spUnit = row.findViewById(R.id.sp_nap_slot_unit);
 
-        mEtSlot1Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_1_VAL, 15)));
-        mSpSlot1Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_1_UNIT, UNIT_MINUTES)) ? 1 : 0);
+            etVal.setId(NAP_SLOT_VAL_VIEW_IDS[i]);
+            spUnit.setId(NAP_SLOT_UNIT_VIEW_IDS[i]);
+            tvLabel.setText(NAP_SLOT_LABEL_RES[i]);
+            tvLabel.setLabelFor(NAP_SLOT_VAL_VIEW_IDS[i]);
 
-        mEtSlot2Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_2_VAL, 30)));
-        mSpSlot2Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_2_UNIT, UNIT_MINUTES)) ? 1 : 0);
+            String unitDesc = mActivity.getString(NAP_SLOT_UNIT_DESC_RES[i]);
+            spUnit.setContentDescription(unitDesc);
+            spUnit.setPrompt(unitDesc);
+            spUnit.setAdapter(unitAdapter);
 
-        mEtSlot3Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_3_VAL, 45)));
-        mSpSlot3Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_3_UNIT, UNIT_MINUTES)) ? 1 : 0);
+            etVal.setText(String.valueOf(prefs.getInt(NAP_SLOT_VAL_KEYS[i], NAP_SLOT_DEFAULTS[i])));
+            spUnit.setSelection(UNIT_HOURS.equals(prefs.getString(NAP_SLOT_UNIT_KEYS[i], UNIT_MINUTES)) ? 1 : 0);
 
-        mEtSlot4Val.setText(String.valueOf(prefs.getInt(KEY_NAP_SLOT_4_VAL, 60)));
-        mSpSlot4Unit.setSelection(UNIT_HOURS.equals(prefs.getString(KEY_NAP_SLOT_4_UNIT, UNIT_MINUTES)) ? 1 : 0);
+            mEtSlotVals[i] = etVal;
+            mSpSlotUnits[i] = spUnit;
+            napSlotsContainer.addView(row);
+        }
 
         // 4. Statutory Holiday Remote Sync
         mEtHolidaySyncUrl = findViewById(R.id.et_holiday_sync_url);
@@ -297,19 +313,16 @@ public class SettingsDialog extends AlarmDialog {
             else if (advCheckId == R.id.rb_adv_45) selectedAdvMinutes = 45;
             else if (advCheckId == R.id.rb_adv_60) selectedAdvMinutes = 60;
 
-            int s1 = NapEditDialog.readDuration(mEtSlot1Val, mSpSlot1Unit);
-            if (s1 == 0) return;
-            int s2 = NapEditDialog.readDuration(mEtSlot2Val, mSpSlot2Unit);
-            if (s2 == 0) return;
-            int s3 = NapEditDialog.readDuration(mEtSlot3Val, mSpSlot3Unit);
-            if (s3 == 0) return;
-            int s4 = NapEditDialog.readDuration(mEtSlot4Val, mSpSlot4Unit);
-            if (s4 == 0) return;
-
-            String u1 = mSpSlot1Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
-            String u2 = mSpSlot2Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
-            String u3 = mSpSlot3Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
-            String u4 = mSpSlot4Unit.getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
+            int[] slotValues = new int[NAP_SLOT_COUNT];
+            String[] slotUnits = new String[NAP_SLOT_COUNT];
+            for (int i = 0; i < NAP_SLOT_COUNT; i++) {
+                int duration = NapEditDialog.readDuration(mEtSlotVals[i], mSpSlotUnits[i]);
+                if (duration == 0) {
+                    return;
+                }
+                slotValues[i] = duration;
+                slotUnits[i] = mSpSlotUnits[i].getSelectedItemPosition() == 1 ? UNIT_HOURS : UNIT_MINUTES;
+            }
 
             String syncUrlToSave = mEtHolidaySyncUrl.getText().toString().trim();
             if (syncUrlToSave.isEmpty()) {
@@ -323,22 +336,18 @@ public class SettingsDialog extends AlarmDialog {
             }
             boolean langChanged = !selectedLang.equals(currentLang);
 
-            prefs.edit()
+            SharedPreferences.Editor editor = prefs.edit()
                     .putBoolean(KEY_ADVANCE_ENABLED, mSwAdvance.isChecked())
                     .putInt(KEY_ADVANCE_MINUTES, selectedAdvMinutes)
                     .putInt(SnoozePolicy.KEY_MINUTES, intervals[mSpSnoozeMinutes.getSelectedItemPosition()])
                     .putInt(SnoozePolicy.KEY_LIMIT, limits[mSpSnoozeLimit.getSelectedItemPosition()])
                     .putBoolean(KEY_POWER_DISMISS, mSwPowerDismiss.isChecked())
-                    .putBoolean(KEY_DELETE_EXPIRED_ALARMS, mSwDeleteExpired.isChecked())
-                    .putInt(KEY_NAP_SLOT_1_VAL, s1)
-                    .putString(KEY_NAP_SLOT_1_UNIT, u1)
-                    .putInt(KEY_NAP_SLOT_2_VAL, s2)
-                    .putString(KEY_NAP_SLOT_2_UNIT, u2)
-                    .putInt(KEY_NAP_SLOT_3_VAL, s3)
-                    .putString(KEY_NAP_SLOT_3_UNIT, u3)
-                    .putInt(KEY_NAP_SLOT_4_VAL, s4)
-                    .putString(KEY_NAP_SLOT_4_UNIT, u4)
-                    .apply();
+                    .putBoolean(KEY_DELETE_EXPIRED_ALARMS, mSwDeleteExpired.isChecked());
+            for (int i = 0; i < NAP_SLOT_COUNT; i++) {
+                editor.putInt(NAP_SLOT_VAL_KEYS[i], slotValues[i])
+                        .putString(NAP_SLOT_UNIT_KEYS[i], slotUnits[i]);
+            }
+            editor.apply();
             if (HolidaySyncManager.saveSubscription(prefs, syncUrlToSave)) {
                 HolidaySyncManager.checkAndSyncAuto(mActivity, mRulesUpdatedListener);
             }
@@ -399,10 +408,9 @@ public class SettingsDialog extends AlarmDialog {
         if (mSpSnoozeLimit != null) {
             state.putInt(STATE_SNOOZE_LIMIT_POS, mSpSnoozeLimit.getSelectedItemPosition());
         }
-        saveNapSlotState(state, mEtSlot1Val, mSpSlot1Unit, STATE_NAP_1_VAL, STATE_NAP_1_UNIT);
-        saveNapSlotState(state, mEtSlot2Val, mSpSlot2Unit, STATE_NAP_2_VAL, STATE_NAP_2_UNIT);
-        saveNapSlotState(state, mEtSlot3Val, mSpSlot3Unit, STATE_NAP_3_VAL, STATE_NAP_3_UNIT);
-        saveNapSlotState(state, mEtSlot4Val, mSpSlot4Unit, STATE_NAP_4_VAL, STATE_NAP_4_UNIT);
+        for (int i = 0; i < NAP_SLOT_COUNT; i++) {
+            saveNapSlotState(state, mEtSlotVals[i], mSpSlotUnits[i], STATE_NAP_VAL_KEYS[i], STATE_NAP_UNIT_KEYS[i]);
+        }
         if (mEtHolidaySyncUrl != null) {
             state.putString(STATE_HOLIDAY_SYNC_URL, mEtHolidaySyncUrl.getText().toString());
         }
@@ -443,10 +451,9 @@ public class SettingsDialog extends AlarmDialog {
         }
         restoreSpinnerSelection(mSpSnoozeMinutes, state, STATE_SNOOZE_MINUTES_POS);
         restoreSpinnerSelection(mSpSnoozeLimit, state, STATE_SNOOZE_LIMIT_POS);
-        restoreNapSlotState(state, mEtSlot1Val, mSpSlot1Unit, STATE_NAP_1_VAL, STATE_NAP_1_UNIT);
-        restoreNapSlotState(state, mEtSlot2Val, mSpSlot2Unit, STATE_NAP_2_VAL, STATE_NAP_2_UNIT);
-        restoreNapSlotState(state, mEtSlot3Val, mSpSlot3Unit, STATE_NAP_3_VAL, STATE_NAP_3_UNIT);
-        restoreNapSlotState(state, mEtSlot4Val, mSpSlot4Unit, STATE_NAP_4_VAL, STATE_NAP_4_UNIT);
+        for (int i = 0; i < NAP_SLOT_COUNT; i++) {
+            restoreNapSlotState(state, mEtSlotVals[i], mSpSlotUnits[i], STATE_NAP_VAL_KEYS[i], STATE_NAP_UNIT_KEYS[i]);
+        }
         if (mEtHolidaySyncUrl != null && state.containsKey(STATE_HOLIDAY_SYNC_URL)) {
             mEtHolidaySyncUrl.setText(state.getString(STATE_HOLIDAY_SYNC_URL, ""));
         }

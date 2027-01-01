@@ -73,6 +73,7 @@ public final class AlarmScheduleStoreContractTest {
                 "acknowledgement is idempotent");
 
         batchedMissedTransitionsPreserveDeduplicationUnknownKeysAndOrdering();
+        batchedAcknowledgeMissedOutcomesPerformsSingleWriteAndHandlesEdgeCases();
         silentAndCustomRingtoneUrisSurviveRoundTrip();
     }
 
@@ -194,6 +195,84 @@ public final class AlarmScheduleStoreContractTest {
                 "alarm remains enabled when outcome persistence fails");
     }
 
+    private static void batchedAcknowledgeMissedOutcomesPerformsSingleWriteAndHandlesEdgeCases() {
+        MemoryPersistence persistence = new MemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+        MissedAlarmOutcome first = MissedAlarmOutcome.create(
+                alarmWithId(31L, LEGACY_FIXTURE).withOccurrence(1_000L, 1L),
+                MissedState.MISSED_ONCE, 2_000L);
+        MissedAlarmOutcome second = MissedAlarmOutcome.create(
+                alarmWithId(32L, LEGACY_FIXTURE).withOccurrence(1_100L, 1L),
+                MissedState.MISSED_QUICK_NAP, 2_100L);
+        MissedAlarmOutcome third = MissedAlarmOutcome.create(
+                alarmWithId(33L, LEGACY_FIXTURE).withOccurrence(1_200L, 1L),
+                MissedState.MISSED_RECURRING, 2_200L);
+        MissedAlarmOutcome fourth = MissedAlarmOutcome.create(
+                alarmWithId(34L, LEGACY_FIXTURE).withOccurrence(1_300L, 1L),
+                MissedState.MISSED_ONCE, 2_300L);
+
+        store.applyBatch(
+                Arrays.asList(first, second, third, fourth),
+                Collections.emptyList(),
+                Collections.emptyList());
+
+        persistence.operations.clear();
+        persistence.readOutcomeCount = 0;
+        persistence.writeOutcomeCount = 0;
+
+        // Batch with duplicates, an unknown ID, and null removes target items in one write while
+        // preserving unacknowledged (e.g., concurrently added) outcomes in order.
+        store.acknowledgeMissedOutcomes(
+                Arrays.asList(first.outcomeId, second.outcomeId, second.outcomeId, "unknown", null));
+
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.readOutcomeCount,
+                "batch acknowledgement reads outcomes once");
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.writeOutcomeCount,
+                "batch acknowledgement writes outcomes once");
+        List<MissedAlarmOutcome> remaining = store.loadPendingMissedOutcomes();
+        AlarmDeliveryTestSupport.assertEquals(2L, remaining.size(),
+                "partial batch preserves unacknowledged outcomes");
+        AlarmDeliveryTestSupport.assertEquals(third.outcomeId, remaining.get(0).outcomeId,
+                "first remaining outcome stays in order");
+        AlarmDeliveryTestSupport.assertEquals(fourth.outcomeId, remaining.get(1).outcomeId,
+                "second remaining outcome stays in order");
+
+        // Re-acknowledging already-removed IDs is idempotent and performs no write.
+        persistence.readOutcomeCount = 0;
+        persistence.writeOutcomeCount = 0;
+        store.acknowledgeMissedOutcomes(Arrays.asList(first.outcomeId, second.outcomeId));
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeOutcomeCount,
+                "idempotent re-acknowledgement does not rewrite outcomes");
+
+        // Null, empty, and all-null collections return early without reading or writing.
+        persistence.readOutcomeCount = 0;
+        persistence.writeOutcomeCount = 0;
+        store.acknowledgeMissedOutcomes(null);
+        store.acknowledgeMissedOutcomes(Collections.emptyList());
+        store.acknowledgeMissedOutcomes(Collections.singletonList(null));
+        store.acknowledgeMissedOutcome(null);
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.readOutcomeCount,
+                "null/empty/all-null acknowledgements return early without reading");
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeOutcomeCount,
+                "null/empty/all-null acknowledgements perform zero writes");
+
+        // Unknown-only IDs do not rewrite outcomes.
+        store.acknowledgeMissedOutcomes(Collections.singletonList("does-not-exist"));
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeOutcomeCount,
+                "unknown outcome IDs perform zero writes");
+
+        // Acknowledging the remaining outcomes clears all pending items in one write.
+        persistence.readOutcomeCount = 0;
+        persistence.writeOutcomeCount = 0;
+        store.acknowledgeMissedOutcomes(Arrays.asList(third.outcomeId, fourth.outcomeId));
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.readOutcomeCount,
+                "final batch acknowledgement reads outcomes once");
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.writeOutcomeCount,
+                "final batch acknowledgement writes outcomes once");
+        AlarmDeliveryTestSupport.assertTrue(store.loadPendingMissedOutcomes().isEmpty(),
+                "all pending outcomes are cleared after final batch acknowledgement");
+    }
+
     private static StoredAlarm alarm(String sourceJson) {
         return alarmWithId(7L, sourceJson);
     }
@@ -211,6 +290,7 @@ public final class AlarmScheduleStoreContractTest {
         private List<MissedAlarmOutcome> outcomes = new ArrayList<>();
         private final List<String> operations = new ArrayList<>();
         private int writeAlarmCount;
+        private int readOutcomeCount;
         private int writeOutcomeCount;
         private boolean failWriteOutcomes;
 
@@ -228,6 +308,7 @@ public final class AlarmScheduleStoreContractTest {
 
         @Override
         public List<MissedAlarmOutcome> readOutcomes() {
+            readOutcomeCount++;
             return new ArrayList<>(outcomes);
         }
 
