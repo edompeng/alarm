@@ -154,14 +154,10 @@ public final class AlarmRingingService extends Service {
             ensureChannel(this);
             Notification notification = buildNotification(
                     this, CHANNEL_ID, current, occurrenceId, trigger, null);
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(
-                        AlarmDeliveryPolicy.deterministicRequestCode(alarmId),
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-            } else {
-                startForeground(AlarmDeliveryPolicy.deterministicRequestCode(alarmId), notification);
-            }
+            startForeground(
+                    AlarmDeliveryPolicy.deterministicRequestCode(alarmId),
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } catch (RuntimeException rejection) {
             // Android 12+ may refuse a background foreground-service start. Degrade to
             // an audible high-priority notification instead of crashing silently.

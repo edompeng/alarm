@@ -1,7 +1,5 @@
 package com.edom.alarm.core.scheduler;
 
-import java.time.Instant;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -368,13 +366,5 @@ public final class AlarmDeliveryModels {
 
     public static String createOccurrenceId(long alarmId, long generation, long triggerAtMs) {
         return alarmId + ":" + generation + ":" + triggerAtMs;
-    }
-
-    public static Instant instant(long epochMs) {
-        return Instant.ofEpochMilli(epochMs);
-    }
-
-    public static ZoneId zone(String zoneId) {
-        return ZoneId.of(zoneId);
     }
 }

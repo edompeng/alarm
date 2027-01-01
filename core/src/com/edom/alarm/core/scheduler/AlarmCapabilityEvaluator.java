@@ -61,9 +61,6 @@ public final class AlarmCapabilityEvaluator {
 
         Intent notifIntent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
         notifIntent.putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
-        notifIntent.putExtra("android.provider.extra.APP_PACKAGE", context.getPackageName());
-        notifIntent.putExtra("app_package", context.getPackageName());
-        notifIntent.putExtra("app_uid", context.getApplicationInfo().uid);
         notifIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (isIntentResolvable(notifIntent)) {
             return notifIntent;
