@@ -43,6 +43,7 @@ public final class AlarmRingingService extends Service {
     public static final String EXTRA_OCCURRENCE_ID = "extra_occurrence_id";
     public static final String EXTRA_RINGTONE_URI = "extra_ringtone_uri";
     public static final String EXTRA_VIBRATE_ENABLED = "extra_vibrate_enabled";
+    public static final String SILENT_RINGTONE_URI = AlarmRingtoneMode.SILENT_RINGTONE_URI;
 
     static final String CHANNEL_ID = "channel_smart_alarm_high_priority";
     private static final String TAG = "SmartAlarm:Ringing";
@@ -170,7 +171,10 @@ public final class AlarmRingingService extends Service {
         acquireWakeLock();
         registerPowerButtonDismiss();
         AlarmApplication.from(this).audioGate().begin(alarmId, occurrenceId, trigger);
-        startAudio(intent.getStringExtra(EXTRA_RINGTONE_URI));
+        String ringtoneUri = intent.getStringExtra(EXTRA_RINGTONE_URI);
+        if (AlarmRingtoneMode.shouldPlayAudio(ringtoneUri)) {
+            startAudio(ringtoneUri);
+        }
         if (intent.getBooleanExtra(EXTRA_VIBRATE_ENABLED, true)) {
             startVibration();
         }
@@ -338,6 +342,9 @@ public final class AlarmRingingService extends Service {
     }
 
     private void startAudio(String ringtoneUri) {
+        if (AlarmRingtoneMode.isSilent(ringtoneUri)) {
+            return;
+        }
         audioFallbackAttempted = false;
         requestAudioFocus();
         Uri primary = ringtoneUri == null || ringtoneUri.isEmpty()
@@ -513,6 +520,10 @@ public final class AlarmRingingService extends Service {
         if (remaining == null || !remaining.enabled) {
             application.registrationGateway().cancel(alarmId);
             application.registrationGateway().cancelAdvanceNotification(alarmId);
+        }
+        if (remaining == null) {
+            application.ringtoneUriPermissionManager()
+                    .pruneUnreferencedPermissions(application.alarmStore().loadAll());
         }
     }
 

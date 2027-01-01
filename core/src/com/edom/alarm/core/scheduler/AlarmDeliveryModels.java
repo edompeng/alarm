@@ -54,6 +54,14 @@ public final class AlarmDeliveryModels {
         INVALID
     }
 
+    public static final int REPEAT_ONCE = 0;
+    public static final int REPEAT_CUSTOM_WEEKDAYS = 1;
+    public static final int REPEAT_STATUTORY_WORKDAYS = 2;
+    public static final int REPEAT_STATUTORY_REST_DAYS = 3;
+    public static final int REPEAT_CUSTOM_INTERVAL = 4;
+    public static final int MIN_INTERVAL_DAYS = 2;
+    public static final int MAX_INTERVAL_DAYS = 365;
+
     /** Complete logical alarm plus its durable next-occurrence state. */
     public static final class StoredAlarm {
         public final long id;
@@ -75,6 +83,12 @@ public final class AlarmDeliveryModels {
         public final MissedState missedState;
         public final String sourceJson;
         public final int snoozeCount;
+        /** Optional ISO-8601 target date (YYYY-MM-DD) for repeatMode 0; empty when unset. */
+        public final String targetDate;
+        /** Optional interval in days (2..365) for repeatMode 4; 0 when unset. */
+        public final int intervalDays;
+        /** Optional ISO-8601 anchor/start date (YYYY-MM-DD) for repeatMode 4; empty when unset. */
+        public final String anchorDate;
 
         public StoredAlarm(
                 long id,
@@ -97,7 +111,35 @@ public final class AlarmDeliveryModels {
                 String sourceJson) {
             this(id, hour, minute, enabled, repeatMode, daysBitmask, label, quickNap, ringtoneUri,
                     ringtoneTitle, vibrateEnabled, skippedDates, nextTriggerAtMs, occurrenceGeneration,
-                    occurrenceId, lastClaimedOccurrenceId, missedState, sourceJson, 0);
+                    occurrenceId, lastClaimedOccurrenceId, missedState, sourceJson, 0, "", 0, "");
+        }
+
+        public StoredAlarm(
+                long id,
+                int hour,
+                int minute,
+                boolean enabled,
+                int repeatMode,
+                int daysBitmask,
+                String label,
+                boolean quickNap,
+                String ringtoneUri,
+                String ringtoneTitle,
+                boolean vibrateEnabled,
+                Set<String> skippedDates,
+                long nextTriggerAtMs,
+                long occurrenceGeneration,
+                String occurrenceId,
+                String lastClaimedOccurrenceId,
+                MissedState missedState,
+                String sourceJson,
+                String targetDate,
+                int intervalDays,
+                String anchorDate) {
+            this(id, hour, minute, enabled, repeatMode, daysBitmask, label, quickNap, ringtoneUri,
+                    ringtoneTitle, vibrateEnabled, skippedDates, nextTriggerAtMs, occurrenceGeneration,
+                    occurrenceId, lastClaimedOccurrenceId, missedState, sourceJson, 0,
+                    targetDate, intervalDays, anchorDate);
         }
 
         private StoredAlarm(
@@ -105,12 +147,17 @@ public final class AlarmDeliveryModels {
                 String label, boolean quickNap, String ringtoneUri, String ringtoneTitle,
                 boolean vibrateEnabled, Set<String> skippedDates, long nextTriggerAtMs,
                 long occurrenceGeneration, String occurrenceId, String lastClaimedOccurrenceId,
-                MissedState missedState, String sourceJson, int snoozeCount) {
+                MissedState missedState, String sourceJson, int snoozeCount,
+                String targetDate, int intervalDays, String anchorDate) {
             if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
                 throw new IllegalArgumentException("Invalid alarm time");
             }
-            if (repeatMode < 0 || repeatMode > 2) {
+            if (repeatMode < REPEAT_ONCE || repeatMode > REPEAT_CUSTOM_INTERVAL) {
                 throw new IllegalArgumentException("Invalid repeat mode");
+            }
+            if (intervalDays != 0
+                    && (intervalDays < MIN_INTERVAL_DAYS || intervalDays > MAX_INTERVAL_DAYS)) {
+                throw new IllegalArgumentException("Invalid interval days");
             }
             this.id = id;
             this.hour = hour;
@@ -133,6 +180,17 @@ public final class AlarmDeliveryModels {
             this.missedState = missedState == null ? MissedState.NONE : missedState;
             this.sourceJson = sourceJson == null ? "" : sourceJson;
             this.snoozeCount = Math.max(0, snoozeCount);
+            this.targetDate = normalizeDateField(targetDate);
+            this.intervalDays = intervalDays;
+            this.anchorDate = normalizeDateField(anchorDate);
+        }
+
+        private static String normalizeDateField(String value) {
+            if (value == null) {
+                return "";
+            }
+            String trimmed = value.trim();
+            return trimmed.isEmpty() ? "" : trimmed;
         }
 
         public boolean isSnoozed() {
@@ -144,7 +202,28 @@ public final class AlarmDeliveryModels {
             return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
                     quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
-                    missedState, sourceJson, count);
+                    missedState, sourceJson, count, targetDate, intervalDays, anchorDate);
+        }
+
+        public StoredAlarm withSkippedDates(Set<String> dates) {
+            return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, dates,
+                    nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
+                    missedState, sourceJson, snoozeCount, targetDate, intervalDays, anchorDate);
+        }
+
+        public StoredAlarm withTargetDate(String nextTargetDate) {
+            return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates,
+                    nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
+                    missedState, sourceJson, snoozeCount, nextTargetDate, intervalDays, anchorDate);
+        }
+
+        public StoredAlarm withIntervalSchedule(int nextIntervalDays, String nextAnchorDate) {
+            return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates,
+                    nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
+                    missedState, sourceJson, snoozeCount, targetDate, nextIntervalDays, nextAnchorDate);
         }
 
         public StoredAlarm withEnabled(boolean value) {
@@ -176,7 +255,8 @@ public final class AlarmDeliveryModels {
                 MissedState nextMissed) {
             return new StoredAlarm(id, hour, minute, nextEnabled, repeatMode, daysBitmask, label,
                     quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates, nextTrigger,
-                    nextGeneration, nextOccurrence, nextClaimed, nextMissed, sourceJson, snoozeCount);
+                    nextGeneration, nextOccurrence, nextClaimed, nextMissed, sourceJson, snoozeCount,
+                    targetDate, intervalDays, anchorDate);
         }
     }
 
