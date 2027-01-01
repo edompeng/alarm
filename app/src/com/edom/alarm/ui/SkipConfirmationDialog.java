@@ -1,6 +1,5 @@
 package com.edom.alarm.ui;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import com.edom.alarm.R;
 import java.util.List;
@@ -16,7 +15,7 @@ public class SkipConfirmationDialog {
         void onConfirmed();
     }
 
-    public static AlertDialog show(Context context, List<String> datesToSkip, OnConfirmListener listener) {
+    public static AlarmConfirmDialog show(Context context, List<String> datesToSkip, OnConfirmListener listener) {
         Locale locale = LocalizationManager.getTargetLocale(context);
         StringBuilder msg = new StringBuilder();
         msg.append(context.getString(R.string.confirm_vacation_skip_msg_header));
@@ -25,15 +24,15 @@ public class SkipConfirmationDialog {
         }
         msg.append(context.getString(R.string.confirm_vacation_skip_msg_footer));
 
-        return new AlertDialog.Builder(context)
-            .setTitle(context.getString(R.string.confirm_vacation_skip_title))
-            .setMessage(msg.toString())
-            .setPositiveButton(context.getString(R.string.confirm), (dialog, which) -> {
-                if (listener != null) {
-                    listener.onConfirmed();
-                }
-            })
-            .setNegativeButton(context.getString(R.string.cancel), null)
-            .show();
+        return new AlarmConfirmDialog.Builder(context)
+                .setTitle(R.string.confirm_vacation_skip_title)
+                .setMessage(msg.toString())
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.confirm, () -> {
+                    if (listener != null) {
+                        listener.onConfirmed();
+                    }
+                })
+                .show();
     }
 }

@@ -1,6 +1,5 @@
 package com.edom.alarm.ui;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Color;
@@ -90,7 +89,7 @@ public class VacationCalendarDialog extends AlarmDialog {
     private TableLayout mGvCalendarDays;
     private TableRow mCalendarHeader;
     private final List<DayCellBinding> mDayCells = new ArrayList<>();
-    private AlertDialog mClearConfirmDialog;
+    private AlarmConfirmDialog mClearConfirmDialog;
 
     private Resources mResources;
     private Resources.Theme mTheme;
@@ -170,6 +169,11 @@ public class VacationCalendarDialog extends AlarmDialog {
             this.monthTitle = monthTitle;
             this.editableByDay = editableByDay;
             this.badgesByDay = badgesByDay;
+        }
+
+        boolean isEditablePosition(int position) {
+            int dayIndex = position - metadata.firstDayOffset;
+            return dayIndex >= 0 && dayIndex < editableByDay.length && editableByDay[dayIndex];
         }
     }
 
@@ -255,11 +259,12 @@ public class VacationCalendarDialog extends AlarmDialog {
         if (mClearConfirmDialog != null && mClearConfirmDialog.isShowing()) {
             return;
         }
-        AlertDialog dialog = new AlertDialog.Builder(getContext())
+        AlarmConfirmDialog dialog = new AlarmConfirmDialog.Builder(getContext())
                 .setTitle(R.string.clear_skips)
                 .setMessage(R.string.clear_skips_confirm)
-                .setPositiveButton(R.string.confirm, (d, which) -> performClearSkips())
                 .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.confirm, this::performClearSkips)
+                .setDestructive(true)
                 .show();
         mClearConfirmDialog = dialog;
         dialog.setOnDismissListener(d -> {
@@ -281,7 +286,7 @@ public class VacationCalendarDialog extends AlarmDialog {
 
     private void dismissClearConfirmDialog() {
         if (mClearConfirmDialog != null) {
-            AlertDialog dialog = mClearConfirmDialog;
+            AlarmConfirmDialog dialog = mClearConfirmDialog;
             mClearConfirmDialog = null;
             if (dialog.isShowing()) {
                 dialog.dismiss();
@@ -795,10 +800,10 @@ public class VacationCalendarDialog extends AlarmDialog {
         }
         mDayCells.clear();
 
-        Context context = getContext();
         MonthSnapshot snapshot = getMonthSnapshot();
         MonthMetadata metadata = snapshot.metadata;
         int totalCells = metadata.cellCount();
+        Context context = getContext();
 
         CellState blankState = VacationCalendarAccessibilityHelper.describeCell(
                 true, false, false, false);

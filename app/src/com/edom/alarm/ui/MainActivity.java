@@ -401,11 +401,12 @@ public class MainActivity extends Activity {
     }
 
     private void openDeleteConfirmation(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.delete_alarm))
+        AlarmConfirmDialog dialog = new AlarmConfirmDialog.Builder(this)
+                .setTitle(R.string.delete_alarm)
                 .setMessage(R.string.delete_alarm_confirm)
-                .setPositiveButton(getString(R.string.confirm), (d, w) -> deleteAlarm(item))
-                .setNegativeButton(getString(R.string.cancel), null)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.delete, () -> deleteAlarm(item))
+                .setDestructive(true)
                 .create();
         showTrackedDialog(DIALOG_ALARM_DELETE, dialog, item.original, -1, draft);
     }

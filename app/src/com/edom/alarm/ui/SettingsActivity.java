@@ -2,6 +2,7 @@ package com.edom.alarm.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -131,7 +132,7 @@ public final class SettingsActivity extends Activity {
     private View mBtnImportJson;
 
     private HolidaySyncDialog mHolidaySyncDialog;
-    private AlertDialog mBackupDialog;
+    private Dialog mBackupDialog;
     private String mInitialLanguage;
     private long mObservedTransferId;
     private boolean mAdvanceChanged;
@@ -851,17 +852,17 @@ public final class SettingsActivity extends Activity {
             return;
         }
         dismissBackupDialog();
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlarmConfirmDialog dialog = new AlarmConfirmDialog.Builder(this)
                 .setTitle(R.string.backup_import_schedule_incomplete_title)
                 .setMessage(buildScheduleIncompleteMessage(pending))
-                .setPositiveButton(R.string.backup_import_retry_schedule, (d, which) -> {
+                .setPositiveButton(R.string.backup_import_retry_schedule, () -> {
                     mBackupCoordinator.clearPendingScheduleRetry();
                     retryBackupScheduling(pending);
                 })
                 .setNegativeButton(
-                        R.string.cancel, (d, which) -> mBackupCoordinator.clearPendingScheduleRetry())
-                .setOnCancelListener(d -> mBackupCoordinator.clearPendingScheduleRetry())
+                        R.string.cancel, () -> mBackupCoordinator.clearPendingScheduleRetry())
                 .create();
+        dialog.setOnCancelListener(d -> mBackupCoordinator.clearPendingScheduleRetry());
         showBackupDialog(dialog);
     }
 
@@ -1116,7 +1117,7 @@ public final class SettingsActivity extends Activity {
             return;
         }
         dismissBackupDialog();
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlarmConfirmDialog dialog = new AlarmConfirmDialog.Builder(this)
                 .setTitle(R.string.backup_import_failed_title)
                 .setMessage(messageRes)
                 .setPositiveButton(R.string.confirm, null)
@@ -1124,7 +1125,7 @@ public final class SettingsActivity extends Activity {
         showBackupDialog(dialog);
     }
 
-    private void showBackupDialog(AlertDialog dialog) {
+    private void showBackupDialog(Dialog dialog) {
         mBackupDialog = dialog;
         dialog.setOnDismissListener(d -> {
             if (mBackupDialog == d) {
@@ -1136,7 +1137,7 @@ public final class SettingsActivity extends Activity {
 
     private void dismissBackupDialog() {
         if (mBackupDialog != null) {
-            AlertDialog dialog = mBackupDialog;
+            Dialog dialog = mBackupDialog;
             mBackupDialog = null;
             if (dialog.isShowing()) {
                 dialog.dismiss();
