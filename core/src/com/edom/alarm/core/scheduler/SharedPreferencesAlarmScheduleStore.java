@@ -2,6 +2,7 @@ package com.edom.alarm.core.scheduler;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Log;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
@@ -23,8 +24,9 @@ import org.json.JSONObject;
 public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleStore {
     public static final String PREFERENCES_NAME = "smart_alarm_prefs";
     public static final String ALARMS_KEY = "alarms_list";
-    public static final String MISSED_OUTCOMES_KEY = "missed_alarm_outcomes";
+    public static final String MISSED_OUTCOMES_KEY = AutoBackupRestorePolicy.KEY_MISSED_OUTCOMES;
 
+    private static final String TAG = "SmartAlarm:ScheduleStore";
     private static final String EMPTY_JSON_ARRAY = "[]";
     private static final Object PREFERENCES_LOCK = new Object();
     private static final String[] NON_DURABLE_ALARM_KEYS = {
@@ -119,8 +121,10 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     }
 
     /**
-     * Clears transient runtime delivery state after an Auto Backup restore so stale occurrences
-     * and missed-alarm outcomes cannot misfire on the new device or reinstall.
+     * Clears transient runtime delivery state after an Auto Backup restore so stale occurrences,
+     * ephemeral quick-naps, device-specific permission markers, and missed-alarm outcomes cannot
+     * misfire on the new device or reinstall, and records a pending-reconcile flag until
+     * reconciliation succeeds.
      */
     public void sanitizeRestoredState() {
         synchronized (PREFERENCES_LOCK) {
@@ -130,24 +134,60 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             } catch (IllegalStateException invalid) {
                 alarms = new JSONArray();
             }
-            JSONArray sanitized = new JSONArray();
+            List<StoredAlarm> decodedAlarms = new ArrayList<>(alarms.length());
             for (int i = 0; i < alarms.length(); i++) {
                 try {
-                    JSONObject item = alarms.getJSONObject(i);
-                    StoredAlarm decoded = decodeAlarm(item);
-                    StoredAlarm clean = AlarmBackupCodec.sanitizeAlarm(decoded);
-                    sanitized.put(encodeAlarm(clean, null));
+                    decodedAlarms.add(decodeAlarm(alarms.getJSONObject(i)));
                 } catch (JSONException | IllegalArgumentException ignored) {
                     // Skip corrupted individual records rather than crashing restore.
                 }
             }
+            JSONArray sanitized = new JSONArray();
+            for (StoredAlarm clean : AutoBackupRestorePolicy.sanitizeRestoredAlarms(decodedAlarms)) {
+                sanitized.put(encodeAlarm(clean, null));
+            }
             if (!preferences.edit()
                     .putString(ALARMS_KEY, sanitized.toString())
-                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
+                    .remove(MISSED_OUTCOMES_KEY)
+                    .remove(AutoBackupRestorePolicy.KEY_NOTIFICATIONS_REQUESTED)
+                    .putBoolean(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE, true)
                     .commit()) {
                 throw new IllegalStateException("Unable to durably sanitize restored alarm state");
             }
         }
+    }
+
+    /** Returns true when an Auto Backup restore still requires schedule reconciliation. */
+    public boolean hasPendingRestoreReconcile() {
+        synchronized (PREFERENCES_LOCK) {
+            return preferences.getBoolean(
+                    AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE, false);
+        }
+    }
+
+    /**
+     * Attempts to clear the pending Auto Backup restore reconciliation flag once scheduling
+     * succeeds. Returns {@code false} without throwing if the SharedPreferences commit fails so
+     * callers can log and retry on a subsequent lifecycle pass.
+     */
+    public boolean clearPendingRestoreReconcile() {
+        synchronized (PREFERENCES_LOCK) {
+            boolean cleared = preferences.edit()
+                    .remove(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE)
+                    .commit();
+            if (!cleared) {
+                Log.e(TAG, "Unable to clear pending restore reconciliation flag");
+            }
+            return cleared;
+        }
+    }
+
+    public static boolean hasPendingRestoreReconcile(Context context) {
+        return new SharedPreferencesAlarmScheduleStore(context).hasPendingRestoreReconcile();
+    }
+
+    public static boolean clearPendingRestoreReconcile(Context context) {
+        return new SharedPreferencesAlarmScheduleStore(context).clearPendingRestoreReconcile();
     }
 
     /**
@@ -478,7 +518,11 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         int hour = getIntOrDefault(json, "hour", 8);
         int minute = getIntOrDefault(json, "minute", 0);
         int repeatMode = getIntOrDefault(json, "repeatMode", 0);
-        validateAlarmFields(hour, minute, repeatMode);
+        int intervalDays = getIntOrDefault(json, "intervalDays", 0);
+        validateAlarmFields(hour, minute, repeatMode, intervalDays);
+
+        String targetDate = json.optString("targetDate", "");
+        String anchorDate = json.optString("anchorDate", "");
 
         Set<String> skippedDates = new LinkedHashSet<>();
         JSONArray skippedJson = json.optJSONArray("skippedDates");
@@ -517,20 +561,29 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 json.optString("occurrence_id", ""),
                 json.optString("last_claimed_occurrence_id", ""),
                 parseMissedState(json.optString("missed_state", MissedState.NONE.name())),
-                json.toString())
+                json.toString(),
+                targetDate,
+                intervalDays,
+                anchorDate)
                 .withSnoozeCount(json.optInt("snooze_count", json.optInt("snoozeCount", 0)))
                 .withSnoozeOverrides(snoozeIntervalMinutes, snoozeMaxCount);
     }
 
-    private static void validateAlarmFields(int hour, int minute, int repeatMode) {
+    private static void validateAlarmFields(int hour, int minute, int repeatMode, int intervalDays) {
         if (hour < 0 || hour > 23) {
             throw new IllegalArgumentException("hour must be between 0 and 23");
         }
         if (minute < 0 || minute > 59) {
             throw new IllegalArgumentException("minute must be between 0 and 59");
         }
-        if (repeatMode < 0 || repeatMode > 2) {
-            throw new IllegalArgumentException("repeatMode must be 0, 1, or 2");
+        if (repeatMode < AlarmDeliveryModels.REPEAT_ONCE
+                || repeatMode > AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL) {
+            throw new IllegalArgumentException("repeatMode must be between 0 and 4");
+        }
+        if (intervalDays != 0
+                && (intervalDays < AlarmDeliveryModels.MIN_INTERVAL_DAYS
+                        || intervalDays > AlarmDeliveryModels.MAX_INTERVAL_DAYS)) {
+            throw new IllegalArgumentException("intervalDays must be between 2 and 365");
         }
     }
 
@@ -694,6 +747,21 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 json.put(SnoozePolicy.KEY_LIMIT, alarm.snoozeMaxCount.intValue());
             } else {
                 json.remove(SnoozePolicy.KEY_LIMIT);
+            }
+            if (alarm.targetDate.isEmpty()) {
+                json.remove("targetDate");
+            } else {
+                json.put("targetDate", alarm.targetDate);
+            }
+            if (alarm.intervalDays <= 0) {
+                json.remove("intervalDays");
+            } else {
+                json.put("intervalDays", alarm.intervalDays);
+            }
+            if (alarm.anchorDate.isEmpty()) {
+                json.remove("anchorDate");
+            } else {
+                json.put("anchorDate", alarm.anchorDate);
             }
             return json;
         } catch (JSONException exception) {

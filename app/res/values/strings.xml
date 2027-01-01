@@ -2,10 +2,11 @@
 <resources>
     <string name="app_name">Smart Alarm</string>
     <string name="statutory_workdays">Statutory Workdays</string>
+    <string name="statutory_rest_days">Statutory Rest Days</string>
     <string name="quick_nap">Quick Nap</string>
     <string name="snooze">Snooze</string>
     <string name="dismiss">Dismiss</string>
-    <string name="skip_today">Skip Today</string>
+    <string name="skip_next">Skip Next</string>
     <string name="vacation_mode">Vacation Mode (Skip Multiple Days)</string>
     <string name="alarm_options">Alarm Options</string>
     <string name="alarm_ringing_toast_prefix">Alarm will ring in </string>
@@ -117,7 +118,18 @@
     <string name="repeat_mode">Repeat Mode</string>
     <string name="repeat_once_default">Ring Once (Default)</string>
     <string name="repeat_statutory_workdays">Statutory Workdays</string>
+    <string name="repeat_statutory_rest_days">Statutory Rest Days</string>
     <string name="repeat_custom_days">Custom Days of Week</string>
+    <string name="repeat_custom_interval">Custom Day Interval</string>
+    <string name="once_date_auto">Date: Next available</string>
+    <string name="once_date_selected">Date: %1$s</string>
+    <string name="choose_date">Pick Date</string>
+    <string name="clear_date">Auto</string>
+    <string name="interval_days_label">Repeat every (days)</string>
+    <string name="interval_days_hint">2–365</string>
+    <string name="interval_anchor_date_label">Start date: %1$s</string>
+    <string name="choose_interval_days">Enter an interval between 2 and 365 days.</string>
+    <string name="choose_future_date">Choose a date and time in the future.</string>
     <string name="alarm_ringtone">Alarm Ringtone</string>
     <string name="choose_ringtone">Choose</string>
     <string name="vibrate_on_ring">Vibrate on Ring</string>
@@ -145,6 +157,12 @@
     <string name="repeat_mon_to_fri">Mon - Fri</string>
     <string name="repeat_weekends">Weekends</string>
     <string name="repeat_once">Ring Once</string>
+    <string name="repeat_once_on_date">Ring Once · %1$s</string>
+    <string name="repeat_every_n_days">Every %1$d days</string>
+    <string name="skip_next_for">Skip next ring for %1$s, %2$s</string>
+    <string name="toast_skip_next_rescheduled">Skipped. Next ring: %1$s</string>
+    <string name="toast_skip_next_disabled">Skipped next ring; one-time alarm switched off</string>
+    <string name="toast_skip_next_deleted">Skipped next ring; one-time alarm removed</string>
     <string name="vacation_badge_format">Vacation (%1$d skipped)</string>
 
     <!-- Skip Confirmation Dialog -->
@@ -302,13 +320,17 @@
     <string name="alarm_reliability_status_action_needed">Action needed</string>
     <string name="alarm_reliability_exact_title">Exact alarms</string>
     <string name="alarm_reliability_exact_desc">Scheduled for exact wake-up time.</string>
+    <string name="alarm_reliability_exact_setup_desc">Set up exact alarms</string>
     <string name="alarm_reliability_notifications_title">Notifications &amp; alarm channel</string>
     <string name="alarm_reliability_notifications_desc">Allow high-priority ringing alerts.</string>
+    <string name="alarm_reliability_notifications_setup_desc">Set up notifications and alarm channel</string>
     <string name="alarm_reliability_full_screen_title">Full-screen lock-screen alerts</string>
     <string name="alarm_reliability_full_screen_desc">Shows alarm controls over the lock screen.</string>
+    <string name="alarm_reliability_full_screen_setup_desc">Set up full-screen lock-screen alerts</string>
     <string name="alarm_reliability_battery_title">Battery &amp; background keep-alive</string>
     <string name="alarm_reliability_battery_desc">Exempt Smart Alarm from battery restrictions so alarms do not stop in the background.</string>
     <string name="alarm_reliability_allow">Allow</string>
+    <string name="alarm_reliability_battery_allow_desc">Allow battery and background keep-alive</string>
     <string name="alarm_reliability_force_stop_title">Force-stop recovery</string>
     <string name="alarm_reliability_force_stop_desc">If you force-stop Smart Alarm in Android Settings, reopen the app once to restore scheduled alarms.</string>
 

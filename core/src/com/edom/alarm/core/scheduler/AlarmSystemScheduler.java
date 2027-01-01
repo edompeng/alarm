@@ -148,11 +148,6 @@ public final class AlarmSystemScheduler implements AlarmRegistrationGateway {
         }
     }
 
-    public boolean hasTriggerPendingIntent(long alarmId) {
-        PendingIntent existing = triggerPendingIntent(alarmId, PendingIntent.FLAG_NO_CREATE);
-        return existing != null;
-    }
-
     private PendingIntent triggerPendingIntent(StoredAlarm alarm, int lookupFlag) {
         Intent intent = canonicalIntent(
                 alarm.id, AlarmDeliveryPolicy.ACTION_ALARM_TRIGGER, "trigger");

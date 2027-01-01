@@ -74,6 +74,15 @@ final class UpdateRelease {
     }
 
     void copyVerified(InputStream in, OutputStream out, IntConsumer progress) throws IOException {
+        streamVerified(in, out, progress);
+    }
+
+    void verifyStream(InputStream in) throws IOException {
+        streamVerified(in, null, null);
+    }
+
+    private void streamVerified(InputStream in, OutputStream out, IntConsumer progress)
+            throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
@@ -89,11 +98,13 @@ final class UpdateRelease {
             if (read == -1) break;
             total += read;
             if (total > sizeBytes) throw new Invalid();
-            out.write(buffer, 0, read);
+            if (out != null) out.write(buffer, 0, read);
             digest.update(buffer, 0, read);
-            int percent = (int) (total * 100 / sizeBytes);
-            if (percent != lastPercent) progress.accept(percent);
-            lastPercent = percent;
+            if (progress != null) {
+                int percent = (int) (total * 100 / sizeBytes);
+                if (percent != lastPercent) progress.accept(percent);
+                lastPercent = percent;
+            }
         }
         String actual = String.format(Locale.ROOT, "%064x", new BigInteger(1, digest.digest()));
         if (total != sizeBytes || !actual.equals(sha256)) throw new Invalid();
