@@ -125,7 +125,7 @@ public final class AlarmApplication extends Application {
 
     public HolidaySyncState holidaySync() {
         if (holidaySync == null) {
-            holidaySync = new HolidaySyncState((url, callback) ->
+            holidaySync = new HolidaySyncState((HolidaySyncState.CancellableSyncRunner) (url, callback) ->
                     HolidaySyncManager.syncManual(
                             LocalizationManager.wrapContext(this),
                             url,
@@ -138,6 +138,13 @@ public final class AlarmApplication extends Application {
                                 @Override
                                 public void onError(String errorMessage) {
                                     callback.onError(errorMessage);
+                                }
+
+                                @Override
+                                public void onError(
+                                        com.edom.alarm.ui.HolidaySyncCoordinator.FailurePhase phase,
+                                        String errorMessage) {
+                                    callback.onError(phase, errorMessage);
                                 }
                             },
                             () -> reconciler.reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED)));

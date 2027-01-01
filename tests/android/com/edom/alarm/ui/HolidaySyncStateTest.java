@@ -5,8 +5,10 @@ import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertFalse
 import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertTrue;
 
 import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
+import com.edom.alarm.ui.HolidaySyncCoordinator.FailurePhase;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -73,5 +75,42 @@ public final class HolidaySyncStateTest {
         assertEquals("HTTP 503", consumed.get().errorMessage, "error message preserved");
         assertEquals(null, state.peekOutcome(), "consumed error cleared");
         state.remove(recreatedObserver);
+
+        // Typed FailurePhase error and cooperative cancellation with late-callback suppression.
+        AtomicReference<HolidaySyncState.ResultCallback> cancellableInFlight = new AtomicReference<>();
+        AtomicBoolean cancelHandleInvoked = new AtomicBoolean(false);
+        HolidaySyncState cancellableState = new HolidaySyncState((HolidaySyncState.CancellableSyncRunner) (url, callback) -> {
+            cancellableInFlight.set(callback);
+            return () -> cancelHandleInvoked.set(true);
+        });
+        AtomicInteger cancelNotifications = new AtomicInteger();
+        Runnable cancelObserver = cancelNotifications::incrementAndGet;
+        cancellableState.observe(cancelObserver);
+
+        assertFalse(cancellableState.cancelSync(), "cancelSync returns false when idle");
+        assertTrue(cancellableState.startSync("https://example.org/slow.json"), "cancellable sync starts");
+        assertTrue(cancellableState.isSyncing(), "cancellable sync is active");
+        assertTrue(cancellableState.cancelSync(), "cancelSync returns true when active");
+        assertTrue(cancelHandleInvoked.get(), "cancelSync invokes underlying cancel handle");
+        assertFalse(cancellableState.isSyncing(), "cancelSync transitions immediately to idle");
+        assertEquals(null, cancellableState.peekOutcome(), "cancelSync does not emit error outcome");
+
+        // Late callbacks from the cancelled request must be ignored.
+        int notificationsAfterCancel = cancelNotifications.get();
+        cancellableInFlight.get().onError(FailurePhase.NETWORK, "Socket closed");
+        cancellableInFlight.get().onSuccess(2027, 10, 2);
+        assertEquals(notificationsAfterCancel, cancelNotifications.get(),
+                "late callbacks after cancellation do not notify observers");
+        assertEquals(null, cancellableState.peekOutcome(),
+                "late callbacks after cancellation do not buffer outcome");
+
+        // Subsequent sync delivers typed FailurePhase in Outcome.
+        assertTrue(cancellableState.startSync("https://example.org/bad-json.json"), "sync after cancel starts");
+        cancellableInFlight.get().onError(FailurePhase.INVALID_JSON, "Malformed JSON");
+        HolidaySyncState.Outcome typedError = cancellableState.consumeOutcome();
+        assertTrue(typedError != null && !typedError.success, "typed error outcome delivered");
+        assertEquals(FailurePhase.INVALID_JSON, typedError.failurePhase, "FailurePhase preserved on Outcome");
+        assertEquals("Malformed JSON", typedError.errorMessage, "error message preserved on typed Outcome");
+        cancellableState.remove(cancelObserver);
     }
 }

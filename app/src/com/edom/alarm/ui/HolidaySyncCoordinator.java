@@ -3,6 +3,7 @@ package com.edom.alarm.ui;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.Executor;
@@ -17,16 +18,84 @@ import java.util.concurrent.atomic.AtomicReference;
  * advance a monotonic generation counter so stale in-flight sync responses are discarded
  * both before and after disk commits.
  */
-final class HolidaySyncCoordinator {
+public final class HolidaySyncCoordinator {
+
+    public enum FailurePhase {
+        NONE,
+        INVALID_URL,
+        NETWORK,
+        HTTP_ERROR,
+        INSECURE_REDIRECT,
+        PAYLOAD_TOO_LARGE,
+        INVALID_JSON,
+        VALIDATION_ERROR,
+        STORAGE_ERROR,
+        SOURCE_CHANGED;
+
+        public static FailurePhase fromName(String raw) {
+            if (raw == null || raw.isEmpty()) {
+                return NONE;
+            }
+            try {
+                return FailurePhase.valueOf(raw);
+            } catch (IllegalArgumentException ignored) {
+                return NONE;
+            }
+        }
+    }
+
+    public static final class SyncSnapshot {
+        public final long lastSyncTimeMs;
+        public final boolean lastSyncSucceeded;
+        public final FailurePhase lastFailurePhase;
+        public final List<Integer> coveredYears;
+        public final int holidayCount;
+        public final int workdayCount;
+
+        public SyncSnapshot(
+                long lastSyncTimeMs,
+                boolean lastSyncSucceeded,
+                FailurePhase lastFailurePhase,
+                List<Integer> coveredYears,
+                int holidayCount,
+                int workdayCount) {
+            this.lastSyncTimeMs = lastSyncTimeMs;
+            this.lastSyncSucceeded = lastSyncSucceeded;
+            this.lastFailurePhase = lastFailurePhase != null ? lastFailurePhase : FailurePhase.NONE;
+            this.coveredYears = coveredYears != null
+                    ? Collections.unmodifiableList(coveredYears)
+                    : Collections.emptyList();
+            this.holidayCount = holidayCount;
+            this.workdayCount = workdayCount;
+        }
+
+        public boolean hasSynced() {
+            return lastSyncTimeMs > 0L;
+        }
+
+        public boolean hasFailure() {
+            return !lastSyncSucceeded && lastFailurePhase != FailurePhase.NONE;
+        }
+
+        public String yearRangeText() {
+            return HolidayRules.formatYearRange(coveredYears);
+        }
+    }
 
     interface Storage {
         String readSyncUrl();
         long readLastSyncTime();
         boolean readLastSyncStatus();
+        default String readLastSyncFailurePhase() {
+            return "";
+        }
         HolidayRules readCachedRules();
         String readBaselineVersion();
         void writeSubscriptionReset(String url, HolidayRules effectiveRules);
         void writeSyncFailure();
+        default void writeSyncFailure(String failurePhase) {
+            writeSyncFailure();
+        }
         boolean commitSyncResult(HolidayRules merged, long syncTimeMs);
         void writeBaselineRules(HolidayRules merged, String baselineVersion);
     }
@@ -97,6 +166,7 @@ final class HolidaySyncCoordinator {
         final boolean syncStatusKnown;
         final long lastSyncTime;
         final boolean lastSyncStatus;
+        final FailurePhase lastFailurePhase;
         final boolean baselineLoaded;
 
         State(
@@ -106,6 +176,7 @@ final class HolidaySyncCoordinator {
                 boolean syncStatusKnown,
                 long lastSyncTime,
                 boolean lastSyncStatus,
+                FailurePhase lastFailurePhase,
                 boolean baselineLoaded) {
             this.rules = rules;
             this.syncUrl = syncUrl;
@@ -113,11 +184,12 @@ final class HolidaySyncCoordinator {
             this.syncStatusKnown = syncStatusKnown;
             this.lastSyncTime = lastSyncTime;
             this.lastSyncStatus = lastSyncStatus;
+            this.lastFailurePhase = lastFailurePhase != null ? lastFailurePhase : FailurePhase.NONE;
             this.baselineLoaded = baselineLoaded;
         }
 
         static State initial() {
-            return new State(null, null, 0L, false, 0L, false, false);
+            return new State(null, null, 0L, false, 0L, false, FailurePhase.NONE, false);
         }
 
         State withSyncUrlIfAbsent(String resolvedUrl) {
@@ -128,6 +200,7 @@ final class HolidaySyncCoordinator {
                     syncStatusKnown,
                     lastSyncTime,
                     lastSyncStatus,
+                    lastFailurePhase,
                     baselineLoaded);
         }
 
@@ -139,6 +212,7 @@ final class HolidaySyncCoordinator {
                     true,
                     0L,
                     false,
+                    FailurePhase.NONE,
                     baselineLoaded);
         }
 
@@ -150,6 +224,7 @@ final class HolidaySyncCoordinator {
                     syncStatusKnown,
                     lastSyncTime,
                     lastSyncStatus,
+                    lastFailurePhase,
                     baselineLoaded);
         }
 
@@ -161,6 +236,7 @@ final class HolidaySyncCoordinator {
                     syncStatusKnown,
                     lastSyncTime,
                     lastSyncStatus,
+                    lastFailurePhase,
                     true);
         }
 
@@ -172,10 +248,13 @@ final class HolidaySyncCoordinator {
                     true,
                     syncTimeMs,
                     true,
+                    FailurePhase.NONE,
                     baselineLoaded);
         }
 
-        State withSyncFailed() {
+        State withSyncFailed(FailurePhase failurePhase) {
+            FailurePhase phase = failurePhase != null && failurePhase != FailurePhase.NONE
+                    ? failurePhase : FailurePhase.NETWORK;
             return new State(
                     rules,
                     syncUrl,
@@ -183,6 +262,7 @@ final class HolidaySyncCoordinator {
                     true,
                     lastSyncTime,
                     false,
+                    phase,
                     baselineLoaded);
         }
     }
@@ -450,14 +530,44 @@ final class HolidaySyncCoordinator {
         }
     }
 
+    SyncSnapshot snapshot(Storage storage, BaselineLoader baselineLoader) {
+        HolidayRules currentRules = rules(storage, baselineLoader);
+        State current = stateRef.get();
+        long lastSyncTime = current.syncStatusKnown
+                ? current.lastSyncTime
+                : storage.readLastSyncTime();
+        boolean lastSyncStatus = current.syncStatusKnown
+                ? current.lastSyncStatus
+                : storage.readLastSyncStatus();
+        FailurePhase lastFailurePhase = current.syncStatusKnown
+                ? current.lastFailurePhase
+                : FailurePhase.fromName(storage.readLastSyncFailurePhase());
+        if (!lastSyncStatus && lastSyncTime > 0L && lastFailurePhase == FailurePhase.NONE) {
+            lastFailurePhase = FailurePhase.NETWORK;
+        }
+        return new SyncSnapshot(
+                lastSyncTime,
+                lastSyncStatus,
+                lastFailurePhase,
+                currentRules.coveredYears(),
+                currentRules.holidayCount(),
+                currentRules.workdayCount());
+    }
+
     void recordSyncFailure(Storage storage, long capturedGeneration) {
+        recordSyncFailure(storage, capturedGeneration, FailurePhase.NETWORK);
+    }
+
+    void recordSyncFailure(Storage storage, long capturedGeneration, FailurePhase failurePhase) {
+        FailurePhase effectivePhase = failurePhase != null && failurePhase != FailurePhase.NONE
+                ? failurePhase : FailurePhase.NETWORK;
         while (true) {
             State current = stateRef.get();
             if (current.generation != capturedGeneration) {
                 return;
             }
-            if (stateRef.compareAndSet(current, current.withSyncFailed())) {
-                storage.writeSyncFailure();
+            if (stateRef.compareAndSet(current, current.withSyncFailed(effectivePhase))) {
+                storage.writeSyncFailure(effectivePhase.name());
                 return;
             }
         }
@@ -467,7 +577,7 @@ final class HolidaySyncCoordinator {
         while (true) {
             State current = stateRef.get();
             State cleared = new State(
-                    null, null, current.generation + 1, false, 0L, false, false);
+                    null, null, current.generation + 1, false, 0L, false, FailurePhase.NONE, false);
             if (stateRef.compareAndSet(current, cleared)) {
                 preloadScheduled.set(false);
                 return;

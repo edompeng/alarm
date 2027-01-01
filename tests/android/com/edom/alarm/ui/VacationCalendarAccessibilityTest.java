@@ -4,15 +4,25 @@ import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertEqual
 import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertFalse;
 import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertTrue;
 
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
+import com.edom.alarm.core.scheduler.DefaultNextOccurrenceCalculator;
 import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.CellState;
 import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.CellStatus;
+import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.DayBadge;
 import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.MonthMetadata;
 import java.text.SimpleDateFormat;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
+import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
 
 public final class VacationCalendarAccessibilityTest {
@@ -56,6 +66,28 @@ public final class VacationCalendarAccessibilityTest {
         String zhNotToday = VacationCalendarAccessibilityHelper.buildCellContentDescription(
                 sampleDate, Locale.SIMPLIFIED_CHINESE, false, "今天");
         assertEquals(zhDate, zhNotToday, "Non-today Chinese cell should omit 今天 label");
+
+        // 2b. Statutory holiday and compensatory workday reason labels in contentDescription
+        assertEquals(enDate + ", Statutory holiday",
+                VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                        sampleDate, Locale.ENGLISH, false, "Today", "Statutory holiday"),
+                "English statutory holiday label appended");
+        assertEquals("Today, " + enDate + ", Compensatory workday",
+                VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                        sampleDate, Locale.ENGLISH, true, "Today", "Compensatory workday"),
+                "English today + compensatory workday labels combined");
+        assertEquals(enDate,
+                VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                        sampleDate, Locale.ENGLISH, false, "Today", ""),
+                "Empty dayTypeLabel omitted in English");
+        assertEquals(zhDate + "，法定节假日",
+                VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                        sampleDate, Locale.SIMPLIFIED_CHINESE, false, "今天", "法定节假日"),
+                "Chinese statutory holiday label appended with Chinese comma");
+        assertEquals("今天，" + zhDate + "，调休补班",
+                VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                        sampleDate, Locale.SIMPLIFIED_CHINESE, true, "今天", "调休补班"),
+                "Chinese today + compensatory workday labels combined");
 
         // 3. Cell actionability flags and status mapping
         CellState blank = VacationCalendarAccessibilityHelper.describeCell(true, false, false, false);
@@ -209,6 +241,12 @@ public final class VacationCalendarAccessibilityTest {
                     VacationCalendarAccessibilityHelper.buildCellContentDescription(
                             date, Locale.SIMPLIFIED_CHINESE, cachedZh, day == 15, "今天"),
                     "Prebuilt Chinese cell description overload must match baseline for " + date);
+            assertEquals(
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.SIMPLIFIED_CHINESE, day == 15, "今天", "调休补班"),
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.SIMPLIFIED_CHINESE, cachedZh, day == 15, "今天", "调休补班"),
+                    "Prebuilt Chinese cell description with dayTypeLabel must match baseline for " + date);
         }
 
         // 7. Month header formatting matches SimpleDateFormat baseline across locales
@@ -266,5 +304,69 @@ public final class VacationCalendarAccessibilityTest {
                 }
             }
         }
+
+        // 9. Compensatory workdays (调休) and statutory holidays across month switches
+        HolidayRules rules = new HolidayRules(
+                new HashSet<>(Arrays.asList("2026-05-01", "2026-10-01")),
+                new HashSet<>(Arrays.asList("2026-05-09", "2026-09-20", "2026-10-10")));
+
+        // April 2026 (no holidays/workdays) -> May 2026 (holiday + 调休) -> September 2026 (调休) -> October 2026 (holiday + 调休)
+        MonthMetadata april2026 = VacationCalendarAccessibilityHelper.buildMonthMetadata(2026, 4);
+        DayBadge[] aprilBadges = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                april2026, true, rules::isStatutoryHoliday, rules::isCompensatoryWorkday);
+        for (int i = 0; i < april2026.daysInMonth; i++) {
+            assertEquals(DayBadge.NONE, aprilBadges[i],
+                    "April 2026 day " + (i + 1) + " should have no statutory badge");
+        }
+
+        MonthMetadata may2026 = VacationCalendarAccessibilityHelper.buildMonthMetadata(2026, 5);
+        DayBadge[] mayBadges = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                may2026, true, rules::isStatutoryHoliday, rules::isCompensatoryWorkday);
+        assertEquals(DayBadge.STATUTORY_HOLIDAY, mayBadges[0], "2026-05-01 should be STATUTORY_HOLIDAY");
+        assertEquals(DayBadge.COMPENSATORY_WORKDAY, mayBadges[8], "2026-05-09 (Saturday 调休) should be COMPENSATORY_WORKDAY");
+        assertEquals(DayBadge.NONE, mayBadges[10], "2026-05-11 normal Monday should be NONE");
+
+        // Non-statutory alarm mode suppresses all badges on the same month
+        DayBadge[] mayNonStatutory = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                may2026, false, rules::isStatutoryHoliday, rules::isCompensatoryWorkday);
+        assertEquals(DayBadge.NONE, mayNonStatutory[0], "Non-statutory mode hides holiday badge");
+        assertEquals(DayBadge.NONE, mayNonStatutory[8], "Non-statutory mode hides compensatory workday badge");
+
+        MonthMetadata sept2026 = VacationCalendarAccessibilityHelper.buildMonthMetadata(2026, 9);
+        DayBadge[] septBadges = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                sept2026, true, rules::isStatutoryHoliday, rules::isCompensatoryWorkday);
+        assertEquals(DayBadge.COMPENSATORY_WORKDAY, septBadges[19],
+                "2026-09-20 (Sunday 调休) should be COMPENSATORY_WORKDAY after month switch");
+
+        MonthMetadata oct2026 = VacationCalendarAccessibilityHelper.buildMonthMetadata(2026, 10);
+        DayBadge[] octBadges = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                oct2026, true, rules::isStatutoryHoliday, rules::isCompensatoryWorkday);
+        assertEquals(DayBadge.STATUTORY_HOLIDAY, octBadges[0],
+                "2026-10-01 should be STATUTORY_HOLIDAY after month switch");
+        assertEquals(DayBadge.COMPENSATORY_WORKDAY, octBadges[9],
+                "2026-10-10 (Saturday 调休) should be COMPENSATORY_WORKDAY after month switch");
+
+        // Verify scheduling editability aligns with badges for both Statutory Workdays (mode 2) and Statutory Rest Days (mode 3)
+        DefaultNextOccurrenceCalculator calculator = new DefaultNextOccurrenceCalculator(rules::isWorkday);
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        Instant beforeMay = LocalDate.of(2026, 4, 1).atStartOfDay(zone).toInstant();
+
+        StoredAlarm workdayAlarm = new StoredAlarm(
+                1L, 8, 0, true, AlarmDeliveryModels.REPEAT_STATUTORY_WORKDAYS, 0,
+                "Work", false, null, "", true, Collections.emptySet(),
+                0L, 0L, "", "", MissedState.NONE, "", "", 0, "");
+        assertFalse(calculator.isScheduledOnDate(workdayAlarm, LocalDate.of(2026, 5, 1), beforeMay, zone),
+                "Workday alarm does not ring on statutory holiday 2026-05-01");
+        assertTrue(calculator.isScheduledOnDate(workdayAlarm, LocalDate.of(2026, 5, 9), beforeMay, zone),
+                "Workday alarm rings on Saturday compensatory workday 2026-05-09");
+
+        StoredAlarm restDayAlarm = new StoredAlarm(
+                2L, 9, 0, true, AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS, 0,
+                "Rest", false, null, "", true, Collections.emptySet(),
+                0L, 0L, "", "", MissedState.NONE, "", "", 0, "");
+        assertTrue(calculator.isScheduledOnDate(restDayAlarm, LocalDate.of(2026, 5, 1), beforeMay, zone),
+                "Rest-day alarm rings on statutory holiday 2026-05-01");
+        assertFalse(calculator.isScheduledOnDate(restDayAlarm, LocalDate.of(2026, 5, 9), beforeMay, zone),
+                "Rest-day alarm does not ring on Saturday compensatory workday 2026-05-09");
     }
 }
