@@ -129,6 +129,11 @@
     <string name="choose_ringtone">选择</string>
     <string name="alarm_volume">闹钟音量</string>
     <string name="crescendo_duration">音量渐强</string>
+    <string name="gradual_volume">音量渐强</string>
+    <string name="gradual_volume_summary">响铃时由轻渐强，平稳过渡到目标音量</string>
+    <string name="crescendo_use_global_default">跟随全局默认</string>
+    <string name="crescendo_using_global_default">当前跟随全局默认（%1$s）</string>
+    <string name="crescendo_overrides_global_default">已覆盖全局默认（%1$s）</string>
     <string name="crescendo_off">关闭</string>
     <string name="crescendo_seconds">%1$d 秒</string>
     <string name="vibrate_on_ring">响铃时振动</string>
@@ -205,7 +210,14 @@
     <string name="ready_to_start">设置闹钟，或选择下方的小憩时长</string>
     <string name="next_day_today">今天</string>
     <string name="next_day_tomorrow">明天</string>
-    <string name="nap_edit_hint">长按修改时长</string>
+    <string name="nap_edit_presets">编辑档位</string>
+    <string name="nap_edit_action_label">修改档位</string>
+    <string name="nap_slot_option">%1$s · %2$s</string>
+    <string name="nap_button_desc">快速小憩，%1$s</string>
+    <string name="nap_duration_minutes_one">%1$d 分钟</string>
+    <string name="nap_duration_minutes_other">%1$d 分钟</string>
+    <string name="nap_duration_hours_one">%1$d 小时</string>
+    <string name="nap_duration_hours_other">%1$d 小时</string>
     <string name="alarms_count">我的闹钟  ·  %1$d</string>
     <string name="next_ring_summary">%1$s  ·  %2$s</string>
     <string name="ring_in_short">%1$s后响铃</string>
@@ -269,6 +281,7 @@
     <string name="ringtone_preview">试听</string>
     <string name="ringtone_stop">停止</string>
     <string name="ringtone_preview_error">无法试听这段铃声，请尝试其他铃声。</string>
+    <string name="ringtone_preview_focus_denied">当前音频被占用，暂时无法试听。</string>
     <string name="ringtone_busy">闹钟正在响铃，结束后可试听。</string>
     <string name="ringtone_silent">静音</string>
     <string name="ringtone_browse_local">添加本地音频</string>

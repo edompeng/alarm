@@ -101,6 +101,7 @@ public final class AlarmBackupCodec {
         public final List<NapPreset> quickNapPresets;
         public final Set<String> cachedHolidayDates;
         public final Set<String> cachedWorkdayDates;
+        public final int crescendoSeconds;
 
         public BackupSettings(
                 String language,
@@ -153,7 +154,35 @@ public final class AlarmBackupCodec {
                     holidaySyncUrl,
                     quickNapPresets,
                     Collections.emptySet(),
-                    Collections.emptySet());
+                    Collections.emptySet(),
+                    CrescendoPolicy.DEFAULT_SECONDS);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                boolean powerButtonDismissEnabled,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                int crescendoSeconds) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    RingTimeoutPolicy.DEFAULT_MINUTES,
+                    powerButtonDismissEnabled,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    Collections.emptySet(),
+                    Collections.emptySet(),
+                    crescendoSeconds);
         }
 
         public BackupSettings(
@@ -183,7 +212,8 @@ public final class AlarmBackupCodec {
                     holidaySyncUrl,
                     quickNapPresets,
                     cachedHolidayDates,
-                    cachedWorkdayDates);
+                    cachedWorkdayDates,
+                    CrescendoPolicy.DEFAULT_SECONDS);
         }
 
         public BackupSettings(
@@ -214,7 +244,8 @@ public final class AlarmBackupCodec {
                     holidaySyncUrl,
                     quickNapPresets,
                     cachedHolidayDates,
-                    cachedWorkdayDates);
+                    cachedWorkdayDates,
+                    CrescendoPolicy.DEFAULT_SECONDS);
         }
 
         public BackupSettings(
@@ -245,7 +276,41 @@ public final class AlarmBackupCodec {
                     holidaySyncUrl,
                     quickNapPresets,
                     Collections.emptySet(),
-                    Collections.emptySet());
+                    Collections.emptySet(),
+                    CrescendoPolicy.DEFAULT_SECONDS);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                int ringTimeoutMinutes,
+                boolean powerButtonDismissEnabled,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates,
+                int crescendoSeconds) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    ringTimeoutMinutes,
+                    powerButtonDismissEnabled,
+                    RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                    MathChallenge.DEFAULT_ENABLED,
+                    MathChallenge.DEFAULT_DIFFICULTY,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates,
+                    crescendoSeconds);
         }
 
         public BackupSettings(
@@ -278,7 +343,8 @@ public final class AlarmBackupCodec {
                     holidaySyncUrl,
                     quickNapPresets,
                     cachedHolidayDates,
-                    cachedWorkdayDates);
+                    cachedWorkdayDates,
+                    CrescendoPolicy.DEFAULT_SECONDS);
         }
 
         public BackupSettings(
@@ -297,6 +363,42 @@ public final class AlarmBackupCodec {
                 List<NapPreset> quickNapPresets,
                 Set<String> cachedHolidayDates,
                 Set<String> cachedWorkdayDates) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    ringTimeoutMinutes,
+                    powerButtonDismissEnabled,
+                    volumeKeyAction,
+                    mathChallengeEnabled,
+                    mathChallengeDifficulty,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates,
+                    CrescendoPolicy.DEFAULT_SECONDS);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                int ringTimeoutMinutes,
+                boolean powerButtonDismissEnabled,
+                String volumeKeyAction,
+                boolean mathChallengeEnabled,
+                int mathChallengeDifficulty,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates,
+                int crescendoSeconds) {
             this.language = validateLanguage(language);
             this.advanceNotificationEnabled = advanceNotificationEnabled;
             this.advanceNotificationMinutes = validateAdvanceMinutes(advanceNotificationMinutes);
@@ -329,6 +431,7 @@ public final class AlarmBackupCodec {
             }
             this.cachedHolidayDates = holidays;
             this.cachedWorkdayDates = workdays;
+            this.crescendoSeconds = CrescendoPolicy.normalizeGlobalDefault(crescendoSeconds);
         }
     }
 
@@ -731,6 +834,7 @@ public final class AlarmBackupCodec {
         appendBoolField(out, 4, "mathChallengeEnabled", s.mathChallengeEnabled, true);
         appendField(out, 4, "mathChallengeDifficulty", s.mathChallengeDifficulty, true);
         appendBoolField(out, 4, "deleteExpiredAlarmsEnabled", s.deleteExpiredAlarmsEnabled, true);
+        appendField(out, 4, "crescendoSeconds", s.crescendoSeconds, true);
         appendStringField(out, 4, "holidaySyncUrl", s.holidaySyncUrl, true);
         out.append("    \"quickNapPresets\": [\n");
         for (int i = 0; i < s.quickNapPresets.size(); i++) {
@@ -927,6 +1031,9 @@ public final class AlarmBackupCodec {
                 presets = defaultNapPresets();
             }
 
+            int crescendoSeconds = map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null
+                    ? requireInt(map.get("crescendoSeconds"), "settings.crescendoSeconds")
+                    : CrescendoPolicy.DEFAULT_SECONDS;
             Set<String> cachedHolidayDates = decodeIsoDateArray(
                     map, "cachedHolidayDates", "settings.cachedHolidayDates");
             Set<String> cachedWorkdayDates = decodeIsoDateArray(
@@ -947,7 +1054,8 @@ public final class AlarmBackupCodec {
                     holidayUrl,
                     presets,
                     cachedHolidayDates,
-                    cachedWorkdayDates);
+                    cachedWorkdayDates,
+                    crescendoSeconds);
         } catch (IllegalArgumentException invalid) {
             throw new BackupFormatException(
                     BackupFormatException.Reason.INVALID_SCHEMA, invalid.getMessage());
@@ -986,10 +1094,10 @@ public final class AlarmBackupCodec {
                     : "Default Alarm Sound";
             boolean vibrateEnabled = map.containsKey("vibrateEnabled")
                     ? requireBoolean(map.get("vibrateEnabled"), prefix + ".vibrateEnabled") : true;
-            int crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
+            int crescendoSeconds = CrescendoPolicy.normalizeAlarmOverride(
                     map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null
                             ? requireInt(map.get("crescendoSeconds"), prefix + ".crescendoSeconds")
-                            : AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS);
+                            : CrescendoPolicy.USE_GLOBAL_DEFAULT);
             int targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
                     map.containsKey("targetVolumePercent") && map.get("targetVolumePercent") != null
                             ? requireInt(map.get("targetVolumePercent"), prefix + ".targetVolumePercent")
