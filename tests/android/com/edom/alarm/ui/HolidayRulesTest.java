@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 public final class HolidayRulesTest {
@@ -80,5 +81,43 @@ public final class HolidayRulesTest {
         AlarmDeliveryTestSupport.assertTrue(dirty.holidays.contains("2027-05-01")
                         && dirty.workdays.contains("2027-05-02"),
                 "raw string sets remain available for persistence and getters");
+
+        // Statutory holiday / compensatory workday classification and metadata helpers
+        AlarmDeliveryTestSupport.assertTrue(dirty.isStatutoryHoliday(LocalDate.of(2027, 5, 1)),
+                "2027-05-01 is classified as a statutory holiday");
+        AlarmDeliveryTestSupport.assertFalse(dirty.isCompensatoryWorkday(LocalDate.of(2027, 5, 1)),
+                "2027-05-01 is not a compensatory workday");
+        AlarmDeliveryTestSupport.assertTrue(dirty.isCompensatoryWorkday(LocalDate.of(2027, 5, 2)),
+                "workdays override holidays for compensatory workday classification");
+        AlarmDeliveryTestSupport.assertFalse(dirty.isStatutoryHoliday(LocalDate.of(2027, 5, 2)),
+                "overlapping workday date is not classified as statutory holiday");
+        AlarmDeliveryTestSupport.assertFalse(dirty.isStatutoryHoliday(null),
+                "null date is not a statutory holiday");
+        AlarmDeliveryTestSupport.assertFalse(dirty.isCompensatoryWorkday(null),
+                "null date is not a compensatory workday");
+        AlarmDeliveryTestSupport.assertEquals(2, dirty.holidayCount(),
+                "holidayCount counts only valid parsed holiday dates");
+        AlarmDeliveryTestSupport.assertEquals(1, dirty.workdayCount(),
+                "workdayCount counts only valid parsed workday dates");
+        AlarmDeliveryTestSupport.assertEquals(List.of(2027), dirty.coveredYears(),
+                "coveredYears returns sorted distinct years from valid dates");
+        AlarmDeliveryTestSupport.assertEquals(List.of(2026, 2027), rules.coveredYears(),
+                "coveredYears spans multiple sorted years");
+        AlarmDeliveryTestSupport.assertEquals("", HolidayRules.formatYearRange(List.of()),
+                "empty year range formats to empty string");
+        AlarmDeliveryTestSupport.assertEquals("2026", HolidayRules.formatYearRange(List.of(2026)),
+                "single year formats without range separator");
+        AlarmDeliveryTestSupport.assertEquals("2026–2027", HolidayRules.formatYearRange(List.of(2026, 2027)),
+                "contiguous years format with en-dash range");
+        AlarmDeliveryTestSupport.assertEquals("2025, 2027", HolidayRules.formatYearRange(List.of(2025, 2027)),
+                "non-contiguous years format as comma-separated list");
+
+        try {
+            HolidayRules.readPayload(new ByteArrayInputStream(new byte[HolidayRules.MAX_BYTES + 1]));
+            throw new AssertionError("oversized payload must throw PayloadTooLargeException");
+        } catch (HolidayRules.PayloadTooLargeException expected) {
+            AlarmDeliveryTestSupport.assertTrue(expected.getMessage().contains("1 MiB"),
+                    "PayloadTooLargeException preserves size limit message");
+        }
     }
 }

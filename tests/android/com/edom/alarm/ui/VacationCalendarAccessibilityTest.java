@@ -52,6 +52,28 @@ public final class VacationCalendarAccessibilityTest {
                 sampleDate, Locale.SIMPLIFIED_CHINESE, false, "今天");
         assertEquals(zhDate, zhNotToday, "Non-today Chinese cell should omit 今天 label");
 
+        // 2b. Statutory holiday and compensatory workday reason labels in contentDescription
+        assertEquals(enDate + ", Statutory holiday",
+                VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                        sampleDate, Locale.ENGLISH, false, "Today", "Statutory holiday"),
+                "English statutory holiday label appended");
+        assertEquals("Today, " + enDate + ", Compensatory workday",
+                VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                        sampleDate, Locale.ENGLISH, true, "Today", "Compensatory workday"),
+                "English today + compensatory workday labels combined");
+        assertEquals(enDate,
+                VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                        sampleDate, Locale.ENGLISH, false, "Today", ""),
+                "Empty dayTypeLabel omitted in English");
+        assertEquals(zhDate + "，法定节假日",
+                VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                        sampleDate, Locale.SIMPLIFIED_CHINESE, false, "今天", "法定节假日"),
+                "Chinese statutory holiday label appended with Chinese comma");
+        assertEquals("今天，" + zhDate + "，调休补班",
+                VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                        sampleDate, Locale.SIMPLIFIED_CHINESE, true, "今天", "调休补班"),
+                "Chinese today + compensatory workday labels combined");
+
         // 3. Cell actionability flags and status mapping
         CellState blank = VacationCalendarAccessibilityHelper.describeCell(true, false, false, false);
         assertFalse(blank.importantForAccessibility, "blank offset cell should be hidden from TalkBack");

@@ -85,13 +85,24 @@ public final class VacationCalendarAccessibilityHelper {
 
     public static String buildCellContentDescription(LocalDate date, Locale locale,
                                                      boolean isToday, String todayLabel) {
+        return buildCellContentDescription(date, locale, isToday, todayLabel, null);
+    }
+
+    public static String buildCellContentDescription(LocalDate date, Locale locale,
+                                                     boolean isToday, String todayLabel,
+                                                     String dayTypeLabel) {
         Locale effectiveLocale = locale != null ? locale : Locale.getDefault();
         String formattedDate = formatAccessibleDate(date, effectiveLocale);
-        if (!isToday || todayLabel == null || todayLabel.isEmpty()) {
-            return formattedDate;
-        }
         String separator = "zh".equals(effectiveLocale.getLanguage()) ? "，" : ", ";
-        return todayLabel + separator + formattedDate;
+        StringBuilder builder = new StringBuilder();
+        if (isToday && todayLabel != null && !todayLabel.isEmpty()) {
+            builder.append(todayLabel).append(separator);
+        }
+        builder.append(formattedDate);
+        if (dayTypeLabel != null && !dayTypeLabel.isEmpty()) {
+            builder.append(separator).append(dayTypeLabel);
+        }
+        return builder.toString();
     }
 
     public static String formatToggleAnnouncement(LocalDate date, Locale locale, boolean skipped,

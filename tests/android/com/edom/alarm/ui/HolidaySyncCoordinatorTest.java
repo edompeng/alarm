@@ -3,9 +3,11 @@ package com.edom.alarm.ui;
 import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
 import com.edom.alarm.ui.HolidaySyncCoordinator.AutoSyncPlan;
 import com.edom.alarm.ui.HolidaySyncCoordinator.BaselineLoader;
+import com.edom.alarm.ui.HolidaySyncCoordinator.FailurePhase;
 import com.edom.alarm.ui.HolidaySyncCoordinator.ManualSyncContext;
 import com.edom.alarm.ui.HolidaySyncCoordinator.ParsedRules;
 import com.edom.alarm.ui.HolidaySyncCoordinator.Storage;
+import com.edom.alarm.ui.HolidaySyncCoordinator.SyncSnapshot;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -48,6 +50,7 @@ public final class HolidaySyncCoordinatorTest {
         testColdStartAsyncPreloadAndWorkdayEquivalence();
         testCustomSubscriptionBaselineUpgradePreservesCoveredYears();
         testCommitFailureDoesNotPublishAndInvalidateResetsState();
+        testSnapshotAndFailurePhasePersistence();
     }
 
     private static void testRulesAndSaveSubscriptionDoNotBlockDuringCommit() throws Exception {
@@ -589,6 +592,100 @@ public final class HolidaySyncCoordinatorTest {
         }
     }
 
+    private static void testSnapshotAndFailurePhasePersistence() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            AtomicLong now = new AtomicLong(1_700_000_000_000L);
+            InMemoryStorage storage = new InMemoryStorage(
+                    DEFAULT_URL,
+                    new HolidayRules(Set.of("2026-01-01", "2027-01-01"), Set.of("2026-01-04")),
+                    BASELINE_VERSION);
+            HolidaySyncCoordinator coordinator = new HolidaySyncCoordinator(
+                    executor, Runnable::run, now::get, null,
+                    DEFAULT_URL, BASELINE_VERSION, SEVEN_DAYS_MS);
+
+            // Initial snapshot reflects baseline/cached rules with no failure phase.
+            SyncSnapshot initial = coordinator.snapshot(storage, null);
+            AlarmDeliveryTestSupport.assertEquals(0L, initial.lastSyncTimeMs, "initial lastSyncTimeMs is 0");
+            AlarmDeliveryTestSupport.assertFalse(initial.lastSyncSucceeded, "initial lastSyncSucceeded is false");
+            AlarmDeliveryTestSupport.assertFalse(initial.hasSynced(), "initial hasSynced is false");
+            AlarmDeliveryTestSupport.assertFalse(initial.hasFailure(), "initial hasFailure is false");
+            AlarmDeliveryTestSupport.assertEquals(FailurePhase.NONE, initial.lastFailurePhase,
+                    "initial failure phase is NONE");
+            AlarmDeliveryTestSupport.assertEquals(2, initial.holidayCount, "snapshot exposes holiday count");
+            AlarmDeliveryTestSupport.assertEquals(1, initial.workdayCount, "snapshot exposes workday count");
+            AlarmDeliveryTestSupport.assertEquals("2026–2027", initial.yearRangeText(),
+                    "snapshot exposes formatted year range");
+
+            // Recording a typed failure persists the phase and surfaces it in snapshot.
+            long gen = coordinator.currentGeneration();
+            coordinator.recordSyncFailure(storage, gen, FailurePhase.NETWORK);
+            drain(executor);
+            SyncSnapshot failed = coordinator.snapshot(storage, null);
+            AlarmDeliveryTestSupport.assertFalse(failed.lastSyncSucceeded, "failed sync keeps success false");
+            AlarmDeliveryTestSupport.assertTrue(failed.hasFailure(), "failed sync reports hasFailure");
+            AlarmDeliveryTestSupport.assertEquals(FailurePhase.NETWORK, failed.lastFailurePhase,
+                    "failed sync records NETWORK phase");
+            AlarmDeliveryTestSupport.assertEquals("NETWORK", storage.readLastSyncFailurePhase(),
+                    "disk storage persists failure phase name");
+
+            // Fresh coordinator instance restores failure phase from disk.
+            HolidaySyncCoordinator restarted = new HolidaySyncCoordinator(
+                    executor, Runnable::run, now::get, null,
+                    DEFAULT_URL, BASELINE_VERSION, SEVEN_DAYS_MS);
+            SyncSnapshot restored = restarted.snapshot(storage, null);
+            AlarmDeliveryTestSupport.assertEquals(FailurePhase.NETWORK, restored.lastFailurePhase,
+                    "restarted coordinator restores persisted failure phase");
+
+            // Stale generation failure does not overwrite current failure phase.
+            coordinator.recordSyncFailure(storage, gen - 1, FailurePhase.HTTP_ERROR);
+            drain(executor);
+            AlarmDeliveryTestSupport.assertEquals(FailurePhase.NETWORK,
+                    coordinator.snapshot(storage, null).lastFailurePhase,
+                    "stale failure does not clobber current failure phase");
+
+            // Successful sync clears failure phase in memory and on disk.
+            AutoSyncPlan plan = coordinator.planAutoSync(storage);
+            ParsedRules remote = new ParsedRules(
+                    2027, true, Set.of("2027-01-01"), Set.of("2027-01-31"), Set.of("2027"));
+            AlarmDeliveryTestSupport.assertTrue(
+                    coordinator.persistSyncResult(storage, remote, plan.effectiveSyncUrl,
+                            plan.effectiveSyncUrl, plan.capturedGeneration),
+                    "sync commit succeeds");
+            SyncSnapshot synced = coordinator.snapshot(storage, null);
+            AlarmDeliveryTestSupport.assertTrue(synced.lastSyncSucceeded, "synced snapshot reports success");
+            AlarmDeliveryTestSupport.assertTrue(synced.hasSynced(), "synced snapshot reports hasSynced");
+            AlarmDeliveryTestSupport.assertFalse(synced.hasFailure(), "synced snapshot clears hasFailure");
+            AlarmDeliveryTestSupport.assertEquals(now.get(), synced.lastSyncTimeMs, "synced snapshot records timestamp");
+            AlarmDeliveryTestSupport.assertEquals(FailurePhase.NONE, synced.lastFailurePhase,
+                    "successful sync clears failure phase");
+            AlarmDeliveryTestSupport.assertEquals("", storage.readLastSyncFailurePhase(),
+                    "disk failure phase cleared on success");
+
+            // Switching subscription clears failure phase.
+            coordinator.recordSyncFailure(storage, coordinator.currentGeneration(), FailurePhase.INVALID_JSON);
+            drain(executor);
+            AlarmDeliveryTestSupport.assertEquals(FailurePhase.INVALID_JSON,
+                    coordinator.snapshot(storage, null).lastFailurePhase,
+                    "failure phase recorded before subscription reset");
+            AlarmDeliveryTestSupport.assertTrue(
+                    coordinator.saveSubscription(storage, "https://custom.example.org/holidays.json"),
+                    "subscription switch succeeds");
+            drain(executor);
+            SyncSnapshot reset = coordinator.snapshot(storage, null);
+            AlarmDeliveryTestSupport.assertEquals(FailurePhase.NONE, reset.lastFailurePhase,
+                    "subscription switch clears failure phase");
+            AlarmDeliveryTestSupport.assertFalse(reset.hasFailure(), "subscription switch clears hasFailure");
+            AlarmDeliveryTestSupport.assertEquals(FailurePhase.NONE, FailurePhase.fromName("UNKNOWN_VALUE"),
+                    "unknown failure phase name falls back to NONE");
+            AlarmDeliveryTestSupport.assertEquals(FailurePhase.PAYLOAD_TOO_LARGE,
+                    FailurePhase.fromName("PAYLOAD_TOO_LARGE"),
+                    "known failure phase name parses back");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
     private static ParsedRules parseBundledBaselineFile() throws IOException {
         Path path = Paths.get("app", "res", "raw", "statutory_holidays_baseline.json");
         String json = Files.readString(path, StandardCharsets.UTF_8);
@@ -623,6 +720,7 @@ public final class HolidaySyncCoordinatorTest {
         private volatile String syncUrl;
         private volatile long lastSyncTime;
         private volatile boolean lastSyncStatus;
+        private volatile String lastSyncFailurePhase = "";
         private volatile HolidayRules cachedRules;
         private volatile String baselineVersion;
         final AtomicInteger commitCount = new AtomicInteger();
@@ -651,6 +749,11 @@ public final class HolidaySyncCoordinatorTest {
         }
 
         @Override
+        public String readLastSyncFailurePhase() {
+            return lastSyncFailurePhase;
+        }
+
+        @Override
         public HolidayRules readCachedRules() {
             return cachedRules;
         }
@@ -668,11 +771,18 @@ public final class HolidaySyncCoordinatorTest {
             }
             this.lastSyncTime = 0L;
             this.lastSyncStatus = false;
+            this.lastSyncFailurePhase = "";
         }
 
         @Override
         public void writeSyncFailure() {
+            writeSyncFailure(null);
+        }
+
+        @Override
+        public void writeSyncFailure(String failurePhase) {
             this.lastSyncStatus = false;
+            this.lastSyncFailurePhase = failurePhase != null ? failurePhase : "";
         }
 
         @Override
@@ -688,6 +798,7 @@ public final class HolidaySyncCoordinatorTest {
             this.cachedRules = merged;
             this.lastSyncTime = syncTimeMs;
             this.lastSyncStatus = true;
+            this.lastSyncFailurePhase = "";
             return true;
         }
 

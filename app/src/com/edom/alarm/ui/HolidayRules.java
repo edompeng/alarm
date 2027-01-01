@@ -7,23 +7,35 @@ import java.nio.charset.StandardCharsets;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
 /** An immutable calendar snapshot. A sync replaces complete years, including removed dates. */
 final class HolidayRules {
     static final int MAX_BYTES = 1 << 20;
+
+    static final class PayloadTooLargeException extends IOException {
+        PayloadTooLargeException(String message) {
+            super(message);
+        }
+    }
+
     final Set<String> holidays;
     final Set<String> workdays;
     private final Set<LocalDate> holidayDates;
     private final Set<LocalDate> workdayDates;
+    private final List<Integer> coveredYears;
 
     HolidayRules(Set<String> holidays, Set<String> workdays) {
         this.holidays = Collections.unmodifiableSet(new HashSet<>(holidays));
         this.workdays = Collections.unmodifiableSet(new HashSet<>(workdays));
         this.holidayDates = parseDates(this.holidays);
         this.workdayDates = parseDates(this.workdays);
+        this.coveredYears = computeCoveredYears(this.holidayDates, this.workdayDates);
     }
 
     boolean isWorkday(LocalDate date) {
@@ -35,6 +47,70 @@ final class HolidayRules {
         }
         DayOfWeek day = date.getDayOfWeek();
         return day != DayOfWeek.SATURDAY && day != DayOfWeek.SUNDAY;
+    }
+
+    boolean isStatutoryHoliday(LocalDate date) {
+        return date != null && holidayDates.contains(date) && !workdayDates.contains(date);
+    }
+
+    boolean isCompensatoryWorkday(LocalDate date) {
+        return date != null && workdayDates.contains(date);
+    }
+
+    int holidayCount() {
+        return holidayDates.size();
+    }
+
+    int workdayCount() {
+        return workdayDates.size();
+    }
+
+    List<Integer> coveredYears() {
+        return coveredYears;
+    }
+
+    static String formatYearRange(List<Integer> years) {
+        if (years == null || years.isEmpty()) {
+            return "";
+        }
+        int first = years.get(0);
+        int last = years.get(years.size() - 1);
+        if (first == last) {
+            return String.valueOf(first);
+        }
+        boolean contiguous = true;
+        for (int i = 1; i < years.size(); i++) {
+            if (years.get(i) != years.get(i - 1) + 1) {
+                contiguous = false;
+                break;
+            }
+        }
+        if (contiguous) {
+            return first + "–" + last;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < years.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(years.get(i));
+        }
+        return sb.toString();
+    }
+
+    private static List<Integer> computeCoveredYears(
+            Set<LocalDate> holidayDates, Set<LocalDate> workdayDates) {
+        if (holidayDates.isEmpty() && workdayDates.isEmpty()) {
+            return Collections.emptyList();
+        }
+        TreeSet<Integer> years = new TreeSet<>();
+        for (LocalDate d : holidayDates) {
+            years.add(d.getYear());
+        }
+        for (LocalDate d : workdayDates) {
+            years.add(d.getYear());
+        }
+        return Collections.unmodifiableList(new ArrayList<>(years));
     }
 
     private static Set<LocalDate> parseDates(Set<String> rawDates) {
@@ -104,7 +180,7 @@ final class HolidayRules {
         int count;
         while ((count = stream.read(buffer)) != -1) {
             if (out.size() + count > MAX_BYTES) {
-                throw new IOException("Holiday payload exceeds 1 MiB");
+                throw new PayloadTooLargeException("Holiday payload exceeds 1 MiB");
             }
             out.write(buffer, 0, count);
         }

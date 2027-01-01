@@ -42,6 +42,7 @@ public class AlarmEditDialog extends AlarmDialog {
     private TimePicker mTpTime;
     private EditText mEtLabel;
     private RadioGroup mRgRepeat;
+    private TextView mTvWorkdaysCoverage;
     private LinearLayout mLayoutCustomDays;
     private ToggleButton[] mDayButtons;
     private TextView mPreview;
@@ -73,6 +74,7 @@ public class AlarmEditDialog extends AlarmDialog {
         mTpTime = findViewById(R.id.tp_time);
         mEtLabel = findViewById(R.id.et_alarm_label);
         mRgRepeat = findViewById(R.id.rg_repeat_mode);
+        mTvWorkdaysCoverage = findViewById(R.id.tv_workdays_coverage);
         mLayoutCustomDays = findViewById(R.id.layout_custom_days);
         mBtnDelete = findViewById(R.id.btn_delete_alarm);
         mTvRingtoneName = findViewById(R.id.tv_ringtone_name);
@@ -138,8 +140,10 @@ public class AlarmEditDialog extends AlarmDialog {
         mRgRepeat.setOnCheckedChangeListener((group, checkedId) -> {
             mLayoutCustomDays.setVisibility(checkedId == R.id.rb_repeat_custom
                     ? View.VISIBLE : View.GONE);
+            updateWorkdaysCoverage();
             updatePreview();
         });
+        updateWorkdaysCoverage();
         findViewById(R.id.btn_repeat_weekdays).setOnClickListener(v -> setDaysBitmask(0x3E));
         findViewById(R.id.btn_repeat_weekends).setOnClickListener(v -> setDaysBitmask(0x41));
         findViewById(R.id.btn_repeat_daily).setOnClickListener(v -> setDaysBitmask(0x7F));
@@ -215,6 +219,7 @@ public class AlarmEditDialog extends AlarmDialog {
                 state.getBoolean(RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT, false));
         mLayoutCustomDays.setVisibility(mRgRepeat.getCheckedRadioButtonId() == R.id.rb_repeat_custom
                 ? View.VISIBLE : View.GONE);
+        updateWorkdaysCoverage();
         updatePreview();
         if (mExistingItem != null && state.getBoolean(STATE_DELETE_CONFIRM_OPEN, false)) {
             showDeleteConfirmation();
@@ -263,7 +268,40 @@ public class AlarmEditDialog extends AlarmDialog {
     @Override
     protected void onStart() {
         super.onStart();
+        updateWorkdaysCoverage();
         updatePreview();
+    }
+
+    private void updateWorkdaysCoverage() {
+        if (mTvWorkdaysCoverage == null || mRgRepeat == null) {
+            return;
+        }
+        if (mRgRepeat.getCheckedRadioButtonId() != R.id.rb_repeat_workdays) {
+            mTvWorkdaysCoverage.setVisibility(View.GONE);
+            return;
+        }
+        mTvWorkdaysCoverage.setVisibility(View.VISIBLE);
+        Context context = getContext();
+        HolidaySyncCoordinator.SyncSnapshot snapshot = HolidaySyncManager.getSyncSnapshot(context);
+        String yearRange = snapshot.yearRangeText();
+        if (yearRange.isEmpty()) {
+            mTvWorkdaysCoverage.setText(R.string.edit_workdays_coverage_empty);
+            mTvWorkdaysCoverage.setTextColor(context.getColor(R.color.warning_text));
+        } else if (snapshot.hasFailure()) {
+            mTvWorkdaysCoverage.setText(context.getString(
+                    R.string.edit_workdays_coverage_failed, yearRange));
+            mTvWorkdaysCoverage.setTextColor(context.getColor(R.color.warning_text));
+        } else if (snapshot.hasSynced()) {
+            String dateText = VacationCalendarDialog.formatShortSyncDate(
+                    context, snapshot.lastSyncTimeMs);
+            mTvWorkdaysCoverage.setText(context.getString(
+                    R.string.edit_workdays_coverage_synced, yearRange, dateText));
+            mTvWorkdaysCoverage.setTextColor(context.getColor(R.color.text_secondary));
+        } else {
+            mTvWorkdaysCoverage.setText(context.getString(
+                    R.string.edit_workdays_coverage_baseline, yearRange));
+            mTvWorkdaysCoverage.setTextColor(context.getColor(R.color.text_secondary));
+        }
     }
 
     @Override
