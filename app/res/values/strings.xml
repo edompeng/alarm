@@ -262,6 +262,7 @@
     <string name="ringtone_preview">Preview</string>
     <string name="ringtone_stop">Stop</string>
     <string name="ringtone_preview_error">Unable to preview this sound. Try a different one.</string>
+    <string name="ringtone_preview_focus_denied">Unable to preview right now because another audio session is active.</string>
     <string name="ringtone_busy">An alarm is ringing. Preview will be available when it stops.</string>
     <string name="ringtone_silent">Silent</string>
     <string name="ringtone_browse_local">Choose local audio file…</string>

@@ -402,6 +402,7 @@ class AndroidResourceTest(unittest.TestCase):
             "nap_duration_minutes_other",
             "nap_duration_hours_one",
             "nap_duration_hours_other",
+            "ringtone_preview_focus_denied",
         )
         for folder in ("values", "values-zh-rCN"):
             strings = {
