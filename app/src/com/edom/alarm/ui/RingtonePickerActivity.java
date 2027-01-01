@@ -33,9 +33,11 @@ import java.util.Set;
 public final class RingtonePickerActivity extends Activity {
     public static final String EXTRA_SELECTED_URI = "extra_selected_uri";
     static final String EXTRA_SELECTED_TITLE = "extra_selected_title";
+    static final String EXTRA_REQUIRES_PERSISTABLE_GRANT = "extra_requires_persistable_grant";
     static final int PICK_SOUND = 2001;
     private static final int PICK_LOCAL_AUDIO = 2002;
     private static final long PREVIEW_MS = 5_000L;
+    private static final String STATE_PENDING_LOCAL_GRANTS = "pending_local_grants";
 
     private static final class Tone {
         final String title;
@@ -52,6 +54,7 @@ public final class RingtonePickerActivity extends Activity {
     }
 
     private final List<Tone> tones = new ArrayList<>();
+    private final Set<String> pendingLocalGrantUris = new HashSet<>();
     private final Runnable endPreview = this::stopPreview;
     private volatile String selectedUri;
     private volatile String customToneTitle;
@@ -86,6 +89,17 @@ public final class RingtonePickerActivity extends Activity {
         selectedUri = state == null ? getIntent().getStringExtra(EXTRA_SELECTED_URI)
                 : state.getString(EXTRA_SELECTED_URI);
         customToneTitle = state == null ? null : state.getString(EXTRA_SELECTED_TITLE);
+        if (state == null) {
+            if (getIntent().getBooleanExtra(EXTRA_REQUIRES_PERSISTABLE_GRANT, false)
+                    && selectedUri != null && !selectedUri.isEmpty()) {
+                pendingLocalGrantUris.add(selectedUri);
+            }
+        } else {
+            ArrayList<String> savedGrants = state.getStringArrayList(STATE_PENDING_LOCAL_GRANTS);
+            if (savedGrants != null) {
+                pendingLocalGrantUris.addAll(savedGrants);
+            }
+        }
         findViewById(R.id.btn_browse_ringtone).setOnClickListener(v -> openLocalAudioPicker());
         findViewById(R.id.btn_cancel_ringtone).setOnClickListener(v -> finish());
         preview.setOnClickListener(v -> {
@@ -109,9 +123,20 @@ public final class RingtonePickerActivity extends Activity {
                 return;
             }
             Tone tone = tones.get(position);
-            setResult(RESULT_OK, new Intent()
-                    .putExtra(EXTRA_SELECTED_URI, tone.uri.toString())
-                    .putExtra(EXTRA_SELECTED_TITLE, tone.title));
+            String uriString = tone.uri.toString();
+            boolean requiresPersistableGrant = pendingLocalGrantUris.contains(uriString);
+            Intent result = new Intent()
+                    .putExtra(EXTRA_SELECTED_URI, uriString)
+                    .putExtra(EXTRA_SELECTED_TITLE, tone.title)
+                    .putExtra(EXTRA_REQUIRES_PERSISTABLE_GRANT, requiresPersistableGrant);
+            if (requiresPersistableGrant) {
+                // Forward the temporary persistable grant to MainActivity so it is persisted
+                // only when the user confirms saving the alarm.
+                result.setData(tone.uri);
+                result.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            }
+            setResult(RESULT_OK, result);
             finish();
         });
         list.setOnItemClickListener((parent, view, position, id) -> {
@@ -147,19 +172,15 @@ public final class RingtonePickerActivity extends Activity {
             return;
         }
         Uri uri = data.getData();
-        int takeFlags = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
-        if (takeFlags == 0) {
-            takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
-        }
-        try {
-            getContentResolver().takePersistableUriPermission(uri, takeFlags);
-        } catch (SecurityException denied) {
+        if (!isUriReadable(uri)) {
             Toast.makeText(this, R.string.ringtone_permission_error, Toast.LENGTH_LONG).show();
             return;
         }
+        String uriString = uri.toString();
+        pendingLocalGrantUris.add(uriString);
         String title = resolveDisplayName(uri);
         stopPreview();
-        selectedUri = uri.toString();
+        selectedUri = uriString;
         customToneTitle = title;
         if (adapter != null) {
             int index = findToneIndex(selectedUri);
@@ -360,6 +381,7 @@ public final class RingtonePickerActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putString(EXTRA_SELECTED_URI, selectedUri);
         out.putString(EXTRA_SELECTED_TITLE, customToneTitle);
+        out.putStringArrayList(STATE_PENDING_LOCAL_GRANTS, new ArrayList<>(pendingLocalGrantUris));
     }
 
     private void updatePlayback() {

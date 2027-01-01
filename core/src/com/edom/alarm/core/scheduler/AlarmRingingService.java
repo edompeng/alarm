@@ -521,6 +521,10 @@ public final class AlarmRingingService extends Service {
             application.registrationGateway().cancel(alarmId);
             application.registrationGateway().cancelAdvanceNotification(alarmId);
         }
+        if (remaining == null) {
+            application.ringtoneUriPermissionManager()
+                    .pruneUnreferencedPermissions(application.alarmStore().loadAll());
+        }
     }
 
     /**
