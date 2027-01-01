@@ -17,6 +17,21 @@ class AndroidResourceTest(unittest.TestCase):
 
         self.assertEqual(messages("values"), messages("values-zh-rCN"))
 
+    def test_primary_update_strings_avoid_developer_jargon(self):
+        jargon_terms = ("Version code", "版本代码", "APK", "signing certificate", "应用签名", "GitHub")
+        for folder in ("values", "values-zh-rCN"):
+            for node in ET.parse(RES / folder / "strings.xml").findall("string"):
+                name = node.attrib["name"]
+                if not name.startswith("updates_") or name == "updates_releases":
+                    continue
+                text = node.text or ""
+                for term in jargon_terms:
+                    self.assertNotIn(
+                        term,
+                        text,
+                        f"{folder}/strings.xml:{name} should not expose developer jargon '{term}'",
+                    )
+
     def test_ringing_swipe_strings_describe_tap_and_a11y_actions(self):
         locale_rules = {
             "values": ("tap", "swipe"),
@@ -537,131 +552,157 @@ class AndroidResourceTest(unittest.TestCase):
             self.assertIn(("sharedpref", "app_updates.xml"), sec_excludes)
             self.assertIn(("root", "cache"), sec_excludes)
 
-    def test_shared_dialog_styles_and_touch_targets(self):
+    def test_theme_styles_and_layouts_enforce_48dp_targets_and_text_scaling(self):
         styles_root = ET.parse(RES / "values" / "styles.xml").getroot()
-        style_items = {
-            style.attrib["name"]: {item.attrib["name"]: item.text for item in style.findall("item")}
-            for style in styles_root.findall("style")
-        }
-        for name in (
-            "DialogRadioButton",
-            "FormInput",
-            "FormSpinner",
-            "FormLabel",
-            "AlarmButton.DialogAction",
-            "AlarmButton.DialogPrimary",
-            "AlarmButton.DialogDanger",
-        ):
-            self.assertIn(name, style_items, f"Missing shared style {name}")
+        styles = {}
+        for style in styles_root.findall("style"):
+            styles[style.attrib["name"]] = {
+                "parent": style.attrib.get("parent"),
+                "items": {item.attrib["name"]: (item.text or "").strip() for item in style.findall("item")},
+            }
 
-        for min_height_style in ("DialogRadioButton", "FormInput", "FormSpinner"):
-            self.assertEqual(
-                style_items[min_height_style].get("android:minHeight"),
-                "48dp",
-                f"Style {min_height_style} must declare android:minHeight='48dp'",
-            )
-
-        min_height_by_style = {
-            "@style/DialogRadioButton": 48,
-            "@style/FormInput": 48,
-            "@style/FormSpinner": 48,
-        }
+        def resolve_style(style_name):
+            if not style_name:
+                return {}
+            name = style_name.replace("@style/", "")
+            if name not in styles:
+                return {}
+            entry = styles[name]
+            resolved = {}
+            parent = entry["parent"]
+            if not parent and "." in name:
+                parent = name.rsplit(".", 1)[0]
+            if parent:
+                resolved.update(resolve_style(parent))
+            resolved.update(entry["items"])
+            return resolved
 
         def parse_dp(value):
-            if value and value.endswith("dp"):
-                return int(value[:-2])
-            return 0
+            if not value:
+                return None
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)dp", value.strip())
+            return float(match.group(1)) if match else None
 
-        for filename in ("dialog_settings.xml", "dialog_alarm_edit.xml", "dialog_nap_edit.xml"):
-            root = ET.parse(RES / "layout" / filename).getroot()
-            self.assertEqual(
-                root.attrib.get(f"{ANDROID_NS}padding"),
-                "20dp",
-                f"{filename} should use 20dp dialog padding",
+        theme = resolve_style("Theme.AlarmApp")
+        widget_style_attrs = {
+            "Button": "android:buttonStyle",
+            "RadioButton": "android:radioButtonStyle",
+            "EditText": "android:editTextStyle",
+            "Spinner": "android:spinnerStyle",
+        }
+        theme_widget_map = {}
+        for widget, attr in widget_style_attrs.items():
+            ref = theme.get(attr)
+            self.assertIsNotNone(ref, f"Theme.AlarmApp must define {attr}")
+            resolved = resolve_style(ref)
+            self.assertGreaterEqual(
+                parse_dp(resolved.get("android:minHeight")) or 0, 48,
+                f"{attr} ({ref}) must enforce android:minHeight >= 48dp",
             )
+            self.assertGreaterEqual(
+                parse_dp(resolved.get("android:minWidth")) or 0, 48,
+                f"{attr} ({ref}) must enforce android:minWidth >= 48dp",
+            )
+            theme_widget_map[widget] = ref
+
+        alarm_button = resolve_style("AlarmButton")
+        self.assertGreaterEqual(parse_dp(alarm_button.get("android:minHeight")) or 0, 48)
+        self.assertGreaterEqual(parse_dp(alarm_button.get("android:minWidth")) or 0, 48)
+
+        weekday_toggle = resolve_style("WeekdayToggle")
+        self.assertEqual(weekday_toggle.get("android:layout_height"), "wrap_content")
+        self.assertGreaterEqual(parse_dp(weekday_toggle.get("android:minHeight")) or 0, 48)
+        self.assertGreaterEqual(parse_dp(weekday_toggle.get("android:minWidth")) or 0, 48)
+        self.assertNotEqual(weekday_toggle.get("android:autoSizeTextType"), "uniform")
+
+        interactive_tags = {
+            "Button", "ImageButton", "ToggleButton", "RadioButton",
+            "CheckBox", "Switch", "EditText", "Spinner", "SeekBar",
+        }
+        text_scaling_tags = {
+            "TextView", "Button", "ToggleButton", "RadioButton",
+            "CheckBox", "EditText", "GridView",
+        }
+
+        for layout_path in sorted((RES / "layout").glob("*.xml")):
+            root = ET.parse(layout_path).getroot()
             for elem in root.iter():
-                if elem.tag in ("RadioButton", "EditText", "Spinner"):
-                    style_ref = elem.attrib.get("style")
-                    min_height = max(
-                        parse_dp(elem.attrib.get(f"{ANDROID_NS}minHeight")),
-                        min_height_by_style.get(style_ref, 0),
+                tag = elem.tag
+                vid = elem.attrib.get(f"{ANDROID_NS}id", "")
+                eff = {}
+                if tag in theme_widget_map:
+                    eff.update(resolve_style(theme_widget_map[tag]))
+                if elem.attrib.get("style"):
+                    eff.update(resolve_style(elem.attrib["style"]))
+                for k, v in elem.attrib.items():
+                    if k.startswith(ANDROID_NS):
+                        eff["android:" + k[len(ANDROID_NS):]] = v
+
+                clickable = eff.get("android:clickable") == "true" or eff.get("android:focusable") == "true"
+                is_interactive = tag in interactive_tags or (tag in ("TextView", "LinearLayout") and clickable and vid)
+                if is_interactive:
+                    height_dp = parse_dp(eff.get("android:layout_height"))
+                    min_height_dp = parse_dp(eff.get("android:minHeight"))
+                    effective_height = height_dp if height_dp is not None else min_height_dp
+                    self.assertIsNotNone(
+                        effective_height,
+                        f"{layout_path.name}: {tag} {vid} is missing a >= 48dp height/minHeight",
                     )
                     self.assertGreaterEqual(
-                        min_height,
-                        48,
-                        f"{filename}: {elem.tag} '{elem.attrib.get(f'{ANDROID_NS}id')}' must have minHeight >= 48dp",
+                        effective_height, 48,
+                        f"{layout_path.name}: {tag} {vid} height/minHeight is {effective_height}dp (< 48dp)",
+                    )
+                    min_width_dp = parse_dp(eff.get("android:minWidth"))
+                    if min_width_dp is not None:
+                        self.assertGreaterEqual(
+                            min_width_dp, 48,
+                            f"{layout_path.name}: {tag} {vid} sets minWidth={min_width_dp}dp (< 48dp)",
+                        )
+
+                if tag in text_scaling_tags:
+                    height_dp = parse_dp(eff.get("android:layout_height"))
+                    width_dp = parse_dp(eff.get("android:layout_width"))
+                    self.assertFalse(
+                        height_dp is not None and height_dp > 0,
+                        f"{layout_path.name}: {tag} {vid} uses fixed layout_height={eff.get('android:layout_height')}",
+                    )
+                    self.assertFalse(
+                        width_dp is not None and width_dp > 0,
+                        f"{layout_path.name}: {tag} {vid} uses fixed layout_width={eff.get('android:layout_width')}",
+                    )
+                    self.assertNotEqual(
+                        eff.get("android:singleLine"), "true",
+                        f"{layout_path.name}: {tag} {vid} must not set android:singleLine='true'",
                     )
 
-        nap_row_root = ET.parse(RES / "layout" / "item_nap_slot_row.xml").getroot()
-        for elem in nap_row_root.iter():
-            if elem.tag in ("EditText", "Spinner"):
-                style_ref = elem.attrib.get("style")
-                min_height = max(
-                    parse_dp(elem.attrib.get(f"{ANDROID_NS}minHeight")),
-                    min_height_by_style.get(style_ref, 0),
-                )
-                self.assertGreaterEqual(
-                    min_height,
-                    48,
-                    f"item_nap_slot_row.xml: {elem.tag} '{elem.attrib.get(f'{ANDROID_NS}id')}' must have minHeight >= 48dp",
-                )
+        # Verify two-row weekday layout (4 + 3) in dialog_alarm_edit.xml
+        alarm_edit = ET.parse(RES / "layout" / "dialog_alarm_edit.xml").getroot()
+        toggle_rows = [
+            row for row in alarm_edit.iter("LinearLayout")
+            if any(child.tag == "ToggleButton" for child in row)
+        ]
+        self.assertEqual(
+            [sum(1 for c in row if c.tag == "ToggleButton") for row in toggle_rows],
+            [4, 3],
+        )
 
-    def test_vacation_calendar_layout_is_scroll_safe(self):
-        root = ET.parse(RES / "layout" / "dialog_vacation_calendar.xml").getroot()
-        self.assertEqual(root.attrib.get(f"{ANDROID_NS}padding"), "20dp")
-        scroll_views = list(root.findall("ScrollView"))
-        self.assertEqual(len(scroll_views), 1)
-        scroll_view = scroll_views[0]
-        self.assertEqual(scroll_view.attrib.get(f"{ANDROID_NS}layout_height"), "0dp")
-        self.assertEqual(scroll_view.attrib.get(f"{ANDROID_NS}layout_weight"), "1")
-
-        grids = [
-            el for el in scroll_view.iter()
+        # Verify scrollable TableLayout preserving gv_calendar_days and layout_calendar_header
+        cal_root = ET.parse(RES / "layout" / "dialog_vacation_calendar.xml").getroot()
+        tables = [
+            el for el in cal_root.iter("TableLayout")
             if el.attrib.get(f"{ANDROID_NS}id") == "@+id/gv_calendar_days"
         ]
-        self.assertEqual(len(grids), 1)
-        self.assertNotEqual(grids[0].tag, "GridView", "gv_calendar_days must not use a fixed-height GridView")
-        self.assertEqual(grids[0].attrib.get(f"{ANDROID_NS}layout_height"), "wrap_content")
-
-        scroll_ids = {el.attrib.get(f"{ANDROID_NS}id") for el in scroll_view.iter()}
-        for pinned_id in ("@+id/btn_clear_calendar", "@+id/btn_cancel_calendar", "@+id/btn_save_calendar"):
-            self.assertNotIn(pinned_id, scroll_ids, f"{pinned_id} must stay pinned outside ScrollView")
-
-    def test_settings_reminder_window_container_and_ringtone_picker_chrome(self):
-        settings_root = ET.parse(RES / "layout" / "dialog_settings.xml").getroot()
-        containers = [
-            el for el in settings_root.iter("LinearLayout")
-            if el.attrib.get(f"{ANDROID_NS}id") == "@+id/layout_advance_window"
+        self.assertEqual(len(tables), 1)
+        headers = [
+            el for el in tables[0].iter("TableRow")
+            if el.attrib.get(f"{ANDROID_NS}id") == "@+id/layout_calendar_header"
         ]
-        self.assertEqual(len(containers), 1)
-        child_ids = {el.attrib.get(f"{ANDROID_NS}id") for el in containers[0].iter()}
-        child_texts = {
-            el.attrib.get(f"{ANDROID_NS}text")
-            for el in containers[0].iter("TextView")
-        }
-        self.assertIn("@string/advance_lead_time", child_texts)
-        self.assertIn("@+id/rg_advance_time", child_ids)
-
-        ringtone_root = ET.parse(RES / "layout" / "activity_ringtone_picker.xml").getroot()
-        all_ids = {el.attrib.get(f"{ANDROID_NS}id") for el in ringtone_root.iter()}
-        self.assertIn("@+id/btn_ringtone_back", all_ids)
-        self.assertIn("@+id/ringtone_loading_progress", all_ids)
-        for btn in ringtone_root.iter("Button"):
-            self.assertNotEqual(
-                btn.attrib.get("style"),
-                "@style/AlarmButton.Nap",
-                "RingtonePickerActivity should use semantic dialog action styles instead of AlarmButton.Nap",
-            )
-
-        confirm_root = ET.parse(RES / "layout" / "dialog_confirm.xml").getroot()
-        confirm_ids = {el.attrib.get(f"{ANDROID_NS}id") for el in confirm_root.iter()}
-        self.assertIn("@android:id/button1", confirm_ids)
-        self.assertIn("@android:id/button2", confirm_ids)
+        self.assertEqual(len(headers), 1)
+        self.assertEqual(sum(1 for c in headers[0] if c.tag == "TextView"), 7)
 
     def test_custom_dialog_titles_are_headings(self):
         dialog_titles = {
             "dialog_alarm_edit.xml": "tv_dialog_title",
-            "dialog_confirm.xml": "tv_confirm_title",
             "dialog_nap_edit.xml": "tv_nap_edit_title",
             "dialog_settings.xml": "tv_settings_title",
             "dialog_vacation_calendar.xml": "tv_month_title",

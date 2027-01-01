@@ -224,7 +224,7 @@ public class MainActivity extends Activity {
             if (!saveAlarm(item)) {
                 return;
             }
-            String formattedTime = String.format("%02d:%02d", item.hour, item.minute);
+            String formattedTime = AlarmUiFormatter.formatClockTime(item.hour, item.minute);
             int toastRes = isChecked ? R.string.toast_alarm_enabled : R.string.toast_alarm_disabled;
             Toast.makeText(this, getString(toastRes, formattedTime), Toast.LENGTH_SHORT).show();
         });
@@ -352,8 +352,8 @@ public class MainActivity extends Activity {
                         getString(R.string.delete_alarm)
                 };
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(item.label != null && !item.label.isEmpty()
-                        ? item.label : getString(R.string.alarm_options))
+                .setTitle(AlarmUiFormatter.isDefaultAlarmLabel(item.label)
+                        ? getString(R.string.alarm_options) : item.label.trim())
                 .setItems(options, (d, which) -> {
                     int actionIndex = canSkipNext ? which : which + 1;
                     if (actionIndex == 0) {
@@ -863,10 +863,10 @@ public class MainActivity extends Activity {
                 true,
                 0, // Ring once
                 0,
-                getString(R.string.quick_nap) + " (" + unitLabel + ")",
+                getString(R.string.quick_nap_label, unitLabel),
                 true, // isQuickNap
                 null,
-                getString(R.string.default_alarm_sound),
+                null,
                 true,
                 new ArrayList<>()
         );
@@ -1171,7 +1171,7 @@ public class MainActivity extends Activity {
                 alarm.ringtoneTitle, alarm.vibrateEnabled, alarm.crescendoSeconds,
                 alarm.targetVolumePercent, alarm.vibrationPattern, alarm.vibrationIntensity,
                 new ArrayList<>(alarm.skippedDates), alarm.targetDate, alarm.intervalDays,
-                alarm.anchorDate);
+                alarm.anchorDate, alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount);
         item.original = alarm;
         item.nextTriggerAtMs = alarm.nextTriggerAtMs;
         return item;

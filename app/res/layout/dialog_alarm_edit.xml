@@ -166,7 +166,8 @@
 
                 <LinearLayout
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="horizontal" android:baselineAligned="false">
+                    android:orientation="horizontal" android:baselineAligned="false"
+                    android:layout_marginBottom="6dp">
                     <ToggleButton
                         android:id="@+id/tb_mon" style="@style/WeekdayToggle"
                         android:contentDescription="@string/day_mon_full"
@@ -183,6 +184,11 @@
                         android:id="@+id/tb_thu" style="@style/WeekdayToggle"
                         android:contentDescription="@string/day_thu_full"
                         android:textOn="@string/day_thu_short" android:textOff="@string/day_thu_short" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="horizontal" android:baselineAligned="false">
                     <ToggleButton
                         android:id="@+id/tb_fri" style="@style/WeekdayToggle"
                         android:contentDescription="@string/day_fri_full"
@@ -195,6 +201,11 @@
                         android:id="@+id/tb_sun" style="@style/WeekdayToggle"
                         android:contentDescription="@string/day_sun_full"
                         android:textOn="@string/day_sun_short" android:textOff="@string/day_sun_short" />
+                    <Space
+                        android:layout_width="0dp"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:layout_marginHorizontal="3dp" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -306,7 +317,7 @@
                 android:id="@id/sb_alarm_volume"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="44dp"
+                android:minHeight="48dp"
                 android:max="100"
                 android:progress="100"
                 android:layout_marginBottom="10dp" />
@@ -352,6 +363,7 @@
 
                 <Switch
                     android:id="@id/sw_alarm_vibrate"
+                    android:minWidth="48dp"
                     android:minHeight="48dp"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -364,7 +376,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:layout_marginBottom="16dp">
+                android:layout_marginBottom="12dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -415,9 +427,54 @@
                     android:id="@id/sb_vibration_intensity"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:minHeight="44dp"
+                    android:minHeight="48dp"
                     android:max="100"
                     android:progress="100" />
+            </LinearLayout>
+
+            <!-- Per-Alarm Snooze Overrides Row -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/snooze_duration"
+                        android:textStyle="bold"
+                        android:textColor="@color/text_primary"
+                        android:labelFor="@+id/sp_alarm_snooze_minutes" />
+                    <Spinner
+                        android:id="@id/sp_alarm_snooze_minutes"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp" />
+                </LinearLayout>
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/snooze_max"
+                        android:textStyle="bold"
+                        android:textColor="@color/text_primary"
+                        android:labelFor="@+id/sp_alarm_snooze_limit" />
+                    <Spinner
+                        android:id="@id/sp_alarm_snooze_limit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

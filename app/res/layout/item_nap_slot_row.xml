@@ -2,35 +2,40 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="horizontal"
-    android:gravity="center_vertical"
-    android:layout_marginBottom="8dp">
+    android:orientation="vertical"
+    android:layout_marginBottom="10dp">
 
     <TextView
         android:id="@+id/tv_nap_slot_label"
         style="@style/FormLabel"
-        android:layout_width="wrap_content"
-        android:minWidth="56dp"
-        android:layout_marginEnd="8dp"
-        android:labelFor="@+id/et_nap_slot_val" />
+        android:layout_width="match_parent"
+        android:labelFor="@+id/et_nap_slot_val"
+        android:layout_marginBottom="2dp" />
 
-    <EditText
-        android:id="@id/et_nap_slot_val"
-        style="@style/FormInput"
-        android:layout_width="0dp"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_weight="0.8"
-        android:minWidth="64dp"
-        android:inputType="number"
-        android:hint="@string/duration"
-        android:selectAllOnFocus="true"
-        android:gravity="center" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:baselineAligned="false">
 
-    <Spinner
-        android:id="@+id/sp_nap_slot_unit"
-        style="@style/FormSpinner"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_weight="1.2"
-        android:layout_marginStart="8dp" />
+        <EditText
+            android:id="@id/et_nap_slot_val"
+            style="@style/FormInput"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="64dp"
+            android:inputType="number"
+            android:hint="@string/duration"
+            android:selectAllOnFocus="true"
+            android:gravity="center" />
+
+        <Spinner
+            android:id="@+id/sp_nap_slot_unit"
+            style="@style/FormSpinner"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp" />
+    </LinearLayout>
 </LinearLayout>
