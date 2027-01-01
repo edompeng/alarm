@@ -109,6 +109,8 @@ public class SettingsDialog extends AlarmDialog {
     private final OnBackupActionListener mBackupActionListener;
     private final HolidaySyncState mSyncState;
     private final Runnable mSyncObserver = this::renderSyncState;
+    private final BackupTransferCoordinator mBackupCoordinator;
+    private final Runnable mBackupObserver = this::renderBackupState;
 
     private RadioGroup mRgLanguage;
     private Switch mSwAdvance;
@@ -124,6 +126,8 @@ public class SettingsDialog extends AlarmDialog {
     private final Spinner[] mSpSlotUnits = new Spinner[NAP_SLOT_COUNT];
     private EditText mEtHolidaySyncUrl;
     private Button mBtnSyncHolidaysNow;
+    private Button mBtnExportJson;
+    private Button mBtnImportJson;
     private TextView mStatusBanner;
     private boolean mWasSyncing;
     private AlertDialog mSyncErrorDialog;
@@ -154,7 +158,9 @@ public class SettingsDialog extends AlarmDialog {
         mListener = listener;
         mRulesUpdatedListener = rulesUpdatedListener;
         mBackupActionListener = backupActionListener;
-        mSyncState = AlarmApplication.from(activity).holidaySync();
+        AlarmApplication application = AlarmApplication.from(activity);
+        mSyncState = application.holidaySync();
+        mBackupCoordinator = application.backupCoordinator();
     }
 
     @Override
@@ -292,20 +298,27 @@ public class SettingsDialog extends AlarmDialog {
         });
 
         // 5. Backup & restore
-        Button btnExportJson = findViewById(R.id.btn_export_json);
-        Button btnImportJson = findViewById(R.id.btn_import_json);
-        btnExportJson.setOnClickListener(v -> {
+        mBtnExportJson = findViewById(R.id.btn_export_json);
+        mBtnImportJson = findViewById(R.id.btn_import_json);
+        mBtnExportJson.setOnClickListener(v -> {
+            if (mBackupCoordinator.isInFlight()) {
+                return;
+            }
             dismiss();
             if (mBackupActionListener != null) {
                 mBackupActionListener.onExportBackup();
             }
         });
-        btnImportJson.setOnClickListener(v -> {
+        mBtnImportJson.setOnClickListener(v -> {
+            if (mBackupCoordinator.isInFlight()) {
+                return;
+            }
             dismiss();
             if (mBackupActionListener != null) {
                 mBackupActionListener.onImportBackup();
             }
         });
+        renderBackupState();
 
         // 6. Alarm Reliability & Background Keep-Alive (universal entry for all devices)
         View layoutOem = findViewById(R.id.layout_oem_settings);
@@ -405,11 +418,13 @@ public class SettingsDialog extends AlarmDialog {
     protected void onStart() {
         super.onStart();
         mSyncState.observe(mSyncObserver);
+        mBackupCoordinator.observe(mBackupObserver);
     }
 
     @Override
     protected void onStop() {
         mSyncState.remove(mSyncObserver);
+        mBackupCoordinator.remove(mBackupObserver);
         dismissSyncErrorDialog();
         super.onStop();
     }
@@ -503,6 +518,16 @@ public class SettingsDialog extends AlarmDialog {
         }
         if (state.containsKey(STATE_SYNC_ERROR_MESSAGE)) {
             showSyncErrorDialog(state.getString(STATE_SYNC_ERROR_MESSAGE, ""));
+        }
+    }
+
+    private void renderBackupState() {
+        boolean busy = mBackupCoordinator.isInFlight();
+        if (mBtnExportJson != null) {
+            mBtnExportJson.setEnabled(!busy);
+        }
+        if (mBtnImportJson != null) {
+            mBtnImportJson.setEnabled(!busy);
         }
     }
 
