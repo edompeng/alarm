@@ -39,6 +39,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.List;
@@ -112,19 +113,18 @@ public class MainActivity extends Activity {
     private final Runnable mRingChanged = this::refreshActiveAlarm;
     private final HolidaySyncManager.OnHolidayRulesUpdatedListener mHolidayRulesListener =
             this::onHolidayRulesUpdated;
-    private Button mBtnNap1;
-    private Button mBtnNap2;
-    private Button mBtnNap3;
-    private Button mBtnNap4;
-
-    private int mNapSlot1Val = 15;
-    private String mNapSlot1Unit = SettingsDialog.UNIT_MINUTES;
-    private int mNapSlot2Val = 30;
-    private String mNapSlot2Unit = SettingsDialog.UNIT_MINUTES;
-    private int mNapSlot3Val = 45;
-    private String mNapSlot3Unit = SettingsDialog.UNIT_MINUTES;
-    private int mNapSlot4Val = 60;
-    private String mNapSlot4Unit = SettingsDialog.UNIT_MINUTES;
+    private static final int[] NAP_BUTTON_IDS = {
+            R.id.btn_nap_15, R.id.btn_nap_30, R.id.btn_nap_45, R.id.btn_nap_60
+    };
+    private static final int[] NAP_SLOT_LABEL_RES = {
+            R.string.nap_slot_1, R.string.nap_slot_2, R.string.nap_slot_3, R.string.nap_slot_4
+    };
+    private final Button[] mNapButtons = new Button[SettingsDialog.NAP_SLOT_COUNT];
+    private final int[] mNapSlotVals = SettingsDialog.NAP_SLOT_DEFAULTS.clone();
+    private final String[] mNapSlotUnits = new String[SettingsDialog.NAP_SLOT_COUNT];
+    {
+        Arrays.fill(mNapSlotUnits, SettingsDialog.UNIT_MINUTES);
+    }
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -181,10 +181,9 @@ public class MainActivity extends Activity {
         // Quick Nap Buttons
         header.findViewById(R.id.btn_edit_nap_presets)
                 .setOnClickListener(v -> openNapSlotChooser(null));
-        mBtnNap1 = header.findViewById(R.id.btn_nap_15);
-        mBtnNap2 = header.findViewById(R.id.btn_nap_30);
-        mBtnNap3 = header.findViewById(R.id.btn_nap_45);
-        mBtnNap4 = header.findViewById(R.id.btn_nap_60);
+        for (int i = 0; i < SettingsDialog.NAP_SLOT_COUNT; i++) {
+            mNapButtons[i] = header.findViewById(NAP_BUTTON_IDS[i]);
+        }
 
         setupQuickNapButtons();
 
@@ -507,14 +506,9 @@ public class MainActivity extends Activity {
                 return;
             case DIALOG_NAP_EDIT: {
                 int slotIndex = dialogState.getInt(KEY_NAP_SLOT, -1);
-                if (slotIndex == 1) {
-                    openNapEdit(1, mNapSlot1Val, mNapSlot1Unit, draft);
-                } else if (slotIndex == 2) {
-                    openNapEdit(2, mNapSlot2Val, mNapSlot2Unit, draft);
-                } else if (slotIndex == 3) {
-                    openNapEdit(3, mNapSlot3Val, mNapSlot3Unit, draft);
-                } else if (slotIndex == 4) {
-                    openNapEdit(4, mNapSlot4Val, mNapSlot4Unit, draft);
+                int slot = slotIndex - 1;
+                if (slot >= 0 && slot < SettingsDialog.NAP_SLOT_COUNT) {
+                    openNapEdit(slotIndex, mNapSlotVals[slot], mNapSlotUnits[slot], draft);
                 }
                 return;
             }
@@ -704,20 +698,17 @@ public class MainActivity extends Activity {
     }
 
     private void setupQuickNapButtons() {
-        mBtnNap1.setOnClickListener(v -> triggerQuickNapBySlot(1, mNapSlot1Val, mNapSlot1Unit));
-        mBtnNap2.setOnClickListener(v -> triggerQuickNapBySlot(2, mNapSlot2Val, mNapSlot2Unit));
-        mBtnNap3.setOnClickListener(v -> triggerQuickNapBySlot(3, mNapSlot3Val, mNapSlot3Unit));
-        mBtnNap4.setOnClickListener(v -> triggerQuickNapBySlot(4, mNapSlot4Val, mNapSlot4Unit));
-
-        mBtnNap1.setOnLongClickListener(v -> { openNapEdit(1, mNapSlot1Val, mNapSlot1Unit); return true; });
-        mBtnNap2.setOnLongClickListener(v -> { openNapEdit(2, mNapSlot2Val, mNapSlot2Unit); return true; });
-        mBtnNap3.setOnLongClickListener(v -> { openNapEdit(3, mNapSlot3Val, mNapSlot3Unit); return true; });
-        mBtnNap4.setOnLongClickListener(v -> { openNapEdit(4, mNapSlot4Val, mNapSlot4Unit); return true; });
-
-        attachNapLongClickAccessibilityAction(mBtnNap1);
-        attachNapLongClickAccessibilityAction(mBtnNap2);
-        attachNapLongClickAccessibilityAction(mBtnNap3);
-        attachNapLongClickAccessibilityAction(mBtnNap4);
+        for (int i = 0; i < SettingsDialog.NAP_SLOT_COUNT; i++) {
+            final int index = i;
+            final int slotNumber = i + 1;
+            mNapButtons[i].setOnClickListener(
+                    v -> triggerQuickNapBySlot(slotNumber, mNapSlotVals[index], mNapSlotUnits[index]));
+            mNapButtons[i].setOnLongClickListener(v -> {
+                openNapEdit(slotNumber, mNapSlotVals[index], mNapSlotUnits[index]);
+                return true;
+            });
+            attachNapLongClickAccessibilityAction(mNapButtons[i]);
+        }
     }
 
     private void attachNapLongClickAccessibilityAction(Button button) {
@@ -733,27 +724,18 @@ public class MainActivity extends Activity {
     }
 
     private void openNapSlotChooser(Bundle draft) {
-        CharSequence[] options = new CharSequence[] {
-                getString(R.string.nap_slot_option, getString(R.string.nap_slot_1),
-                        formatNapDurationSpoken(mNapSlot1Val, mNapSlot1Unit)),
-                getString(R.string.nap_slot_option, getString(R.string.nap_slot_2),
-                        formatNapDurationSpoken(mNapSlot2Val, mNapSlot2Unit)),
-                getString(R.string.nap_slot_option, getString(R.string.nap_slot_3),
-                        formatNapDurationSpoken(mNapSlot3Val, mNapSlot3Unit)),
-                getString(R.string.nap_slot_option, getString(R.string.nap_slot_4),
-                        formatNapDurationSpoken(mNapSlot4Val, mNapSlot4Unit))
-        };
+        CharSequence[] options = new CharSequence[SettingsDialog.NAP_SLOT_COUNT];
+        for (int i = 0; i < SettingsDialog.NAP_SLOT_COUNT; i++) {
+            options[i] = getString(
+                    R.string.nap_slot_option,
+                    getString(NAP_SLOT_LABEL_RES[i]),
+                    formatNapDurationSpoken(mNapSlotVals[i], mNapSlotUnits[i]));
+        }
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.nap_edit_title)
                 .setItems(options, (d, which) -> {
-                    if (which == 0) {
-                        openNapEdit(1, mNapSlot1Val, mNapSlot1Unit);
-                    } else if (which == 1) {
-                        openNapEdit(2, mNapSlot2Val, mNapSlot2Unit);
-                    } else if (which == 2) {
-                        openNapEdit(3, mNapSlot3Val, mNapSlot3Unit);
-                    } else if (which == 3) {
-                        openNapEdit(4, mNapSlot4Val, mNapSlot4Unit);
+                    if (which >= 0 && which < SettingsDialog.NAP_SLOT_COUNT) {
+                        openNapEdit(which + 1, mNapSlotVals[which], mNapSlotUnits[which]);
                     }
                 })
                 .setNegativeButton(R.string.cancel, null)
@@ -767,22 +749,15 @@ public class MainActivity extends Activity {
 
     private void openNapEdit(int slotIndex, int currentVal, String currentUnit, Bundle draft) {
         NapEditDialog dialog = new NapEditDialog(this, slotIndex, currentVal, currentUnit, (idx, newVal, newUnit) -> {
-            SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
-            SharedPreferences.Editor edit = prefs.edit();
-            if (idx == 1) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, newUnit);
-            } else if (idx == 2) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_2_UNIT, newUnit);
-            } else if (idx == 3) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_3_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_3_UNIT, newUnit);
-            } else if (idx == 4) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_4_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_4_UNIT, newUnit);
+            int slot = idx - 1;
+            if (slot < 0 || slot >= SettingsDialog.NAP_SLOT_COUNT) {
+                return;
             }
-            edit.apply();
+            SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
+            prefs.edit()
+                    .putInt(SettingsDialog.NAP_SLOT_VAL_KEYS[slot], newVal)
+                    .putString(SettingsDialog.NAP_SLOT_UNIT_KEYS[slot], newUnit)
+                    .apply();
             loadNapPresets();
             updateNapButtons();
             Toast.makeText(this, R.string.toast_save_success, Toast.LENGTH_SHORT).show();
@@ -792,25 +767,20 @@ public class MainActivity extends Activity {
 
     private void loadNapPresets() {
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
-        mNapSlot1Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, 15);
-        mNapSlot1Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, SettingsDialog.UNIT_MINUTES);
-        mNapSlot2Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, 30);
-        mNapSlot2Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_2_UNIT, SettingsDialog.UNIT_MINUTES);
-        mNapSlot3Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_3_VAL, 45);
-        mNapSlot3Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_3_UNIT, SettingsDialog.UNIT_MINUTES);
-        mNapSlot4Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_4_VAL, 60);
-        mNapSlot4Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_4_UNIT, SettingsDialog.UNIT_MINUTES);
+        for (int i = 0; i < SettingsDialog.NAP_SLOT_COUNT; i++) {
+            mNapSlotVals[i] = prefs.getInt(
+                    SettingsDialog.NAP_SLOT_VAL_KEYS[i], SettingsDialog.NAP_SLOT_DEFAULTS[i]);
+            mNapSlotUnits[i] = prefs.getString(
+                    SettingsDialog.NAP_SLOT_UNIT_KEYS[i], SettingsDialog.UNIT_MINUTES);
+        }
     }
 
     private void updateNapButtons() {
-        mBtnNap1.setText(formatNapButtonText(mNapSlot1Val, mNapSlot1Unit));
-        mBtnNap2.setText(formatNapButtonText(mNapSlot2Val, mNapSlot2Unit));
-        mBtnNap3.setText(formatNapButtonText(mNapSlot3Val, mNapSlot3Unit));
-        mBtnNap4.setText(formatNapButtonText(mNapSlot4Val, mNapSlot4Unit));
-        mBtnNap1.setContentDescription(formatNapButtonContentDescription(mNapSlot1Val, mNapSlot1Unit));
-        mBtnNap2.setContentDescription(formatNapButtonContentDescription(mNapSlot2Val, mNapSlot2Unit));
-        mBtnNap3.setContentDescription(formatNapButtonContentDescription(mNapSlot3Val, mNapSlot3Unit));
-        mBtnNap4.setContentDescription(formatNapButtonContentDescription(mNapSlot4Val, mNapSlot4Unit));
+        for (int i = 0; i < SettingsDialog.NAP_SLOT_COUNT; i++) {
+            mNapButtons[i].setText(formatNapButtonText(mNapSlotVals[i], mNapSlotUnits[i]));
+            mNapButtons[i].setContentDescription(
+                    formatNapButtonContentDescription(mNapSlotVals[i], mNapSlotUnits[i]));
+        }
     }
 
     private String formatNapButtonText(int val, String unit) {
