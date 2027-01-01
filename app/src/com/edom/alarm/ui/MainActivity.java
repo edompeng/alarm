@@ -101,6 +101,8 @@ public class MainActivity extends Activity {
 
     private Button mActiveAlarm;
     private final Runnable mRingChanged = this::refreshActiveAlarm;
+    private final HolidaySyncManager.OnHolidayRulesUpdatedListener mHolidayRulesListener =
+            this::onHolidayRulesUpdated;
     private Button mBtnNap1;
     private Button mBtnNap2;
     private Button mBtnNap3;
@@ -227,7 +229,8 @@ public class MainActivity extends Activity {
         if (savedInstanceState != null && savedInstanceState.containsKey(STATE_ACTIVE_DIALOG)) {
             restoreActiveDialog(savedInstanceState.getBundle(STATE_ACTIVE_DIALOG));
         }
-        HolidaySyncManager.checkAndSyncAuto(this, this::onHolidayRulesUpdated);
+        HolidaySyncManager.addRulesUpdatedListener(mHolidayRulesListener);
+        HolidaySyncManager.checkAndSyncAuto(this, mHolidayRulesListener);
     }
 
     private void showTrackedDialog(
@@ -289,7 +292,7 @@ public class MainActivity extends Activity {
                     rescheduleAllAdvanceNotifications();
                 }
             }
-        }, this::onHolidayRulesUpdated, new SettingsDialog.OnBackupActionListener() {
+        }, mHolidayRulesListener, new SettingsDialog.OnBackupActionListener() {
             @Override
             public void onExportBackup() {
                 startExportBackup();
@@ -533,7 +536,7 @@ public class MainActivity extends Activity {
             ReconcileReport report = mApplication.reconciler()
                     .reconcile(ReconcileReason.BACKUP_RESTORED);
             if (result.holidayUrlChanged) {
-                HolidaySyncManager.checkAndSyncAuto(this, this::onHolidayRulesUpdated);
+                HolidaySyncManager.checkAndSyncAuto(this, mHolidayRulesListener);
             }
             Toast.makeText(this,
                     getString(R.string.backup_import_success, result.importedAlarmCount),
@@ -561,6 +564,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        HolidaySyncManager.removeRulesUpdatedListener(mHolidayRulesListener);
         if (mActiveDialog != null) {
             Dialog dialog = mActiveDialog;
             clearActiveDialog();
