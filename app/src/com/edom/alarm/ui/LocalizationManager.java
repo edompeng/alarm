@@ -26,13 +26,18 @@ public class LocalizationManager {
 
     public static String getLanguage(Context context) {
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        return prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM);
+        String loaded = prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM);
+        return loaded != null ? loaded : LANG_SYSTEM;
     }
 
     public static void setLanguage(Context context, String langCode) {
+        String normalized = langCode != null ? langCode : LANG_SYSTEM;
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        prefs.edit().putString(KEY_APP_LANGUAGE, langCode).apply();
+        prefs.edit().putString(KEY_APP_LANGUAGE, normalized).apply();
+        applySystemLocale(context, normalized);
+    }
 
+    static void applySystemLocale(Context context, String langCode) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             LocaleManager lm = context.getSystemService(LocaleManager.class);
             if (lm != null) {
