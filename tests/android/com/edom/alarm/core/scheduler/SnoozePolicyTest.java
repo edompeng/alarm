@@ -21,5 +21,36 @@ public final class SnoozePolicyTest {
         AlarmDeliveryTestSupport.assertEquals(600_000L, defaults.nextTrigger(0L),
                 "invalid intervals use the ten-minute default");
         AlarmDeliveryTestSupport.assertEquals(3L, defaults.limit, "default limit stays three");
+
+        // RingTimeoutPolicy bounds, presets, and clamping
+        AlarmDeliveryTestSupport.assertEquals(10L, RingTimeoutPolicy.DEFAULT_MINUTES,
+                "ring timeout defaults to ten minutes");
+        AlarmDeliveryTestSupport.assertEquals(600_000L,
+                RingTimeoutPolicy.timeoutMs(RingTimeoutPolicy.DEFAULT_MINUTES),
+                "default ring timeout is 600000ms");
+        AlarmDeliveryTestSupport.assertEquals(1L, RingTimeoutPolicy.clampMinutes(0),
+                "zero ring timeout clamps to 1 minute");
+        AlarmDeliveryTestSupport.assertEquals(1L, RingTimeoutPolicy.clampMinutes(-15),
+                "negative ring timeout clamps to 1 minute");
+        AlarmDeliveryTestSupport.assertEquals(60_000L, RingTimeoutPolicy.timeoutMs(-5),
+                "sub-minimum ring timeout converts to 1 minute in ms");
+        AlarmDeliveryTestSupport.assertEquals(1L, RingTimeoutPolicy.clampMinutes(1),
+                "minimum 1-minute ring timeout is preserved");
+        AlarmDeliveryTestSupport.assertEquals(60L, RingTimeoutPolicy.clampMinutes(60),
+                "maximum 60-minute ring timeout is preserved");
+        AlarmDeliveryTestSupport.assertEquals(60L, RingTimeoutPolicy.clampMinutes(61),
+                "above-maximum ring timeout clamps to 60 minutes");
+        AlarmDeliveryTestSupport.assertEquals(3_600_000L, RingTimeoutPolicy.timeoutMs(120),
+                "above-maximum ring timeout converts to 60 minutes in ms");
+        for (int preset : RingTimeoutPolicy.PRESET_MINUTES) {
+            AlarmDeliveryTestSupport.assertEquals((long) preset, RingTimeoutPolicy.clampMinutes(preset),
+                    "each ring timeout preset stays within valid bounds");
+            AlarmDeliveryTestSupport.assertEquals(preset * 60_000L, RingTimeoutPolicy.timeoutMs(preset),
+                    "preset converts accurately to milliseconds");
+        }
+        AlarmDeliveryTestSupport.assertEquals(10L, RingTimeoutPolicy.minutes(null),
+                "null context falls back to default ring timeout minutes");
+        AlarmDeliveryTestSupport.assertEquals(600_000L, RingTimeoutPolicy.timeoutMs(null),
+                "null context falls back to default ring timeout ms");
     }
 }

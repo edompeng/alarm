@@ -1170,7 +1170,7 @@ public class MainActivity extends Activity {
                 alarm.ringtoneTitle, alarm.vibrateEnabled, alarm.crescendoSeconds,
                 alarm.targetVolumePercent, alarm.vibrationPattern, alarm.vibrationIntensity,
                 new ArrayList<>(alarm.skippedDates), alarm.targetDate, alarm.intervalDays,
-                alarm.anchorDate);
+                alarm.anchorDate, alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount);
         item.original = alarm;
         item.nextTriggerAtMs = alarm.nextTriggerAtMs;
         return item;

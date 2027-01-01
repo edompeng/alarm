@@ -207,6 +207,9 @@
     <string name="ring_in_days_minutes">%1$d 天 %2$d 分钟</string>
     <string name="snooze_duration">稍后提醒间隔</string>
     <string name="snooze_max">最多提醒次数</string>
+    <string name="snooze_follow_default">跟随默认</string>
+    <string name="ring_timeout_duration">自动停止响铃时长</string>
+    <string name="ring_timeout_summary">响铃超时未处理时自动停止</string>
     <string name="snooze_off">关闭</string>
     <string name="snooze_unlimited">不限次数</string>
     <string name="snooze_mins">%1$d 分钟</string>
