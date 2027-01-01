@@ -228,7 +228,8 @@ public final class AlarmBackupCodec {
 
     private static StoredAlarm resolveRingtone(
             StoredAlarm alarm, Predicate<String> isRingtoneAvailable, String defaultRingtoneTitle) {
-        if (alarm.ringtoneUri == null || alarm.ringtoneUri.isEmpty()) {
+        if (alarm.ringtoneUri == null || alarm.ringtoneUri.isEmpty()
+                || AlarmRingtoneMode.isSilent(alarm.ringtoneUri)) {
             return alarm;
         }
         if (isRingtoneAvailable.test(alarm.ringtoneUri)) {

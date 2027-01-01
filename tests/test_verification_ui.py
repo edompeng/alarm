@@ -1,7 +1,7 @@
 """Cover the UI selectors that guard alarm mutations in the device scripts."""
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.verification_ui import matching_nodes
@@ -41,7 +41,7 @@ class VerificationUiTest(unittest.TestCase):
         def header(days):
             return node("layout_calendar_header", "".join(node("weekday", text=d) for d in days))
 
-        for labels in ("日一二三四五六", "Sun Mon Tue Wed Thu Fri Sat".split()):
+        for labels in ("日一二三四五六", ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]):
             self.assertTrue(locate(header(labels), "layout_calendar_header", "week"))
             self.assertFalse(locate(header(labels[1:]), "layout_calendar_header", "week"))
             self.assertFalse(locate(header(labels[::-1]), "layout_calendar_header", "week"))

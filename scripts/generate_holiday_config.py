@@ -76,9 +76,9 @@ def validate_config(config: dict) -> None:
     workdays = config.get("workdays")
 
     if not isinstance(holidays, list):
-        raise ValueError("'holidays' must be a JSON array")
+        raise TypeError("'holidays' must be a JSON array")
     if not isinstance(workdays, list):
-        raise ValueError("'workdays' must be a JSON array")
+        raise TypeError("'workdays' must be a JSON array")
 
     h_set = set()
     for h in holidays:

@@ -50,8 +50,7 @@ int ChallengeEngineImpl::RegisterShakeSample(ChallengeState* state, float ax, fl
             state->is_completed = true;
         }
     }
-    int progress =
-        static_cast<int>((state->current_shake_count * 100.0f) / target_shake_count);
+    int progress = static_cast<int>((state->current_shake_count * 100.0f) / target_shake_count);
     return std::clamp(progress, 0, 100);
 }
 

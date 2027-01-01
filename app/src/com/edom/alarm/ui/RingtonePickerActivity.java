@@ -1,14 +1,17 @@
 package com.edom.alarm.ui;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -18,6 +21,8 @@ import android.widget.Toast;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
+import com.edom.alarm.core.scheduler.AlarmRingingService;
+import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -28,8 +33,11 @@ import java.util.Set;
 public final class RingtonePickerActivity extends Activity {
     public static final String EXTRA_SELECTED_URI = "extra_selected_uri";
     static final String EXTRA_SELECTED_TITLE = "extra_selected_title";
+    static final String EXTRA_REQUIRES_PERSISTABLE_GRANT = "extra_requires_persistable_grant";
     static final int PICK_SOUND = 2001;
+    private static final int PICK_LOCAL_AUDIO = 2002;
     private static final long PREVIEW_MS = 5_000L;
+    private static final String STATE_PENDING_LOCAL_GRANTS = "pending_local_grants";
 
     private static final class Tone {
         final String title;
@@ -46,8 +54,11 @@ public final class RingtonePickerActivity extends Activity {
     }
 
     private final List<Tone> tones = new ArrayList<>();
+    private final Set<String> pendingLocalGrantUris = new HashSet<>();
     private final Runnable endPreview = this::stopPreview;
-    private String selectedUri;
+    private volatile String selectedUri;
+    private volatile String customToneTitle;
+    private ArrayAdapter<Tone> adapter;
     private ListView list;
     private Button preview;
     private Button confirm;
@@ -77,23 +88,55 @@ public final class RingtonePickerActivity extends Activity {
         status = findViewById(R.id.ringtone_status);
         selectedUri = state == null ? getIntent().getStringExtra(EXTRA_SELECTED_URI)
                 : state.getString(EXTRA_SELECTED_URI);
+        customToneTitle = state == null ? null : state.getString(EXTRA_SELECTED_TITLE);
+        if (state == null) {
+            if (getIntent().getBooleanExtra(EXTRA_REQUIRES_PERSISTABLE_GRANT, false)
+                    && selectedUri != null && !selectedUri.isEmpty()) {
+                pendingLocalGrantUris.add(selectedUri);
+            }
+        } else {
+            ArrayList<String> savedGrants = state.getStringArrayList(STATE_PENDING_LOCAL_GRANTS);
+            if (savedGrants != null) {
+                pendingLocalGrantUris.addAll(savedGrants);
+            }
+        }
+        findViewById(R.id.btn_browse_ringtone).setOnClickListener(v -> openLocalAudioPicker());
         findViewById(R.id.btn_cancel_ringtone).setOnClickListener(v -> finish());
         preview.setOnClickListener(v -> {
             if (audioGate.isRinging()) {
                 RingingActivity.openCurrent(this);
                 return;
             }
+            int position = list.getCheckedItemPosition();
+            if (position < 0 || position >= tones.size() || isSilentSelected()) {
+                return;
+            }
             if (player == null) {
-                playPreview(tones.get(list.getCheckedItemPosition()).uri);
+                playPreview(tones.get(position).uri);
             } else {
                 stopPreview();
             }
         });
         confirm.setOnClickListener(v -> {
-            Tone tone = tones.get(list.getCheckedItemPosition());
-            setResult(RESULT_OK, new Intent()
-                    .putExtra(EXTRA_SELECTED_URI, tone.uri.toString())
-                    .putExtra(EXTRA_SELECTED_TITLE, tone.title));
+            int position = list.getCheckedItemPosition();
+            if (position < 0 || position >= tones.size()) {
+                return;
+            }
+            Tone tone = tones.get(position);
+            String uriString = tone.uri.toString();
+            boolean requiresPersistableGrant = pendingLocalGrantUris.contains(uriString);
+            Intent result = new Intent()
+                    .putExtra(EXTRA_SELECTED_URI, uriString)
+                    .putExtra(EXTRA_SELECTED_TITLE, tone.title)
+                    .putExtra(EXTRA_REQUIRES_PERSISTABLE_GRANT, requiresPersistableGrant);
+            if (requiresPersistableGrant) {
+                // Forward the temporary persistable grant to MainActivity so it is persisted
+                // only when the user confirms saving the alarm.
+                result.setData(tone.uri);
+                result.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            }
+            setResult(RESULT_OK, result);
             finish();
         });
         list.setOnItemClickListener((parent, view, position, id) -> {
@@ -107,12 +150,68 @@ public final class RingtonePickerActivity extends Activity {
         loader.start();
     }
 
+    private void openLocalAudioPicker() {
+        stopPreview();
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("audio/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, PICK_LOCAL_AUDIO);
+        } catch (ActivityNotFoundException unavailable) {
+            Toast.makeText(this, R.string.ringtone_picker_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_LOCAL_AUDIO || resultCode != RESULT_OK
+                || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        if (!isUriReadable(uri)) {
+            Toast.makeText(this, R.string.ringtone_permission_error, Toast.LENGTH_LONG).show();
+            return;
+        }
+        String uriString = uri.toString();
+        pendingLocalGrantUris.add(uriString);
+        String title = resolveDisplayName(uri);
+        stopPreview();
+        selectedUri = uriString;
+        customToneTitle = title;
+        if (adapter != null) {
+            int index = findToneIndex(selectedUri);
+            if (index < 0) {
+                index = Math.min(2, tones.size());
+                tones.add(index, new Tone(title, uri));
+                adapter.notifyDataSetChanged();
+            }
+            list.setItemChecked(index, true);
+            list.setSelection(index);
+            hint = R.string.ringtone_hint;
+            updatePlayback();
+            confirm.setEnabled(true);
+        }
+    }
+
     private void loadTones() {
+        String initialSelectedUri = selectedUri;
         List<Tone> available = new ArrayList<>();
+        Uri silentUri = Uri.parse(AlarmRingingService.SILENT_RINGTONE_URI);
+        available.add(new Tone(getString(R.string.ringtone_silent), silentUri));
         Uri defaultUri = Settings.System.DEFAULT_ALARM_ALERT_URI;
-        available.add(new Tone(getString(R.string.default_alarm_sound), defaultUri));
+        int defaultIndex = defaultUri != null ? available.size() : 0;
+        if (defaultUri != null) {
+            available.add(new Tone(getString(R.string.default_alarm_sound), defaultUri));
+        }
         Set<Uri> seen = new HashSet<>();
-        seen.add(defaultUri);
+        seen.add(silentUri);
+        if (defaultUri != null) {
+            seen.add(defaultUri);
+        }
         try {
             RingtoneManager manager = new RingtoneManager(getApplicationContext());
             manager.setType(RingtoneManager.TYPE_ALARM);
@@ -130,26 +229,100 @@ public final class RingtonePickerActivity extends Activity {
         } catch (RuntimeException unavailable) {
             // Some system media providers expose only the default alarm URI.
         }
+        if (initialSelectedUri != null && !initialSelectedUri.isEmpty()
+                && !AlarmRingtoneMode.isSilent(initialSelectedUri)) {
+            Uri customUri = Uri.parse(initialSelectedUri);
+            if (customUri != null && !seen.contains(customUri) && isUriReadable(customUri)) {
+                int insertIndex = Math.min(defaultIndex + 1, available.size());
+                available.add(insertIndex, new Tone(resolveDisplayName(customUri), customUri));
+                seen.add(customUri);
+            }
+        }
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
+            tones.clear();
             tones.addAll(available);
-            list.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_single_choice, tones));
-            int selected = 0;
-            for (int i = 0; i < tones.size(); i++) {
-                if (tones.get(i).uri.toString().equals(selectedUri)) {
-                    selected = i;
-                    break;
+            if (selectedUri != null && !selectedUri.isEmpty()
+                    && !selectedUri.equals(initialSelectedUri)
+                    && !AlarmRingtoneMode.isSilent(selectedUri)
+                    && findToneIndex(selectedUri) < 0) {
+                Uri pickedUri = Uri.parse(selectedUri);
+                String pickedTitle = customToneTitle != null && !customToneTitle.isEmpty()
+                        ? customToneTitle : resolveDisplayName(pickedUri);
+                tones.add(Math.min(defaultIndex + 1, tones.size()), new Tone(pickedTitle, pickedUri));
+            }
+            adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_single_choice, tones);
+            list.setAdapter(adapter);
+            int selected = Math.min(defaultIndex, tones.size() - 1);
+            if (selectedUri != null && !selectedUri.isEmpty()) {
+                int matched = findToneIndex(selectedUri);
+                if (matched >= 0) {
+                    selected = matched;
                 }
             }
             list.setItemChecked(selected, true);
             list.setSelection(selected);
             boolean missing = selectedUri != null && !selectedUri.isEmpty()
                     && !tones.get(selected).uri.toString().equals(selectedUri);
+            boolean hasOnlyDefault = tones.size() <= defaultIndex + 1;
             hint = missing ? R.string.ringtone_missing
-                    : tones.size() == 1 ? R.string.ringtone_default_only : R.string.ringtone_hint;
+                    : hasOnlyDefault ? R.string.ringtone_default_only : R.string.ringtone_hint;
             updatePlayback();
             confirm.setEnabled(true);
         });
+    }
+
+    private int findToneIndex(String uriString) {
+        if (uriString == null || uriString.isEmpty()) {
+            return -1;
+        }
+        for (int i = 0; i < tones.size(); i++) {
+            if (tones.get(i).uri.toString().equals(uriString)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private boolean isUriReadable(Uri uri) {
+        if (uri == null || uri.getScheme() == null) {
+            return false;
+        }
+        try (AssetFileDescriptor afd = getContentResolver().openAssetFileDescriptor(uri, "r")) {
+            return afd != null;
+        } catch (IOException | RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private String resolveDisplayName(Uri uri) {
+        if (uri != null) {
+            try (Cursor cursor = getContentResolver().query(
+                    uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (nameIndex >= 0) {
+                        String name = cursor.getString(nameIndex);
+                        if (name != null && !name.trim().isEmpty()) {
+                            return name.trim();
+                        }
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to the URI segment or generic label below.
+            }
+            String lastSegment = uri.getLastPathSegment();
+            if (lastSegment != null && !lastSegment.trim().isEmpty()) {
+                return lastSegment.trim();
+            }
+        }
+        return getString(R.string.ringtone_custom_audio);
+    }
+
+    private boolean isSilentSelected() {
+        int position = list.getCheckedItemPosition();
+        return position >= 0 && position < tones.size()
+                && AlarmRingtoneMode.isSilent(tones.get(position).uri.toString());
     }
 
     private void playPreview(Uri uri) {
@@ -207,13 +380,17 @@ public final class RingtonePickerActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString(EXTRA_SELECTED_URI, selectedUri);
+        out.putString(EXTRA_SELECTED_TITLE, customToneTitle);
+        out.putStringArrayList(STATE_PENDING_LOCAL_GRANTS, new ArrayList<>(pendingLocalGrantUris));
     }
 
     private void updatePlayback() {
-        status.setText(audioGate.isRinging() ? R.string.ringtone_busy : hint);
-        preview.setText(audioGate.isRinging() ? R.string.view_active_ring : R.string.ringtone_preview);
-        preview.setEnabled(!tones.isEmpty() || audioGate.isRinging());
-        preview.setAlpha(preview.isEnabled() ? 1f : 0.45f);
+        boolean ringing = audioGate.isRinging();
+        status.setText(ringing ? R.string.ringtone_busy : hint);
+        preview.setText(ringing ? R.string.view_active_ring : R.string.ringtone_preview);
+        boolean canPreview = ringing || (!tones.isEmpty() && !isSilentSelected());
+        preview.setEnabled(canPreview);
+        preview.setAlpha(canPreview ? 1f : 0.45f);
     }
 
     @Override
