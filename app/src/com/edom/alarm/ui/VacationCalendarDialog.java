@@ -134,6 +134,7 @@ public class VacationCalendarDialog extends AlarmDialog {
 
     private void onHolidayRulesUpdated() {
         updateCalendarDisplay();
+        updateSummary();
         renderSyncFooter();
     }
 
@@ -370,13 +371,6 @@ public class VacationCalendarDialog extends AlarmDialog {
         Context context = getContext();
         float density = context.getResources().getDisplayMetrics().density;
 
-        View dotRing = findViewById(R.id.dot_legend_ring);
-        if (dotRing != null) {
-            dotRing.setBackground(createLegendDot(
-                    context.getColor(R.color.surface_tint),
-                    context.getColor(R.color.primary),
-                    Math.max(1, Math.round(1f * density))));
-        }
         View dotHoliday = findViewById(R.id.dot_legend_holiday);
         if (dotHoliday != null) {
             dotHoliday.setBackground(createLegendDot(
@@ -391,19 +385,11 @@ public class VacationCalendarDialog extends AlarmDialog {
                     context.getColor(R.color.primary),
                     Math.max(2, Math.round(2f * density))));
         }
-        TextView skippedSample = findViewById(R.id.tv_legend_skipped_sample);
-        if (skippedSample != null) {
-            skippedSample.setPaintFlags(skippedSample.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-        }
 
         boolean statutory = isStatutoryRulesMode();
-        View legendHoliday = findViewById(R.id.legend_item_holiday);
-        if (legendHoliday != null) {
-            legendHoliday.setVisibility(statutory ? View.VISIBLE : View.GONE);
-        }
-        View legendWorkday = findViewById(R.id.legend_item_workday);
-        if (legendWorkday != null) {
-            legendWorkday.setVisibility(statutory ? View.VISIBLE : View.GONE);
+        View statutoryLegend = findViewById(R.id.layout_calendar_statutory_legend);
+        if (statutoryLegend != null) {
+            statutoryLegend.setVisibility(statutory ? View.VISIBLE : View.GONE);
         }
 
         View rulesFooter = findViewById(R.id.layout_calendar_rules_footer);
@@ -460,6 +446,7 @@ public class VacationCalendarDialog extends AlarmDialog {
         }
         if (outcome.success) {
             updateCalendarDisplay();
+            updateSummary();
             String successMsg = context.getString(
                     R.string.sync_success,
                     outcome.holidayCount,
