@@ -14,7 +14,6 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
@@ -26,6 +25,7 @@ public final class AppUpdateActivity extends Activity {
     private AlarmAudioGate audio;
     private long installedCode;
     private AppUpdates.Phase renderedPhase;
+    private int lastAnnouncedProgressBucket = -1;
     private TextView status;
     private TextView detail;
     private TextView lastCheck;
@@ -114,7 +114,7 @@ public final class AppUpdateActivity extends Activity {
         try {
             startActivity(intent);
         } catch (ActivityNotFoundException | SecurityException e) {
-            Toast.makeText(this, fallback, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showInlineError(detail, fallback);
         }
     }
 
@@ -122,15 +122,34 @@ public final class AppUpdateActivity extends Activity {
         AppUpdates.Phase phase = updates.phase();
         UpdateRelease release = updates.available();
         boolean downloading = phase == AppUpdates.Phase.DOWNLOADING;
+        int pct = updates.progress();
         if (downloading && phase == renderedPhase) {
-            progress.setProgress(updates.progress());
-            detail.setText(downloadProgress(release));
+            String progressText = downloadProgress(release);
+            progress.setProgress(pct);
+            AccessibilityFeedback.updateProgressState(progress, progressText);
+            lastAnnouncedProgressBucket = AccessibilityFeedback.updateThrottledProgress(
+                    detail, progressText, pct, lastAnnouncedProgressBucket,
+                    AccessibilityFeedback.DEFAULT_PROGRESS_STEP);
             return;
         }
         renderedPhase = phase;
         progress.setVisibility(updates.busy() ? View.VISIBLE : View.GONE);
         progress.setIndeterminate(!downloading);
-        progress.setProgress(updates.progress());
+        progress.setProgress(pct);
+        if (downloading) {
+            AccessibilityFeedback.updateProgressState(progress, downloadProgress(release));
+            lastAnnouncedProgressBucket = AccessibilityFeedback.progressMilestoneBucket(
+                    pct, AccessibilityFeedback.DEFAULT_PROGRESS_STEP);
+        } else {
+            lastAnnouncedProgressBucket = -1;
+            if (phase == AppUpdates.Phase.CHECKING) {
+                AccessibilityFeedback.updateProgressState(progress, getString(R.string.updates_checking));
+            } else if (phase == AppUpdates.Phase.VERIFYING) {
+                AccessibilityFeedback.updateProgressState(progress, getString(R.string.updates_verifying));
+            } else {
+                AccessibilityFeedback.updateProgressState(progress, null);
+            }
+        }
         action.setVisibility(phase == AppUpdates.Phase.VERIFYING ? View.GONE : View.VISIBLE);
         recheck.setVisibility(release != null && !updates.busy() ? View.VISIBLE : View.GONE);
         long checked = updates.lastChecked();
@@ -189,10 +208,13 @@ public final class AppUpdateActivity extends Activity {
     }
 
     private void show(int title, String message, int button) {
-        status.setText(title);
         boolean error = button == R.string.alarm_retry || updates.phase() == AppUpdates.Phase.INCOMPATIBLE;
-        status.setTextColor(getColor(error ? R.color.danger : R.color.text_primary));
-        detail.setText(message);
+        if (error) {
+            AccessibilityFeedback.showInlineError(status, title);
+        } else {
+            AccessibilityFeedback.showInlineStatus(status, getString(title), R.color.text_primary);
+        }
+        AccessibilityFeedback.showInlineStatus(detail, message);
         action.setText(button);
     }
 }

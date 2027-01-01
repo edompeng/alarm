@@ -1,5 +1,6 @@
 package com.edom.alarm.ui;
 
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 import com.edom.alarm.ui.SettingsSnoozeBinding.OptionList;
 import com.edom.alarm.ui.SettingsSnoozeBinding.SpinnerSelectionGuard;
@@ -14,6 +15,7 @@ public final class SettingsSnoozeBindingTest {
     public static void main(String[] args) {
         preservesCustomIntervalAndLimitValues();
         preservesCustomCrescendoAndRingTimeoutValues();
+        preservesAllFourVolumeKeyOptionsAndGuardsRotation();
         invalidValuesDisplayDefaultsWithoutMutatingStoredPrefs();
         openRotateLeaveDoesNotModifyOriginalCustomValues();
         postLayoutCallbackAfterBindingClearedDoesNotOverwrite();
@@ -83,6 +85,43 @@ public final class SettingsSnoozeBindingTest {
                 timeoutCustom.values,
                 "45m timeout should be appended in ascending order");
         assertEqual(6, timeoutCustom.selectedIndex, "45m timeout index");
+    }
+
+    private static void preservesAllFourVolumeKeyOptionsAndGuardsRotation() {
+        RingingKeyPolicy.VolumeAction[] expected = {
+                RingingKeyPolicy.VolumeAction.SNOOZE,
+                RingingKeyPolicy.VolumeAction.DISMISS,
+                RingingKeyPolicy.VolumeAction.VOLUME,
+                RingingKeyPolicy.VolumeAction.NONE
+        };
+        assertEqual(4, SettingsSnoozeBinding.VOLUME_KEY_ACTIONS.length, "must expose all 4 volume actions");
+        for (int i = 0; i < expected.length; i++) {
+            OptionList opts = SettingsSnoozeBinding.buildVolumeKeyOptions(expected[i]);
+            assertEqual(4, opts.values.length, "volume action option count");
+            assertEqual(i, opts.selectedIndex, "selected index for " + expected[i]);
+            assertTrue(
+                    SettingsSnoozeBinding.volumeActionAt(opts.selectedValue()) == expected[i],
+                    "resolved action matches " + expected[i]);
+        }
+
+        // Open/rotate/leave with VOLUME selected must not overwrite stored preference.
+        AtomicInteger prefVolumeIdx = new AtomicInteger(2);
+        AtomicInteger writes = new AtomicInteger(0);
+        OptionList opts1 = SettingsSnoozeBinding.buildVolumeKeyOptions(RingingKeyPolicy.VolumeAction.VOLUME);
+        SpinnerSelectionGuard guard1 = new SpinnerSelectionGuard();
+        guard1.bind(opts1);
+        simulateCallback(guard1, opts1.selectedIndex, false, prefVolumeIdx, writes);
+        simulateCallback(guard1, 0, false, prefVolumeIdx, writes);
+        assertEqual(0, writes.get(), "post-layout/spurious callbacks must not mutate volume key pref");
+        assertEqual(2, prefVolumeIdx.get(), "VOLUME action index must remain intact");
+
+        // Explicit user selection to NONE (index 3) persists once.
+        guard1.onUserInteraction();
+        simulateCallback(guard1, 3, false, prefVolumeIdx, writes);
+        assertEqual(1, writes.get(), "explicit volume key selection should write once");
+        assertTrue(
+                SettingsSnoozeBinding.volumeActionAt(prefVolumeIdx.get()) == RingingKeyPolicy.VolumeAction.NONE,
+                "NONE action should be persisted");
     }
 
     private static void invalidValuesDisplayDefaultsWithoutMutatingStoredPrefs() {

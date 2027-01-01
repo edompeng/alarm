@@ -589,6 +589,7 @@ class AndroidResourceTest(unittest.TestCase):
             "sp_crescendo_default",
             "sp_ring_timeout_minutes",
             "sw_power_button_dismiss",
+            "sp_volume_key_action",
             "sw_delete_expired_alarms",
             "rg_language",
             "row_version_updates",

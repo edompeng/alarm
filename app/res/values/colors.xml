@@ -20,4 +20,8 @@
     <color name="focus_ring">#055F59</color>
     <color name="focus_ring_outer">#142E32</color>
     <color name="focus_ring_inner">#FFFFFF</color>
+    <color name="status_banner_border">#9AC3BC</color>
+    <color name="error_banner_bg">#FDECEC</color>
+    <color name="error_banner_border">#D88A8C</color>
+    <color name="error_banner_text">#8E1B20</color>
 </resources>

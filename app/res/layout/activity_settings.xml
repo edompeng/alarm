@@ -39,6 +39,13 @@
         android:text="@string/view_active_ring"
         android:visibility="gone" />
 
+    <include
+        layout="@layout/view_status_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginBottom="8dp" />
+
     <!-- Scrollable Categorized Settings -->
     <ScrollView
         android:layout_width="match_parent"
@@ -367,6 +374,44 @@
                         android:layout_height="wrap_content"
                         android:minWidth="48dp"
                         android:minHeight="48dp" />
+                </LinearLayout>
+
+                <!-- Volume Key Action -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:labelFor="@+id/sp_volume_key_action"
+                        android:text="@string/volume_key_action"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:layout_marginBottom="6dp"
+                        android:text="@string/volume_key_action_summary"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_soft"
+                        android:paddingHorizontal="6dp">
+
+                        <Spinner
+                            android:id="@id/sp_volume_key_action"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="48dp" />
+                    </FrameLayout>
                 </LinearLayout>
 
                 <!-- Delete Expired Alarms -->

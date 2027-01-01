@@ -15,7 +15,6 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.ListView;
 import android.widget.TextView;
-import android.widget.Toast;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
@@ -113,6 +112,7 @@ public class MainActivity extends Activity {
     }
 
     private Button mActiveAlarm;
+    private TextView mStatusBanner;
     private final Runnable mRingChanged = this::refreshActiveAlarm;
     private final HolidaySyncManager.OnHolidayRulesUpdatedListener mHolidayRulesListener =
             this::onHolidayRulesUpdated;
@@ -145,6 +145,7 @@ public class MainActivity extends Activity {
 
         mActiveAlarm = findViewById(R.id.btn_active_alarm);
         mActiveAlarm.setOnClickListener(v -> RingingActivity.openCurrent(this));
+        mStatusBanner = findViewById(R.id.tv_status_banner);
         mAlarmListView = findViewById(R.id.lv_alarms);
         mAlarmListView.setItemsCanFocus(true);
         // Let warning, summary and nap controls scroll with the list on short screens.
@@ -199,7 +200,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 removeAlarm(item.id);
-                Toast.makeText(this, R.string.toast_nap_cancelled, Toast.LENGTH_SHORT).show();
+                AccessibilityFeedback.showBannerStatus(mStatusBanner, R.string.toast_nap_cancelled);
                 return;
             }
             if (isChecked && item.repeatMode == 0) {
@@ -218,8 +219,8 @@ public class MainActivity extends Activity {
                 return;
             }
             String formattedTime = AlarmUiFormatter.formatClockTime(item.hour, item.minute);
-            int toastRes = isChecked ? R.string.toast_alarm_enabled : R.string.toast_alarm_disabled;
-            Toast.makeText(this, getString(toastRes, formattedTime), Toast.LENGTH_SHORT).show();
+            int statusRes = isChecked ? R.string.toast_alarm_enabled : R.string.toast_alarm_disabled;
+            AccessibilityFeedback.showBannerStatus(mStatusBanner, getString(statusRes, formattedTime));
         });
 
         mAdapter.setOnAlarmClickListener(new AlarmListAdapter.OnAlarmClickListener() {
@@ -294,38 +295,57 @@ public class MainActivity extends Activity {
     }
 
     private void openVacationCalendar(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
+        if (item == null || !AlarmSkipUiPolicy.supportsSkipControls(item.repeatMode, item.isQuickNap)) {
+            return;
+        }
         VacationCalendarDialog dialog = new VacationCalendarDialog(
                 this, item, this::applyVacationResult);
         showTrackedDialog(DIALOG_VACATION, dialog, item.original, -1, draft);
     }
 
     private void openAlarmOptions(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
-        boolean canSkipNext = canSkipNext(item, System.currentTimeMillis());
-        CharSequence[] options = canSkipNext
-                ? new CharSequence[] {
-                        getString(R.string.skip_next),
-                        getString(R.string.vacation_mode),
-                        getString(R.string.edit_alarm),
-                        getString(R.string.delete_alarm)
-                }
-                : new CharSequence[] {
-                        getString(R.string.vacation_mode),
-                        getString(R.string.edit_alarm),
-                        getString(R.string.delete_alarm)
-                };
+        long nowMs = System.currentTimeMillis();
+        List<AlarmSkipUiPolicy.OverflowAction> actions = AlarmSkipUiPolicy.overflowActions(
+                item.repeatMode, item.isQuickNap, item.isEnabled, item.nextTriggerAtMs, nowMs);
+        CharSequence[] options = new CharSequence[actions.size()];
+        for (int i = 0; i < actions.size(); i++) {
+            switch (actions.get(i)) {
+                case SKIP_NEXT:
+                    boolean nextRingToday = AlarmSkipUiPolicy.isNextRingToday(
+                            item.nextTriggerAtMs, nowMs, ZoneId.systemDefault());
+                    options[i] = getString(nextRingToday ? R.string.skip_today : R.string.skip_next);
+                    break;
+                case VACATION_MODE:
+                    options[i] = getString(R.string.vacation_mode);
+                    break;
+                case EDIT_ALARM:
+                    options[i] = getString(R.string.edit_alarm);
+                    break;
+                case DELETE_ALARM:
+                    options[i] = getString(R.string.delete_alarm);
+                    break;
+            }
+        }
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(AlarmUiFormatter.isDefaultAlarmLabel(item.label)
                         ? getString(R.string.alarm_options) : item.label.trim())
                 .setItems(options, (d, which) -> {
-                    int actionIndex = canSkipNext ? which : which + 1;
-                    if (actionIndex == 0) {
-                        skipNextOccurrence(item);
-                    } else if (actionIndex == 1) {
-                        openVacationCalendar(item, null);
-                    } else if (actionIndex == 2) {
-                        openEditor(item, null);
-                    } else if (actionIndex == 3) {
-                        openDeleteConfirmation(item, null);
+                    if (which < 0 || which >= actions.size()) {
+                        return;
+                    }
+                    switch (actions.get(which)) {
+                        case SKIP_NEXT:
+                            skipNextOccurrence(item);
+                            break;
+                        case VACATION_MODE:
+                            openVacationCalendar(item, null);
+                            break;
+                        case EDIT_ALARM:
+                            openEditor(item, null);
+                            break;
+                        case DELETE_ALARM:
+                            openDeleteConfirmation(item, null);
+                            break;
                     }
                 })
                 .create();
@@ -333,7 +353,8 @@ public class MainActivity extends Activity {
     }
 
     private boolean canSkipNext(AlarmListAdapter.AlarmItemModel item, long nowMs) {
-        return item != null && item.isEnabled && item.nextTriggerAtMs > nowMs;
+        return item != null && AlarmSkipUiPolicy.canSkipNext(
+                item.repeatMode, item.isQuickNap, item.isEnabled, item.nextTriggerAtMs, nowMs);
     }
 
     private void skipNextOccurrence(AlarmListAdapter.AlarmItemModel item) {
@@ -353,18 +374,6 @@ public class MainActivity extends Activity {
         if (!item.skippedDates.contains(skippedIso)) {
             item.skippedDates.add(skippedIso);
         }
-        if (item.isQuickNap || item.repeatMode == 0) {
-            if (item.isQuickNap || ExpiredAlarmPolicy.shouldDeleteExpired(this)) {
-                removeAlarm(item.id);
-                Toast.makeText(this, R.string.toast_skip_next_deleted, Toast.LENGTH_SHORT).show();
-            } else {
-                item.isEnabled = false;
-                if (saveAlarm(item)) {
-                    Toast.makeText(this, R.string.toast_skip_next_disabled, Toast.LENGTH_SHORT).show();
-                }
-            }
-            return;
-        }
 
         if (!saveAlarm(item)) {
             return;
@@ -373,18 +382,21 @@ public class MainActivity extends Activity {
         if (persisted != null && persisted.enabled && persisted.nextTriggerAtMs > nowMs) {
             String nextWhen = RingCountdownFormatter.date(this, nowMs, persisted.nextTriggerAtMs)
                     + " " + RingCountdownFormatter.time(this, persisted.nextTriggerAtMs);
-            Toast.makeText(this,
-                    getString(R.string.toast_skip_next_rescheduled, nextWhen),
-                    Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showBannerStatus(
+                    mStatusBanner,
+                    getString(R.string.toast_skip_next_rescheduled, nextWhen));
         } else if (ExpiredAlarmPolicy.shouldDeleteExpired(this)) {
             removeAlarm(item.id);
-            Toast.makeText(this, R.string.toast_alarm_deleted_no_dates, Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showBannerStatus(
+                    mStatusBanner, R.string.toast_alarm_deleted_no_dates);
         } else if (persisted != null && persisted.enabled) {
             mAlarmStore.save(persisted.withEnabled(false));
             reconcileAlarmAndPresent(item.id);
-            Toast.makeText(this, R.string.toast_alarm_disabled_no_dates, Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showBannerStatus(
+                    mStatusBanner, R.string.toast_alarm_disabled_no_dates);
         } else {
-            Toast.makeText(this, R.string.toast_alarm_disabled_no_dates, Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showBannerStatus(
+                    mStatusBanner, R.string.toast_alarm_disabled_no_dates);
         }
     }
 
@@ -435,7 +447,7 @@ public class MainActivity extends Activity {
                     openEditor(match, draft);
                 } else {
                     // A ring or snooze while the picker was open may have replaced the original.
-                    Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+                    AccessibilityFeedback.showBannerError(mStatusBanner, R.string.alarm_changed_retry);
                 }
                 return;
             }
@@ -444,7 +456,7 @@ public class MainActivity extends Activity {
                 if (match != null) {
                     openVacationCalendar(match, draft);
                 } else {
-                    Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+                    AccessibilityFeedback.showBannerError(mStatusBanner, R.string.alarm_changed_retry);
                 }
                 return;
             }
@@ -453,7 +465,7 @@ public class MainActivity extends Activity {
                 if (match != null) {
                     openAlarmOptions(match, draft);
                 } else {
-                    Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+                    AccessibilityFeedback.showBannerError(mStatusBanner, R.string.alarm_changed_retry);
                 }
                 return;
             }
@@ -462,7 +474,7 @@ public class MainActivity extends Activity {
                 if (match != null) {
                     openDeleteConfirmation(match, draft);
                 } else {
-                    Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+                    AccessibilityFeedback.showBannerError(mStatusBanner, R.string.alarm_changed_retry);
                 }
                 return;
             }
@@ -633,7 +645,7 @@ public class MainActivity extends Activity {
                     .apply();
             loadNapPresets();
             updateNapButtons();
-            Toast.makeText(this, R.string.toast_save_success, Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showBannerStatus(mStatusBanner, R.string.toast_save_success);
         });
         showTrackedDialog(DIALOG_NAP_EDIT, dialog, null, slotIndex, draft);
     }
@@ -678,7 +690,7 @@ public class MainActivity extends Activity {
     private void triggerQuickNapBySlot(int slotIndex, int val, String unit) {
         boolean hours = SettingsActivity.UNIT_HOURS.equals(unit);
         if ((!hours && !SettingsActivity.UNIT_MINUTES.equals(unit)) || !NapDuration.valid(val, hours)) {
-            Toast.makeText(this, R.string.nap_preset_invalid, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.nap_preset_invalid);
             openNapEdit(slotIndex, val, unit);
             return;
         }
@@ -725,7 +737,8 @@ public class MainActivity extends Activity {
         }
         String when = RingCountdownFormatter.date(this, nowMs, triggerMs)
                 + " " + RingCountdownFormatter.time(this, triggerMs);
-        Toast.makeText(this, getString(R.string.toast_nap_scheduled, when), Toast.LENGTH_SHORT).show();
+        AccessibilityFeedback.showBannerStatus(
+                mStatusBanner, getString(R.string.toast_nap_scheduled, when));
     }
 
     private enum SaveAlarmOutcome {
@@ -742,13 +755,11 @@ public class MainActivity extends Activity {
                 AlarmListAdapter.AlarmItemModel item, boolean requiresPersistableGrant) {
             SaveAlarmOutcome outcome = saveAlarmWithRingtone(item, requiresPersistableGrant);
             if (outcome == SaveAlarmOutcome.PERMISSION_DENIED) {
-                Toast.makeText(MainActivity.this, R.string.ringtone_permission_error,
-                        Toast.LENGTH_LONG).show();
+                showEditorOrBannerError(R.string.ringtone_permission_error);
                 return false;
             }
             if (outcome == SaveAlarmOutcome.SAVE_FAILED) {
-                Toast.makeText(MainActivity.this, R.string.ring_command_retry,
-                        Toast.LENGTH_LONG).show();
+                showEditorOrBannerError(R.string.ring_command_retry);
                 return false;
             }
             if (outcome != SaveAlarmOutcome.SAVED) {
@@ -761,13 +772,12 @@ public class MainActivity extends Activity {
             long triggerAtMs = persisted != null ? persisted.nextTriggerAtMs : 0L;
             long nowMs = System.currentTimeMillis();
             if (persisted != null && persisted.enabled && triggerAtMs > nowMs) {
-                Toast.makeText(MainActivity.this,
+                AccessibilityFeedback.showBannerStatus(
+                        mStatusBanner,
                         getString(R.string.toast_alarm_ring_in,
-                                RingCountdownFormatter.format(MainActivity.this, triggerAtMs - nowMs)),
-                        Toast.LENGTH_SHORT).show();
+                                RingCountdownFormatter.format(MainActivity.this, triggerAtMs - nowMs)));
             } else {
-                Toast.makeText(MainActivity.this, R.string.toast_save_success, Toast.LENGTH_SHORT)
-                        .show();
+                AccessibilityFeedback.showBannerStatus(mStatusBanner, R.string.toast_save_success);
             }
             return true;
         }
@@ -778,12 +788,20 @@ public class MainActivity extends Activity {
         }
     };
 
+    private void showEditorOrBannerError(int messageRes) {
+        if (mActiveDialog instanceof AlarmEditDialog && mActiveDialog.isShowing()) {
+            ((AlarmEditDialog) mActiveDialog).showError(messageRes);
+        } else {
+            AccessibilityFeedback.showBannerError(mStatusBanner, messageRes);
+        }
+    }
+
     private void deleteAlarm(AlarmListAdapter.AlarmItemModel item) {
         if (!isCurrent(item)) {
             return;
         }
         removeAlarm(item.id);
-        Toast.makeText(this, R.string.toast_delete_success, Toast.LENGTH_SHORT).show();
+        AccessibilityFeedback.showBannerStatus(mStatusBanner, R.string.toast_delete_success);
     }
 
     /**
@@ -807,7 +825,7 @@ public class MainActivity extends Activity {
                 && (target.isQuickNap || ExpiredAlarmPolicy.shouldDeleteExpired(this))) {
             // Nothing can ring anymore: honor the "delete expired alarms" policy.
             removeAlarm(target.id);
-            Toast.makeText(this, R.string.toast_alarm_deleted_no_dates, Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showBannerStatus(mStatusBanner, R.string.toast_alarm_deleted_no_dates);
             return;
         }
         if (!hasFutureRing) {
@@ -816,9 +834,9 @@ public class MainActivity extends Activity {
         if (!saveAlarm(target)) {
             return;
         }
-        Toast.makeText(this,
-                hasFutureRing ? R.string.toast_skips_saved : R.string.toast_alarm_disabled_no_dates,
-                Toast.LENGTH_SHORT).show();
+        AccessibilityFeedback.showBannerStatus(
+                mStatusBanner,
+                hasFutureRing ? R.string.toast_skips_saved : R.string.toast_alarm_disabled_no_dates);
     }
 
     private List<StoredAlarm> loadAlarms() {
@@ -859,7 +877,7 @@ public class MainActivity extends Activity {
         if (!current) {
             // The alarm may have rung, been snoozed, or been removed while editing.
             loadAlarms();
-            Toast.makeText(this, R.string.alarm_changed_retry, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.alarm_changed_retry);
             return false;
         }
         return true;
@@ -900,7 +918,7 @@ public class MainActivity extends Activity {
     private boolean confirmRegistration(StoredAlarm alarm, ReconcileReport report) {
         if (alarm.enabled && (!report.completed || report.failedAlarmIds.contains(alarm.id))) {
             mAlarmListView.setSelection(0);
-            Toast.makeText(this, R.string.registration_not_saved, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.registration_not_saved);
             return false;
         }
         return true;

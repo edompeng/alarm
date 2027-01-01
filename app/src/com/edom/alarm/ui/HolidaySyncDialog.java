@@ -6,7 +6,7 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.Toast;
+import android.widget.TextView;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
@@ -27,6 +27,8 @@ final class HolidaySyncDialog extends AlarmDialog {
 
     private EditText mEtHolidaySyncUrl;
     private Button mBtnSyncHolidaysNow;
+    private TextView mStatusBanner;
+    private boolean mWasSyncing;
     private AlertDialog mSyncErrorDialog;
     private String mSyncErrorMessage;
 
@@ -49,6 +51,7 @@ final class HolidaySyncDialog extends AlarmDialog {
         mEtHolidaySyncUrl = findViewById(R.id.et_holiday_sync_url);
         Button btnResetSyncUrl = findViewById(R.id.btn_reset_sync_url);
         mBtnSyncHolidaysNow = findViewById(R.id.btn_sync_holidays_now);
+        mStatusBanner = findViewById(R.id.tv_status_banner);
         Button btnCancel = findViewById(R.id.btn_cancel_holiday_sync);
         Button btnSave = findViewById(R.id.btn_save_holiday_sync);
 
@@ -57,20 +60,25 @@ final class HolidaySyncDialog extends AlarmDialog {
         btnResetSyncUrl.setOnClickListener(v -> {
             mEtHolidaySyncUrl.setText(HolidaySyncManager.DEFAULT_SYNC_URL);
             mEtHolidaySyncUrl.setError(null);
+            AccessibilityFeedback.clearBanner(mStatusBanner);
         });
 
         mBtnSyncHolidaysNow.setOnClickListener(v -> {
             String url = mEtHolidaySyncUrl.getText().toString().trim();
             if (url.isEmpty()) {
-                Toast.makeText(mActivity, R.string.toast_sync_url_empty, Toast.LENGTH_SHORT).show();
+                String emptyError = mActivity.getString(R.string.toast_sync_url_empty);
+                AccessibilityFeedback.showFieldError(mEtHolidaySyncUrl, emptyError);
+                AccessibilityFeedback.showBannerError(mStatusBanner, emptyError);
                 return;
             }
             if (!HolidayRules.validSubscription(url)) {
-                mEtHolidaySyncUrl.setError(mActivity.getString(R.string.sync_https_required));
-                mEtHolidaySyncUrl.requestFocus();
+                String httpsError = mActivity.getString(R.string.sync_https_required);
+                AccessibilityFeedback.showFieldError(mEtHolidaySyncUrl, httpsError);
+                AccessibilityFeedback.showBannerError(mStatusBanner, httpsError);
                 return;
             }
             mEtHolidaySyncUrl.setError(null);
+            AccessibilityFeedback.showBannerStatus(mStatusBanner, R.string.sync_in_progress);
             mSyncState.startSync(url);
         });
 
@@ -82,8 +90,9 @@ final class HolidaySyncDialog extends AlarmDialog {
                 syncUrlToSave = HolidaySyncManager.DEFAULT_SYNC_URL;
             }
             if (!HolidayRules.validSubscription(syncUrlToSave)) {
-                mEtHolidaySyncUrl.setError(mActivity.getString(R.string.sync_https_required));
-                mEtHolidaySyncUrl.requestFocus();
+                String httpsError = mActivity.getString(R.string.sync_https_required);
+                AccessibilityFeedback.showFieldError(mEtHolidaySyncUrl, httpsError);
+                AccessibilityFeedback.showBannerError(mStatusBanner, httpsError);
                 return;
             }
             mEtHolidaySyncUrl.setError(null);
@@ -94,7 +103,8 @@ final class HolidaySyncDialog extends AlarmDialog {
                                 .reconciler()
                                 .reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED));
             }
-            Toast.makeText(mActivity, R.string.holiday_sync_saved, Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showStatusOnHost(
+                    mActivity, mStatusBanner, mActivity.getString(R.string.holiday_sync_saved));
             dismiss();
         });
     }
@@ -149,11 +159,23 @@ final class HolidaySyncDialog extends AlarmDialog {
         mBtnSyncHolidaysNow.setEnabled(!syncing);
         mBtnSyncHolidaysNow.setText(mActivity.getString(
                 syncing ? R.string.sync_in_progress : R.string.sync_now));
-        if (syncing || !isShowing() || mActivity.isFinishing() || mActivity.isDestroyed()) {
+        if (syncing) {
+            if (!mWasSyncing) {
+                AccessibilityFeedback.showBannerStatus(mStatusBanner, R.string.sync_in_progress);
+            }
+            mWasSyncing = true;
+            return;
+        }
+        boolean finishedSync = mWasSyncing;
+        mWasSyncing = false;
+        if (!isShowing() || mActivity.isFinishing() || mActivity.isDestroyed()) {
             return;
         }
         HolidaySyncState.Outcome outcome = mSyncState.consumeOutcome();
         if (outcome == null) {
+            if (finishedSync) {
+                AccessibilityFeedback.clearBanner(mStatusBanner);
+            }
             return;
         }
         if (outcome.success) {
@@ -161,8 +183,9 @@ final class HolidaySyncDialog extends AlarmDialog {
                     R.string.sync_success,
                     outcome.holidayCount,
                     outcome.workdayCount);
-            Toast.makeText(mActivity, successMsg, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showBannerStatus(mStatusBanner, successMsg);
         } else {
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.sync_failed_title);
             showSyncErrorDialog(outcome.errorMessage);
         }
     }

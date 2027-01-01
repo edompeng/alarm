@@ -1,5 +1,6 @@
 package com.edom.alarm.ui;
 
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
@@ -11,6 +12,12 @@ import com.edom.alarm.core.scheduler.SnoozePolicy;
 final class SettingsSnoozeBinding {
     static final int[] SNOOZE_INTERVALS = {1, 5, 10, 15, 20, 30, 60};
     static final int[] SNOOZE_LIMITS = {0, 1, 2, 3, 5, -1};
+    static final RingingKeyPolicy.VolumeAction[] VOLUME_KEY_ACTIONS = {
+            RingingKeyPolicy.VolumeAction.SNOOZE,
+            RingingKeyPolicy.VolumeAction.DISMISS,
+            RingingKeyPolicy.VolumeAction.VOLUME,
+            RingingKeyPolicy.VolumeAction.NONE
+    };
 
     private SettingsSnoozeBinding() {}
 
@@ -140,6 +147,32 @@ final class SettingsSnoozeBinding {
         expanded[insertAt] = clamped;
         System.arraycopy(presets, insertAt, expanded, insertAt + 1, presets.length - insertAt);
         return new OptionList(expanded, insertAt, clamped, true);
+    }
+
+    /**
+     * Builds volume key action options (Snooze, Dismiss, Control volume, Do nothing) indexed
+     * by {@link #VOLUME_KEY_ACTIONS} so the volume key spinner shares the same user-only
+     * selection guard as other settings spinners.
+     */
+    static OptionList buildVolumeKeyOptions(RingingKeyPolicy.VolumeAction savedAction) {
+        RingingKeyPolicy.VolumeAction effective =
+                savedAction == null ? RingingKeyPolicy.VolumeAction.SNOOZE : savedAction;
+        int[] indices = new int[VOLUME_KEY_ACTIONS.length];
+        int selectedIndex = 0;
+        for (int i = 0; i < VOLUME_KEY_ACTIONS.length; i++) {
+            indices[i] = i;
+            if (VOLUME_KEY_ACTIONS[i] == effective) {
+                selectedIndex = i;
+            }
+        }
+        return new OptionList(indices, selectedIndex, selectedIndex, false);
+    }
+
+    static RingingKeyPolicy.VolumeAction volumeActionAt(int index) {
+        if (index < 0 || index >= VOLUME_KEY_ACTIONS.length) {
+            return RingingKeyPolicy.VolumeAction.SNOOZE;
+        }
+        return VOLUME_KEY_ACTIONS[index];
     }
 
     private static int indexOf(int[] values, int target) {

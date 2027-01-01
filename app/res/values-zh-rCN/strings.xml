@@ -4,8 +4,10 @@
     <string name="statutory_workdays">法定工作日</string>
     <string name="statutory_rest_days">法定节假日及休息日</string>
     <string name="quick_nap">快速小憩</string>
+    <string name="skip_today">跳过今天</string>
     <string name="quick_nap_label">快速小憩（%1$s）</string>
     <string name="skip_next">跳过下次</string>
+    <string name="vacation_short">休假</string>
     <string name="vacation_mode">休假模式 (跳过多天)</string>
     <string name="alarm_options">闹钟选项</string>
     <string name="settings">设置</string>
@@ -22,6 +24,12 @@
     <string name="advance_notif_summary">响铃前仅在通知栏提醒，不发声、不振动</string>
     <string name="power_button_dismiss">按电源键关闭响铃</string>
     <string name="power_button_dismiss_summary">响铃界面按电源键（熄屏）即关闭本次响铃</string>
+    <string name="volume_key_action">音量键操作</string>
+    <string name="volume_key_action_summary">选择闹钟响铃时按下音量键的操作</string>
+    <string name="volume_action_snooze">稍后提醒</string>
+    <string name="volume_action_dismiss">关闭闹钟</string>
+    <string name="volume_action_volume">调节音量</string>
+    <string name="volume_action_none">无操作</string>
     <string name="delete_expired_alarms">自动删除失效闹钟</string>
     <string name="delete_expired_alarms_summary">单次闹钟响铃结束、或闹钟已无可响铃日期后自动移除（关闭则保留为已关闭状态）</string>
     <string name="nap_slot_1">档位 1</string>
@@ -80,6 +88,7 @@
     <string name="oem_settings_samsung_btn">允许后台活动与电池无限制 (从不休眠)</string>
     <string name="alarm_protection_open_settings_failed">无法打开系统设置页面</string>
     <string name="clear_skips">全部清除</string>
+    <string name="clear_skips_confirm">确定清空该闹钟的所有跳过日期吗？</string>
     <string name="alarm_ringing">闹钟正在响铃</string>
     <string name="dismiss_alarm">关闭闹钟</string>
     <string name="alarm_notification_channel">闹钟响铃</string>
@@ -163,10 +172,9 @@
     <string name="day_list_separator">、</string>
     <string name="repeat_once_on_date">仅响一次 · %1$s</string>
     <string name="repeat_every_n_days">每 %1$d 天</string>
-    <string name="skip_next_for">跳过 %1$s，%2$s 的下一次响铃</string>
+    <string name="skip_today_for">跳过今天 %1$s，%2$s</string>
+    <string name="skip_next_for">跳过下次 %1$s，%2$s</string>
     <string name="toast_skip_next_rescheduled">已跳过本次，下次响铃：%1$s</string>
-    <string name="toast_skip_next_disabled">已跳过本次响铃，单次闹钟已关闭</string>
-    <string name="toast_skip_next_deleted">已跳过本次响铃，单次闹钟已移除</string>
     <string name="vacation_badge_format">休假跳过（%1$d天）</string>
 
     <!-- Skip Confirmation Dialog -->
@@ -227,6 +235,12 @@
     <string name="calendar_status_cleared_one">已清除 1 个跳过日期</string>
     <string name="calendar_status_cleared_many">已清除 %1$d 个跳过日期</string>
     <string name="calendar_status_cleared_none">没有可清除的跳过日期</string>
+    <string name="manage_skips">管理跳过</string>
+    <string name="edit_skips_none">未跳过任何日期</string>
+    <string name="edit_skips_one">已跳过 1 天</string>
+    <string name="edit_skips_many">已跳过 %1$d 天</string>
+    <string name="calendar_summary_with_next">%1$s · 下次响铃：%2$s</string>
+    <string name="calendar_summary_no_next">%1$s · 暂无响铃计划</string>
     <string name="ring_in_days_minutes">%1$d 天 %2$d 分钟</string>
     <string name="snooze_duration">稍后提醒间隔</string>
     <string name="snooze_max">最多提醒次数</string>
@@ -246,6 +260,8 @@
     <string name="ring_swipe_a11y_both">闹钟控制。使用操作以%1$s或%2$s。</string>
     <string name="ring_swipe_a11y_dismiss_only">闹钟控制。使用操作以%1$s。</string>
     <string name="volume_snooze">按音量键可稍后提醒</string>
+    <string name="volume_dismiss">按音量键可关闭闹钟</string>
+    <string name="volume_control_hint">按音量键可调节闹钟音量</string>
     <string name="dismiss_power_hint">按电源键可关闭闹钟</string>
     <string name="alarm_audio_fallback_hint">无法播放铃声 · 已切换振动提醒</string>
     <string name="snooze_success">将在 %1$s 再次响铃</string>

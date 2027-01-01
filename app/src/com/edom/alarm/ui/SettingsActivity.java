@@ -19,9 +19,9 @@ import android.widget.RadioGroup;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
@@ -47,6 +47,8 @@ public final class SettingsActivity extends Activity {
     public static final String KEY_ADVANCE_MINUTES = "advance_notif_minutes";
     public static final String KEY_POWER_DISMISS = "power_button_dismiss_enabled";
     public static final boolean DEFAULT_POWER_DISMISS = RingingSwipeGuard.DEFAULT_POWER_DISMISS;
+    public static final String KEY_VOLUME_KEY_ACTION = RingingKeyPolicy.KEY_VOLUME_ACTION;
+    public static final String DEFAULT_VOLUME_KEY_ACTION = RingingKeyPolicy.DEFAULT_VOLUME_ACTION;
     public static final String KEY_DELETE_EXPIRED_ALARMS = "delete_expired_alarms_enabled";
     public static final boolean DEFAULT_DELETE_EXPIRED_ALARMS = true;
 
@@ -89,6 +91,7 @@ public final class SettingsActivity extends Activity {
     private final SpinnerSelectionGuard mSnoozeLimitGuard = new SpinnerSelectionGuard();
     private final SpinnerSelectionGuard mCrescendoGuard = new SpinnerSelectionGuard();
     private final SpinnerSelectionGuard mRingTimeoutGuard = new SpinnerSelectionGuard();
+    private final SpinnerSelectionGuard mVolumeKeyGuard = new SpinnerSelectionGuard();
 
     private AlarmApplication mApplication;
     private AlarmAudioGate mAudioGate;
@@ -103,7 +106,9 @@ public final class SettingsActivity extends Activity {
     private Spinner mSpCrescendoDefault;
     private Spinner mSpRingTimeout;
     private Switch mSwPowerDismiss;
+    private Spinner mSpVolumeKeyAction;
     private Switch mSwDeleteExpired;
+    private TextView mStatusBanner;
     private RadioGroup mRgLanguage;
     private RadioButton mRbLangSystem;
     private RadioButton mRbLangZh;
@@ -167,12 +172,15 @@ public final class SettingsActivity extends Activity {
         mSpSnoozeLimit = findViewById(R.id.sp_snooze_limit);
         mSpCrescendoDefault = findViewById(R.id.sp_crescendo_default);
         mSpRingTimeout = findViewById(R.id.sp_ring_timeout_minutes);
+        mSpVolumeKeyAction = findViewById(R.id.sp_volume_key_action);
         mSpSnoozeMinutes.setSaveEnabled(false);
         mSpSnoozeLimit.setSaveEnabled(false);
         mSpCrescendoDefault.setSaveEnabled(false);
         mSpRingTimeout.setSaveEnabled(false);
+        mSpVolumeKeyAction.setSaveEnabled(false);
         mSwPowerDismiss = findViewById(R.id.sw_power_button_dismiss);
         mSwDeleteExpired = findViewById(R.id.sw_delete_expired_alarms);
+        mStatusBanner = findViewById(R.id.tv_status_banner);
 
         // General controls
         mRgLanguage = findViewById(R.id.rg_language);
@@ -325,14 +333,15 @@ public final class SettingsActivity extends Activity {
             populateSnooze(
                     mSpRingTimeout,
                     mRingTimeoutGuard,
-                    SettingsSnoozeBinding.buildRingTimeoutOptions(
-                            mPrefs.getInt(
-                                    RingTimeoutPolicy.KEY_MINUTES,
-                                    RingTimeoutPolicy.DEFAULT_MINUTES)),
+                    SettingsSnoozeBinding.buildRingTimeoutOptions(RingTimeoutPolicy.minutes(this)),
                     true);
 
             mSwPowerDismiss.setChecked(
                     mPrefs.getBoolean(KEY_POWER_DISMISS, DEFAULT_POWER_DISMISS));
+            populateVolumeKeyAction(
+                    mSpVolumeKeyAction,
+                    mVolumeKeyGuard,
+                    SettingsSnoozeBinding.buildVolumeKeyOptions(readVolumeKeyAction()));
             mSwDeleteExpired.setChecked(
                     mPrefs.getBoolean(KEY_DELETE_EXPIRED_ALARMS, DEFAULT_DELETE_EXPIRED_ALARMS));
 
@@ -453,6 +462,24 @@ public final class SettingsActivity extends Activity {
             mPrefs.edit().putBoolean(KEY_POWER_DISMISS, isChecked).apply();
         });
 
+        attachSpinnerUserInteractionTracker(mSpVolumeKeyAction, mVolumeKeyGuard);
+        mSpVolumeKeyAction.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                Integer selected = mVolumeKeyGuard.onItemSelected(position, mBindingViews);
+                if (selected != null) {
+                    String actionPref = SettingsSnoozeBinding.volumeActionAt(selected).toPreference();
+                    if (!actionPref.equals(readVolumeKeyAction().toPreference())) {
+                        mPrefs.edit().putString(KEY_VOLUME_KEY_ACTION, actionPref).apply();
+                    }
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
         mSwDeleteExpired.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (mBindingViews) {
                 return;
@@ -570,7 +597,7 @@ public final class SettingsActivity extends Activity {
         try {
             startActivityForResult(intent, REQUEST_CODE_EXPORT_BACKUP);
         } catch (ActivityNotFoundException unavailable) {
-            Toast.makeText(this, R.string.backup_picker_unavailable, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.backup_picker_unavailable);
         }
     }
 
@@ -586,7 +613,7 @@ public final class SettingsActivity extends Activity {
         try {
             startActivityForResult(intent, REQUEST_CODE_IMPORT_BACKUP);
         } catch (ActivityNotFoundException unavailable) {
-            Toast.makeText(this, R.string.backup_picker_unavailable, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.backup_picker_unavailable);
         }
     }
 
@@ -611,10 +638,11 @@ public final class SettingsActivity extends Activity {
         if (!isUiActive()) {
             return;
         }
-        Toast.makeText(
-                this,
-                exported ? R.string.backup_export_success : R.string.backup_export_failed,
-                exported ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+        if (exported) {
+            AccessibilityFeedback.showBannerStatus(mStatusBanner, R.string.backup_export_success);
+        } else {
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.backup_export_failed);
+        }
     }
 
     private void handleImportBackupResult(Uri sourceUri) {
@@ -756,7 +784,7 @@ public final class SettingsActivity extends Activity {
             message = message + "\n" + getString(
                     R.string.backup_import_ringtone_fallback, result.ringtoneFallbackCount);
         }
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        AccessibilityFeedback.showBannerStatus(mStatusBanner, message);
         if (result.languageChanged) {
             recreate();
             return;
@@ -914,6 +942,34 @@ public final class SettingsActivity extends Activity {
                     ? getString(R.string.crescendo_off)
                     : getString(R.string.crescendo_seconds, value);
         }
+        guard.bind(options);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setSelection(options.selectedIndex, false);
+    }
+
+    private RingingKeyPolicy.VolumeAction readVolumeKeyAction() {
+        String raw;
+        try {
+            raw = mPrefs.getString(KEY_VOLUME_KEY_ACTION, DEFAULT_VOLUME_KEY_ACTION);
+        } catch (ClassCastException ignored) {
+            raw = DEFAULT_VOLUME_KEY_ACTION;
+        }
+        return RingingKeyPolicy.VolumeAction.fromPreference(raw);
+    }
+
+    private void populateVolumeKeyAction(
+            Spinner spinner,
+            SpinnerSelectionGuard guard,
+            OptionList options) {
+        String[] labels = {
+                getString(R.string.volume_action_snooze),
+                getString(R.string.volume_action_dismiss),
+                getString(R.string.volume_action_volume),
+                getString(R.string.volume_action_none)
+        };
         guard.bind(options);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 this, android.R.layout.simple_spinner_item, labels);
