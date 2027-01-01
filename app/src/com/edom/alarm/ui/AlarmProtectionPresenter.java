@@ -118,8 +118,8 @@ public final class AlarmProtectionPresenter {
                     ? R.string.missed_alarm_quick_nap
                     : outcome.missedState == MissedState.MISSED_RECURRING
                             ? R.string.missed_alarm_recurring : R.string.missed_alarm_once;
-            String label = outcome.label.trim().isEmpty()
-                    ? activity.getString(R.string.default_alarm_label) : outcome.label;
+            String label = AlarmUiFormatter.resolveDisplayLabel(
+                    outcome.label, activity.getString(R.string.default_alarm_label));
             message.append(activity.getString(resource, label));
         }
         AlertDialog dialog = new AlertDialog.Builder(activity)

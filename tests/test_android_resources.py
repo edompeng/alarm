@@ -17,6 +17,21 @@ class AndroidResourceTest(unittest.TestCase):
 
         self.assertEqual(messages("values"), messages("values-zh-rCN"))
 
+    def test_primary_update_strings_avoid_developer_jargon(self):
+        jargon_terms = ("Version code", "版本代码", "APK", "signing certificate", "应用签名", "GitHub")
+        for folder in ("values", "values-zh-rCN"):
+            for node in ET.parse(RES / folder / "strings.xml").findall("string"):
+                name = node.attrib["name"]
+                if not name.startswith("updates_") or name == "updates_releases":
+                    continue
+                text = node.text or ""
+                for term in jargon_terms:
+                    self.assertNotIn(
+                        term,
+                        text,
+                        f"{folder}/strings.xml:{name} should not expose developer jargon '{term}'",
+                    )
+
     def test_night_palette_is_complete(self):
         def colors(folder):
             return {node.attrib["name"] for node in ET.parse(RES / folder / "colors.xml").findall("color")}

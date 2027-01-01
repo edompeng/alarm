@@ -93,7 +93,8 @@ public class AlarmEditDialog extends AlarmDialog {
             tvTitle.setText(R.string.edit_alarm);
             mTpTime.setHour(mExistingItem.hour);
             mTpTime.setMinute(mExistingItem.minute);
-            mEtLabel.setText(mExistingItem.label);
+            mEtLabel.setText(AlarmUiFormatter.isDefaultAlarmLabel(mExistingItem.label)
+                    ? "" : mExistingItem.label);
 
             if (mExistingItem.repeatMode == 2) {
                 mRgRepeat.check(R.id.rb_repeat_workdays);
@@ -306,9 +307,6 @@ public class AlarmEditDialog extends AlarmDialog {
         int hour = mTpTime.getHour();
         int minute = mTpTime.getMinute();
         String label = mEtLabel.getText().toString().trim();
-        if (label.isEmpty()) {
-            label = getContext().getString(R.string.default_alarm_label);
-        }
 
         int repeatMode = 0; // default once
         int daysBitmask = 0;
