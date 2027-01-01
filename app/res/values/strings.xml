@@ -238,7 +238,8 @@
     <string name="ringtone_preview_error">Unable to preview this sound. Try a different one.</string>
     <string name="ringtone_busy">An alarm is ringing. Preview will be available when it stops.</string>
     <string name="ringtone_silent">Silent</string>
-    <string name="ringtone_browse_local">Choose local audio file…</string>
+    <string name="ringtone_browse_local">Add new</string>
+    <string name="ringtone_local_audio_subtitle">Local audio file</string>
     <string name="ringtone_custom_audio">Custom audio</string>
     <string name="ringtone_permission_error">Unable to keep access to this audio file. Please choose another file.</string>
     <string name="ringtone_picker_unavailable">No file manager available to choose an audio file.</string>
