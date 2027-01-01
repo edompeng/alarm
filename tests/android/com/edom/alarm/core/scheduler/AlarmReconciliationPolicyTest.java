@@ -10,13 +10,15 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.RegistrationMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
-import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class AlarmReconciliationPolicyTest {
     private AlarmReconciliationPolicyTest() {}
@@ -809,7 +811,27 @@ public final class AlarmReconciliationPolicyTest {
 
         @Override
         public synchronized void acknowledgeMissedOutcome(String outcomeId) {
-            outcomes.removeIf(outcome -> outcome.outcomeId.equals(outcomeId));
+            if (outcomeId == null) {
+                return;
+            }
+            acknowledgeMissedOutcomes(Collections.singletonList(outcomeId));
+        }
+
+        @Override
+        public synchronized void acknowledgeMissedOutcomes(Collection<String> outcomeIds) {
+            if (outcomeIds == null || outcomeIds.isEmpty()) {
+                return;
+            }
+            Set<String> targetIds = new HashSet<>();
+            for (String outcomeId : outcomeIds) {
+                if (outcomeId != null) {
+                    targetIds.add(outcomeId);
+                }
+            }
+            if (targetIds.isEmpty()) {
+                return;
+            }
+            outcomes.removeIf(outcome -> targetIds.contains(outcome.outcomeId));
         }
     }
 

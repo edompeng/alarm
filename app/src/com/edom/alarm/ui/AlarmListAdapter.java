@@ -9,6 +9,8 @@ import android.widget.Button;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.edom.alarm.R;
+import com.edom.alarm.core.audio.AlarmAudioCrescendo;
+import com.edom.alarm.core.audio.HapticWaveformFactory;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
@@ -37,6 +39,10 @@ public class AlarmListAdapter extends BaseAdapter {
         public String ringtoneUri;
         public String ringtoneTitle;
         public boolean vibrateEnabled;
+        public int crescendoSeconds;
+        public int targetVolumePercent;
+        public String vibrationPattern;
+        public int vibrationIntensity;
         public List<String> skippedDates;
         /** Optional ISO-8601 date (YYYY-MM-DD) for repeatMode 0; empty when unset. */
         public String targetDate;
@@ -51,7 +57,7 @@ public class AlarmListAdapter extends BaseAdapter {
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
                               int repeatMode, int daysBitmask, String label) {
             this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, false, null,
-                    "Default Alarm Sound", true, new ArrayList<>(), "", 0, "");
+                    "Default Alarm Sound", true, new ArrayList<>());
         }
 
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
@@ -59,13 +65,20 @@ public class AlarmListAdapter extends BaseAdapter {
                               boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
                               boolean vibrateEnabled, List<String> skippedDates) {
             this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
-                    ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates, "", 0, "");
+                    ringtoneUri, ringtoneTitle, vibrateEnabled,
+                    AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
+                    HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
+                    HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY,
+                    skippedDates, "", 0, "");
         }
 
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
                               int repeatMode, int daysBitmask, String label,
                               boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
-                              boolean vibrateEnabled, List<String> skippedDates,
+                              boolean vibrateEnabled, int crescendoSeconds,
+                              int targetVolumePercent, String vibrationPattern,
+                              int vibrationIntensity, List<String> skippedDates,
                               String targetDate, int intervalDays, String anchorDate) {
             this.id = id;
             this.hour = hour;
@@ -78,6 +91,10 @@ public class AlarmListAdapter extends BaseAdapter {
             this.ringtoneUri = ringtoneUri;
             this.ringtoneTitle = ringtoneTitle != null ? ringtoneTitle : "Default Alarm Sound";
             this.vibrateEnabled = vibrateEnabled;
+            this.crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(crescendoSeconds);
+            this.targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent);
+            this.vibrationPattern = HapticWaveformFactory.normalizePatternName(vibrationPattern);
+            this.vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(vibrationIntensity);
             this.skippedDates = skippedDates != null ? new ArrayList<>(skippedDates) : new ArrayList<>();
             this.targetDate = targetDate == null ? "" : targetDate.trim();
             this.intervalDays = intervalDays;
@@ -122,7 +139,12 @@ public class AlarmListAdapter extends BaseAdapter {
                     safeTarget,
                     intervalDays,
                     safeAnchor)
-                    .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount);
+                    .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount)
+                    .withAudioHaptics(
+                            crescendoSeconds,
+                            targetVolumePercent,
+                            vibrationPattern,
+                            vibrationIntensity);
         }
     }
 

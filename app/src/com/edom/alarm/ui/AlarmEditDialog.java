@@ -10,15 +10,21 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.RadioGroup;
+import android.widget.SeekBar;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.TimePicker;
 import android.widget.ToggleButton;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.audio.AlarmAudioCrescendo;
+import com.edom.alarm.core.audio.HapticWaveformFactory;
+import com.edom.alarm.core.audio.HapticWaveformFactory.VibrationPattern;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingingService;
@@ -49,10 +55,22 @@ public class AlarmEditDialog extends AlarmDialog {
     private static final String ORIGINAL_CLAIM = "original_claim";
     private static final String ORIGINAL_ENABLED = "original_enabled";
     private static final String STATE_DELETE_CONFIRM_OPEN = "delete_confirm_open";
+    private static final String STATE_CRESCENDO_SECONDS = "state_crescendo_seconds";
+    private static final String STATE_TARGET_VOLUME_PERCENT = "state_target_volume_percent";
+    private static final String STATE_VIBRATION_PATTERN = "state_vibration_pattern";
+    private static final String STATE_VIBRATION_INTENSITY = "state_vibration_intensity";
+    private static final String STATE_VIBRATE_ENABLED = "state_vibrate_enabled";
     private static final String STATE_TARGET_DATE = "target_date";
     private static final String STATE_ANCHOR_DATE = "anchor_date";
     private static final String STATE_SKIPPED_DATES = "draft_skipped_dates";
     private static final String STATE_VACATION_DIALOG = "vacation_dialog_state";
+    private static final int[] CRESCENDO_OPTIONS_SECONDS = {0, 10, 15, 30, 60};
+    private static final VibrationPattern[] VIBRATION_PATTERNS = {
+        VibrationPattern.HEARTBEAT,
+        VibrationPattern.WAVE,
+        VibrationPattern.STACCATO,
+        VibrationPattern.CONTINUOUS
+    };
     private final AlarmListAdapter.AlarmItemModel mExistingItem;
     private final OnAlarmSavedListener mListener;
 
@@ -78,7 +96,14 @@ public class AlarmEditDialog extends AlarmDialog {
     private final Runnable mRefreshPreview = this::updatePreview;
     private TextView mTvRingtoneName;
     private Button mBtnPickRingtone;
+    private SeekBar mSbVolume;
+    private TextView mTvVolumeValue;
+    private Spinner mSpCrescendo;
     private android.widget.Switch mSwVibrate;
+    private LinearLayout mLayoutVibrationOptions;
+    private Spinner mSpVibrationPattern;
+    private SeekBar mSbVibrationIntensity;
+    private TextView mTvVibrationIntensityValue;
     private Button mBtnDelete;
 
     private String mSelectedRingtoneUri;
@@ -120,11 +145,46 @@ public class AlarmEditDialog extends AlarmDialog {
         mBtnDelete = findViewById(R.id.btn_delete_alarm);
         mTvRingtoneName = findViewById(R.id.tv_ringtone_name);
         mBtnPickRingtone = findViewById(R.id.btn_pick_ringtone);
+        mSbVolume = findViewById(R.id.sb_alarm_volume);
+        mTvVolumeValue = findViewById(R.id.tv_alarm_volume_value);
+        mSpCrescendo = findViewById(R.id.sp_crescendo_duration);
         mSwVibrate = findViewById(R.id.sw_alarm_vibrate);
         mLayoutSkippedDates = findViewById(R.id.layout_edit_skipped_dates);
         mTvSkippedSummary = findViewById(R.id.tv_edit_skipped_summary);
         mBtnClearSkips = findViewById(R.id.btn_edit_clear_skips);
         mBtnManageSkips = findViewById(R.id.btn_edit_manage_skips);
+        mLayoutVibrationOptions = findViewById(R.id.layout_vibration_options);
+        mSpVibrationPattern = findViewById(R.id.sp_vibration_pattern);
+        mSbVibrationIntensity = findViewById(R.id.sb_vibration_intensity);
+        mTvVibrationIntensityValue = findViewById(R.id.tv_vibration_intensity_value);
+
+        setupAudioHapticSpinners();
+        mSbVolume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                updatePercentText(mTvVolumeValue, progress);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        mSbVibrationIntensity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                updatePercentText(mTvVibrationIntensityValue, progress);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        mSwVibrate.setOnCheckedChangeListener(
+                (buttonView, isChecked) -> updateVibrationControlsEnabled(isChecked));
 
         mPreview = findViewById(R.id.tv_schedule_preview);
         // Persisted bit zero is Sunday, independent of the Monday-first visual order.
@@ -168,7 +228,12 @@ public class AlarmEditDialog extends AlarmDialog {
             }
 
             applyRingtone(mExistingItem.ringtoneUri, mExistingItem.ringtoneTitle);
-            mSwVibrate.setChecked(mExistingItem.vibrateEnabled);
+            applyAudioHaptics(
+                    mExistingItem.targetVolumePercent,
+                    mExistingItem.crescendoSeconds,
+                    mExistingItem.vibrateEnabled,
+                    mExistingItem.vibrationPattern,
+                    mExistingItem.vibrationIntensity);
 
             mBtnDelete.setVisibility(View.VISIBLE);
             mBtnDelete.setOnClickListener(v -> showDeleteConfirmation());
@@ -185,7 +250,12 @@ public class AlarmEditDialog extends AlarmDialog {
             mRgRepeat.check(R.id.rb_repeat_once);
 
             applyRingtone(null, null);
-            mSwVibrate.setChecked(true);
+            applyAudioHaptics(
+                    AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
+                    AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    true,
+                    HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
+                    HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY);
         }
 
         updateRepeatSectionVisibility(mRgRepeat.getCheckedRadioButtonId());
@@ -444,6 +514,11 @@ public class AlarmEditDialog extends AlarmDialog {
         }
         state.putBoolean(RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT,
                 mPendingLocalRingtoneGrant);
+        state.putInt(STATE_TARGET_VOLUME_PERCENT, mSbVolume.getProgress());
+        state.putInt(STATE_CRESCENDO_SECONDS, selectedCrescendoSeconds());
+        state.putBoolean(STATE_VIBRATE_ENABLED, mSwVibrate.isChecked());
+        state.putString(STATE_VIBRATION_PATTERN, selectedVibrationPattern());
+        state.putInt(STATE_VIBRATION_INTENSITY, mSbVibrationIntensity.getProgress());
         state.putBoolean(STATE_DELETE_CONFIRM_OPEN,
                 mDeleteConfirmDialog != null && mDeleteConfirmDialog.isShowing());
         return state;
@@ -472,6 +547,16 @@ public class AlarmEditDialog extends AlarmDialog {
         applyRingtone(state.getString(RingtonePickerActivity.EXTRA_SELECTED_URI),
                 state.getString(RingtonePickerActivity.EXTRA_SELECTED_TITLE),
                 state.getBoolean(RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT, false));
+        applyAudioHaptics(
+                state.getInt(STATE_TARGET_VOLUME_PERCENT,
+                        AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT),
+                state.getInt(STATE_CRESCENDO_SECONDS,
+                        AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS),
+                state.getBoolean(STATE_VIBRATE_ENABLED, mSwVibrate.isChecked()),
+                state.getString(STATE_VIBRATION_PATTERN,
+                        HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name()),
+                state.getInt(STATE_VIBRATION_INTENSITY,
+                        HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY));
         mSelectedTargetDate = state.getString(STATE_TARGET_DATE, "");
         mSelectedAnchorDate = state.getString(STATE_ANCHOR_DATE, LocalDate.now().toString());
         ArrayList<String> restoredSkips = state.getStringArrayList(STATE_SKIPPED_DATES);
@@ -650,6 +735,10 @@ public class AlarmEditDialog extends AlarmDialog {
                 mSelectedRingtoneUri,
                 mSelectedRingtoneTitle,
                 mSwVibrate.isChecked(),
+                selectedCrescendoSeconds(),
+                mSbVolume.getProgress(),
+                selectedVibrationPattern(),
+                mSbVibrationIntensity.getProgress(),
                 repeatMode == AlarmDeliveryModels.REPEAT_ONCE
                         ? new ArrayList<>() : new ArrayList<>(mDraftSkippedDates),
                 targetDate,
@@ -704,5 +793,103 @@ public class AlarmEditDialog extends AlarmDialog {
         }
         mApplyingPreset = false;
         if (isShowing()) updatePreview();
+    }
+
+    private void setupAudioHapticSpinners() {
+        String[] crescendoLabels = new String[CRESCENDO_OPTIONS_SECONDS.length];
+        for (int i = 0; i < CRESCENDO_OPTIONS_SECONDS.length; i++) {
+            int seconds = CRESCENDO_OPTIONS_SECONDS[i];
+            crescendoLabels[i] = seconds == 0
+                    ? getContext().getString(R.string.crescendo_off)
+                    : getContext().getString(R.string.crescendo_seconds, seconds);
+        }
+        ArrayAdapter<String> crescendoAdapter = new ArrayAdapter<>(
+                getContext(), android.R.layout.simple_spinner_item, crescendoLabels);
+        crescendoAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mSpCrescendo.setAdapter(crescendoAdapter);
+
+        String[] patternLabels = new String[] {
+            getContext().getString(R.string.vibration_pattern_heartbeat),
+            getContext().getString(R.string.vibration_pattern_wave),
+            getContext().getString(R.string.vibration_pattern_staccato),
+            getContext().getString(R.string.vibration_pattern_continuous)
+        };
+        ArrayAdapter<String> patternAdapter = new ArrayAdapter<>(
+                getContext(), android.R.layout.simple_spinner_item, patternLabels);
+        patternAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mSpVibrationPattern.setAdapter(patternAdapter);
+    }
+
+    private void applyAudioHaptics(
+            int targetVolumePercent,
+            int crescendoSeconds,
+            boolean vibrateEnabled,
+            String vibrationPattern,
+            int vibrationIntensity) {
+        int clampedVolume = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent);
+        mSbVolume.setProgress(clampedVolume);
+        updatePercentText(mTvVolumeValue, clampedVolume);
+
+        mSpCrescendo.setSelection(crescendoIndexFor(crescendoSeconds));
+
+        mSwVibrate.setChecked(vibrateEnabled);
+        updateVibrationControlsEnabled(vibrateEnabled);
+
+        mSpVibrationPattern.setSelection(patternIndexFor(vibrationPattern));
+
+        int clampedIntensity = HapticWaveformFactory.clampIntensityPercent(vibrationIntensity);
+        mSbVibrationIntensity.setProgress(clampedIntensity);
+        updatePercentText(mTvVibrationIntensityValue, clampedIntensity);
+    }
+
+    private void updateVibrationControlsEnabled(boolean enabled) {
+        mLayoutVibrationOptions.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        mSpVibrationPattern.setEnabled(enabled);
+        mSbVibrationIntensity.setEnabled(enabled);
+    }
+
+    private void updatePercentText(TextView view, int percent) {
+        view.setText(getContext().getString(R.string.percent_format, percent));
+    }
+
+    private int selectedCrescendoSeconds() {
+        int index = mSpCrescendo.getSelectedItemPosition();
+        if (index < 0 || index >= CRESCENDO_OPTIONS_SECONDS.length) {
+            return AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS;
+        }
+        return CRESCENDO_OPTIONS_SECONDS[index];
+    }
+
+    private String selectedVibrationPattern() {
+        int index = mSpVibrationPattern.getSelectedItemPosition();
+        if (index < 0 || index >= VIBRATION_PATTERNS.length) {
+            return HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name();
+        }
+        return VIBRATION_PATTERNS[index].name();
+    }
+
+    private static int crescendoIndexFor(int seconds) {
+        int clamped = AlarmAudioCrescendo.clampCrescendoSeconds(seconds);
+        int bestIndex = 0;
+        int bestDiff = Math.abs(CRESCENDO_OPTIONS_SECONDS[0] - clamped);
+        for (int i = 1; i < CRESCENDO_OPTIONS_SECONDS.length; i++) {
+            int diff = Math.abs(CRESCENDO_OPTIONS_SECONDS[i] - clamped);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                bestIndex = i;
+            }
+        }
+        return bestIndex;
+    }
+
+    private static int patternIndexFor(String patternName) {
+        VibrationPattern target = HapticWaveformFactory.parsePattern(
+                HapticWaveformFactory.normalizePatternName(patternName));
+        for (int i = 0; i < VIBRATION_PATTERNS.length; i++) {
+            if (VIBRATION_PATTERNS[i] == target) {
+                return i;
+            }
+        }
+        return VIBRATION_PATTERNS.length - 1;
     }
 }

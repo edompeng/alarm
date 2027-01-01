@@ -174,6 +174,10 @@ public final class AlarmApplication extends Application {
                 .putExtra(AlarmRingingService.EXTRA_OCCURRENCE_ID, alarm.occurrenceId)
                 .putExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS, alarm.nextTriggerAtMs)
                 .putExtra(AlarmRingingService.EXTRA_RINGTONE_URI, alarm.ringtoneUri)
-                .putExtra(AlarmRingingService.EXTRA_VIBRATE_ENABLED, alarm.vibrateEnabled);
+                .putExtra(AlarmRingingService.EXTRA_VIBRATE_ENABLED, alarm.vibrateEnabled)
+                .putExtra(AlarmRingingService.EXTRA_CRESCENDO_SECONDS, alarm.crescendoSeconds)
+                .putExtra(AlarmRingingService.EXTRA_TARGET_VOLUME_PERCENT, alarm.targetVolumePercent)
+                .putExtra(AlarmRingingService.EXTRA_VIBRATION_PATTERN, alarm.vibrationPattern)
+                .putExtra(AlarmRingingService.EXTRA_VIBRATION_INTENSITY, alarm.vibrationIntensity);
     }
 }

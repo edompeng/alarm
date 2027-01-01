@@ -18,7 +18,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -43,47 +42,51 @@ final class UpdateClient {
         pending = new File(app.getCacheDir(), "alarm-update.apk");
     }
 
-    UpdateRelease check() throws IOException {
-        HttpURLConnection connection = open(UpdateRelease.MANIFEST);
+    UpdateRelease check(UpdateCancellation cancellation) throws IOException {
+        HttpURLConnection connection = open(UpdateRelease.MANIFEST, cancellation);
         try (InputStream in = connection.getInputStream()) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] buffer = new byte[2048];
             int count;
             while ((count = in.read(buffer)) != -1) {
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                cancellation.checkCancelled();
                 if (bytes.size() + count > UpdateRelease.MAX_MANIFEST_BYTES) {
                     throw new UpdateRelease.Invalid();
                 }
                 bytes.write(buffer, 0, count);
             }
+            cancellation.checkCancelled();
             JSONObject json = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
             return new UpdateRelease(json.get("packageName"), json.get("versionName"),
                     json.get("versionCode"), json.get("sizeBytes"), json.get("sha256"));
         } catch (JSONException e) {
             throw new UpdateRelease.Invalid();
         } finally {
+            cancellation.clear(connection);
             connection.disconnect();
         }
     }
 
-    void download(UpdateRelease release, IntConsumer progress) throws IOException {
-        HttpURLConnection connection = open(release.downloadUrl());
+    void download(UpdateRelease release, IntConsumer progress, UpdateCancellation cancellation) throws IOException {
+        HttpURLConnection connection = open(release.downloadUrl(), cancellation);
         try (InputStream in = connection.getInputStream();
                 OutputStream out = new FileOutputStream(pending)) {
             release.copyVerified(in, out, progress);
         } finally {
+            cancellation.clear(connection);
             connection.disconnect();
         }
     }
 
-    private static HttpURLConnection open(String address) throws IOException {
+    private static HttpURLConnection open(String address, UpdateCancellation cancellation) throws IOException {
         URI uri = URI.create(address);
         for (int redirects = 0; redirects <= 4; redirects++) {
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            cancellation.checkCancelled();
             if (!UpdateRelease.trusted(uri)) throw new UpdateRelease.Invalid();
             HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
             boolean connected = false;
             try {
+                cancellation.attach(connection);
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false);
                 connection.setConnectTimeout(10000);
@@ -102,7 +105,10 @@ final class UpdateClient {
             } catch (IllegalArgumentException e) {
                 throw new UpdateRelease.Invalid();
             } finally {
-                if (!connected) connection.disconnect();
+                if (!connected) {
+                    cancellation.clear(connection);
+                    connection.disconnect();
+                }
             }
         }
         throw new UpdateRelease.Invalid();
@@ -152,9 +158,12 @@ final class UpdateClient {
             if (resolver.update(target, values, null, null) != 1) throw new IOException("Cannot publish");
             published = true;
             preferences.edit().putLong("saved_id", ContentUris.parseId(target))
-                    .putString("saved_sha256", release.sha256).apply();
+                    .putString("saved_sha256", release.sha256)
+                    .putLong("saved_version_code", release.versionCode)
+                    .putString("saved_version_name", release.versionName)
+                    .apply();
             // Duplicate names receive their final suffix only after IS_PENDING is cleared.
-            String name = displayName(target);
+            String name = displayName(target, 0);
             return name == null ? release.fileName() : name;
         } finally {
             if (!published) resolver.delete(target, null, null);
@@ -163,31 +172,41 @@ final class UpdateClient {
 
     String findSaved(UpdateRelease release) {
         long id = preferences.getLong("saved_id", -1);
-        if (id < 0 || !release.sha256.equals(preferences.getString("saved_sha256", null))) return null;
+        if (id < 0 || !release.sha256.equals(preferences.getString("saved_sha256", null))
+                || preferences.getLong("saved_version_code", -1) != release.versionCode
+                || !release.versionName.equals(preferences.getString("saved_version_name", null))) {
+            return null;
+        }
         Uri uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
-        // The user can move, replace or delete a public download. Recheck the bytes and package.
+        // The user can move, replace or delete a public download. Stream-verify its bytes directly.
         try {
-            String name = displayName(uri);
+            String name = displayName(uri, release.sizeBytes);
             if (name == null) return null;
-            try (InputStream in = app.getContentResolver().openInputStream(uri);
-                    OutputStream out = new FileOutputStream(pending)) {
+            try (InputStream in = app.getContentResolver().openInputStream(uri)) {
                 if (in == null) return null;
-                release.copyVerified(in, out, ignored -> {});
+                release.verifyStream(in);
             }
-            verifyPackage(release);
             return name;
         } catch (IOException | RuntimeException ignored) {
             return null;
-        } finally {
-            discard();
         }
     }
 
-    private String displayName(Uri target) {
-        String[] columns = { MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH };
+    private String displayName(Uri target, long expectedSize) {
+        String[] columns = {
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.IS_PENDING,
+        };
         try (Cursor cursor = app.getContentResolver().query(target, columns, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()
                     && (Environment.DIRECTORY_DOWNLOADS + "/").equals(cursor.getString(1))) {
+                if (!cursor.isNull(3) && cursor.getInt(3) != 0) return null;
+                if (expectedSize > 0 && !cursor.isNull(2)) {
+                    long reportedSize = cursor.getLong(2);
+                    if (reportedSize > 0 && reportedSize != expectedSize) return null;
+                }
                 return cursor.getString(0);
             }
         } catch (RuntimeException ignored) {
