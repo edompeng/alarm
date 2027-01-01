@@ -3,7 +3,7 @@ package com.edom.alarm.ui;
 import android.app.Dialog;
 import android.content.Context;
 import android.os.Bundle;
-import android.widget.Toast;
+import android.widget.TextView;
 import com.edom.alarm.R;
 
 /**
@@ -16,6 +16,7 @@ public class QuickNapDialog extends Dialog {
     }
 
     private final OnNapSelectedListener mListener;
+    private TextView mStatusBanner;
 
     public QuickNapDialog(Context context, OnNapSelectedListener listener) {
         super(context);
@@ -27,6 +28,7 @@ public class QuickNapDialog extends Dialog {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.dialog_quick_nap);
 
+        mStatusBanner = findViewById(R.id.tv_status_banner);
         findViewById(R.id.btn_nap_choice_15).setOnClickListener(v -> selectNap(15));
         findViewById(R.id.btn_nap_choice_30).setOnClickListener(v -> selectNap(30));
         findViewById(R.id.btn_nap_choice_45).setOnClickListener(v -> selectNap(45));
@@ -37,7 +39,10 @@ public class QuickNapDialog extends Dialog {
         if (mListener != null) {
             mListener.onNapSelected(minutes);
         }
-        Toast.makeText(getContext(), getContext().getString(R.string.toast_nap_duration_set, minutes), Toast.LENGTH_SHORT).show();
+        AccessibilityFeedback.showStatusOnHost(
+                getContext(),
+                mStatusBanner,
+                getContext().getString(R.string.toast_nap_duration_set, minutes));
         dismiss();
     }
 }

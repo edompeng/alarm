@@ -17,7 +17,6 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.ListView;
 import android.widget.TextView;
-import android.widget.Toast;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
@@ -160,7 +159,7 @@ public final class RingtonePickerActivity extends Activity {
         try {
             startActivityForResult(intent, PICK_LOCAL_AUDIO);
         } catch (ActivityNotFoundException unavailable) {
-            Toast.makeText(this, R.string.ringtone_picker_unavailable, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showInlineError(status, R.string.ringtone_picker_unavailable);
         }
     }
 
@@ -173,7 +172,7 @@ public final class RingtonePickerActivity extends Activity {
         }
         Uri uri = data.getData();
         if (!isUriReadable(uri)) {
-            Toast.makeText(this, R.string.ringtone_permission_error, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showInlineError(status, R.string.ringtone_permission_error);
             return;
         }
         String uriString = uri.toString();
@@ -359,7 +358,7 @@ public final class RingtonePickerActivity extends Activity {
 
     private void previewFailed() {
         stopPreview();
-        Toast.makeText(this, R.string.ringtone_preview_error, Toast.LENGTH_SHORT).show();
+        AccessibilityFeedback.showInlineError(status, R.string.ringtone_preview_error);
     }
 
     private void stopPreview() {
@@ -386,7 +385,7 @@ public final class RingtonePickerActivity extends Activity {
 
     private void updatePlayback() {
         boolean ringing = audioGate.isRinging();
-        status.setText(ringing ? R.string.ringtone_busy : hint);
+        AccessibilityFeedback.showInlineStatus(status, ringing ? R.string.ringtone_busy : hint);
         preview.setText(ringing ? R.string.view_active_ring : R.string.ringtone_preview);
         boolean canPreview = ringing || (!tones.isEmpty() && !isSilentSelected());
         preview.setEnabled(canPreview);

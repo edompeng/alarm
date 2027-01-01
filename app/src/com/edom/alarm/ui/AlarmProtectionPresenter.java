@@ -8,7 +8,6 @@ import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
-import android.widget.Toast;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.AlarmCapabilityEvaluator;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.CapabilitySnapshot;
@@ -164,7 +163,8 @@ public final class AlarmProtectionPresenter {
                     systemSettings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     activity.startActivity(systemSettings);
                 } catch (Exception ex) {
-                    Toast.makeText(activity, R.string.alarm_protection_open_settings_failed, Toast.LENGTH_SHORT).show();
+                    AccessibilityFeedback.showErrorOnHost(
+                            activity, R.string.alarm_protection_open_settings_failed);
                 }
             }
         }

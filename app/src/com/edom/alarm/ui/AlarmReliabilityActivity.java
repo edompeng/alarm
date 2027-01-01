@@ -14,7 +14,6 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.TextView;
-import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.AlarmCapabilityEvaluator;
@@ -51,6 +50,7 @@ public final class AlarmReliabilityActivity extends Activity {
     private View batteryActionNeeded;
     private Button batteryButton;
     private Button oemButton;
+    private TextView statusBanner;
 
     static void open(Activity activity) {
         activity.startActivity(new Intent(activity, AlarmReliabilityActivity.class));
@@ -93,6 +93,7 @@ public final class AlarmReliabilityActivity extends Activity {
         batteryActionNeeded = findViewById(R.id.status_battery_action);
         batteryButton = findViewById(R.id.btn_reliability_battery);
         oemButton = findViewById(R.id.btn_reliability_oem_settings);
+        statusBanner = findViewById(R.id.tv_status_banner);
 
         exactButton.setOnClickListener(v -> launchSettingsSafely(evaluator.exactAlarmSettingsIntent()));
         notificationsButton.setOnClickListener(v -> handleNotificationsSetup());
@@ -217,7 +218,8 @@ public final class AlarmReliabilityActivity extends Activity {
             systemSettings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(systemSettings);
         } catch (Exception e) {
-            Toast.makeText(this, R.string.alarm_protection_open_settings_failed, Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showBannerError(
+                    statusBanner, R.string.alarm_protection_open_settings_failed);
         }
     }
 }

@@ -16,4 +16,8 @@
     <color name="ripple">#3364D9C6</color>
     <color name="focus_ring_outer">#70DDCA</color>
     <color name="focus_ring_inner">#101919</color>
+    <color name="status_banner_border">#3A6662</color>
+    <color name="error_banner_bg">#4A1C1E</color>
+    <color name="error_banner_border">#A64B4E</color>
+    <color name="error_banner_text">#FFD8D7</color>
 </resources>

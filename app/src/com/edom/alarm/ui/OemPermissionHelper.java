@@ -8,7 +8,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.widget.Toast;
 import com.edom.alarm.R;
 
 /**
@@ -110,7 +109,8 @@ public class OemPermissionHelper {
                 systemSettings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(systemSettings);
             } catch (Exception e) {
-                Toast.makeText(context, R.string.alarm_protection_open_settings_failed, Toast.LENGTH_SHORT).show();
+                AccessibilityFeedback.showErrorOnHost(
+                        context, R.string.alarm_protection_open_settings_failed);
             }
         }
     }

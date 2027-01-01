@@ -44,6 +44,8 @@ public class AlarmEditDialog extends AlarmDialog {
     private RadioGroup mRgRepeat;
     private LinearLayout mLayoutCustomDays;
     private ToggleButton[] mDayButtons;
+    private ToggleButton mBtnMon;
+    private TextView mStatusBanner;
     private TextView mPreview;
     private boolean mApplyingPreset;
     private final Runnable mRefreshPreview = this::updatePreview;
@@ -80,9 +82,11 @@ public class AlarmEditDialog extends AlarmDialog {
         mSwVibrate = findViewById(R.id.sw_alarm_vibrate);
 
         mPreview = findViewById(R.id.tv_schedule_preview);
+        mStatusBanner = findViewById(R.id.tv_status_banner);
+        mBtnMon = findViewById(R.id.tb_mon);
         // Persisted bit zero is Sunday, independent of the Monday-first visual order.
         mDayButtons = new ToggleButton[] {
-                findViewById(R.id.tb_sun), findViewById(R.id.tb_mon), findViewById(R.id.tb_tue),
+                findViewById(R.id.tb_sun), mBtnMon, findViewById(R.id.tb_tue),
                 findViewById(R.id.tb_wed), findViewById(R.id.tb_thu), findViewById(R.id.tb_fri),
                 findViewById(R.id.tb_sat)
         };
@@ -138,6 +142,7 @@ public class AlarmEditDialog extends AlarmDialog {
         mRgRepeat.setOnCheckedChangeListener((group, checkedId) -> {
             mLayoutCustomDays.setVisibility(checkedId == R.id.rb_repeat_custom
                     ? View.VISIBLE : View.GONE);
+            AccessibilityFeedback.clearBanner(mStatusBanner);
             updatePreview();
         });
         findViewById(R.id.btn_repeat_weekdays).setOnClickListener(v -> setDaysBitmask(0x3E));
@@ -145,6 +150,9 @@ public class AlarmEditDialog extends AlarmDialog {
         findViewById(R.id.btn_repeat_daily).setOnClickListener(v -> setDaysBitmask(0x7F));
         for (ToggleButton day : mDayButtons) {
             day.setOnCheckedChangeListener((button, checked) -> {
+                if (checked) {
+                    AccessibilityFeedback.clearBanner(mStatusBanner);
+                }
                 if (!mApplyingPreset) updatePreview();
             });
         }
@@ -344,14 +352,24 @@ public class AlarmEditDialog extends AlarmDialog {
         return item;
     }
 
+    void showError(int messageRes) {
+        AccessibilityFeedback.showBannerError(mStatusBanner, messageRes);
+    }
+
     private void saveAlarm() {
+        if (mRgRepeat.getCheckedRadioButtonId() == R.id.rb_repeat_custom && getDaysBitmask() == 0) {
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.choose_repeat_days);
+            AccessibilityFeedback.focusForValidationError(mBtnMon);
+            return;
+        }
         mTpTime.clearFocus();
         AlarmListAdapter.AlarmItemModel item = readDraft();
         if (item == null) {
-            android.widget.Toast.makeText(getContext(), R.string.choose_repeat_days,
-                    android.widget.Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.choose_repeat_days);
+            AccessibilityFeedback.focusForValidationError(mBtnMon);
             return;
         }
+        AccessibilityFeedback.clearBanner(mStatusBanner);
         if (mListener != null && !mListener.onAlarmSaved(item, mPendingLocalRingtoneGrant)) {
             return;
         }

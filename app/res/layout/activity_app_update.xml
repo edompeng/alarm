@@ -69,6 +69,7 @@
                 <TextView
                     android:id="@+id/updates_detail" android:layout_width="match_parent"
                     android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                    android:accessibilityLiveRegion="polite"
                     android:textColor="@color/text_secondary" android:textSize="15sp"
                     android:lineSpacingExtra="3dp" android:breakStrategy="simple" />
                 <ProgressBar

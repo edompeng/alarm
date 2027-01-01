@@ -5,7 +5,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
-import android.widget.Toast;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -28,6 +27,7 @@ public final class RingingActivity extends Activity {
     private boolean canSnooze;
     private boolean commandPending;
     private RingingSwipeBar swipeBar;
+    private TextView statusBanner;
     private final Runnable audioStateChanged = this::renderAlarmDetails;
     private final SharedPreferences.OnSharedPreferenceChangeListener alarmChanges = (prefs, key) -> {
         if (SharedPreferencesAlarmScheduleStore.ALARMS_KEY.equals(key)) {
@@ -93,6 +93,7 @@ public final class RingingActivity extends Activity {
                             | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         }
         swipeBar = findViewById(R.id.ringing_swipe_bar);
+        statusBanner = findViewById(R.id.tv_status_banner);
         swipeBar.setOnSwipeActionListener(new RingingSwipeBar.OnSwipeActionListener() {
             @Override
             public void onSnooze() {
@@ -113,6 +114,7 @@ public final class RingingActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         setCommandPending(false);
+        AccessibilityFeedback.clearBanner(statusBanner);
         // A second alarm can reuse this singleInstance activity; re-bind so the
         // dismiss/snooze commands always carry the active occurrence.
         if (!bindRingingIntent(intent)) {
@@ -234,6 +236,7 @@ public final class RingingActivity extends Activity {
                 .putExtra(AlarmRingingService.EXTRA_OCCURRENCE_ID, occurrenceId);
         try {
             // The claim listener closes this screen only after the command succeeds.
+            AccessibilityFeedback.clearBanner(statusBanner);
             startService(command);
             String submitted = occurrenceId;
             getWindow().getDecorView().postDelayed(() -> {
@@ -244,7 +247,7 @@ public final class RingingActivity extends Activity {
             }, 1_000L);
         } catch (IllegalStateException failure) {
             setCommandPending(false);
-            Toast.makeText(this, R.string.ring_command_retry, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showBannerError(statusBanner, R.string.ring_command_retry);
         }
     }
 }
