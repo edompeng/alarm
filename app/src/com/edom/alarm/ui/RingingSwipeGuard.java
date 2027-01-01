@@ -25,10 +25,19 @@ public final class RingingSwipeGuard {
         DISMISS
     }
 
+    public enum HitZone {
+        NONE,
+        SNOOZE,
+        THUMB,
+        DISMISS
+    }
+
     private boolean snoozeEnabled = true;
     private boolean locked;
     private boolean dragging;
     private float offsetPx;
+    private HitZone pendingTapZone = HitZone.NONE;
+    private Action armedAction = Action.NONE;
 
     public boolean isSnoozeEnabled() {
         return snoozeEnabled;
@@ -36,9 +45,17 @@ public final class RingingSwipeGuard {
 
     public void setSnoozeEnabled(boolean enabled) {
         this.snoozeEnabled = enabled;
-        if (!enabled && offsetPx < 0f) {
-            offsetPx = 0f;
-            dragging = false;
+        if (!enabled) {
+            if (offsetPx < 0f) {
+                offsetPx = 0f;
+                dragging = false;
+            }
+            if (pendingTapZone == HitZone.SNOOZE) {
+                pendingTapZone = HitZone.NONE;
+            }
+            if (armedAction == Action.SNOOZE) {
+                armedAction = Action.NONE;
+            }
         }
     }
 
@@ -50,6 +67,8 @@ public final class RingingSwipeGuard {
         this.locked = locked;
         if (locked) {
             dragging = false;
+            pendingTapZone = HitZone.NONE;
+            armedAction = Action.NONE;
         }
     }
 
@@ -61,11 +80,110 @@ public final class RingingSwipeGuard {
         return offsetPx;
     }
 
+    public HitZone getPendingTapZone() {
+        return pendingTapZone;
+    }
+
+    public Action getArmedAction() {
+        return armedAction;
+    }
+
     public void beginDrag() {
         if (locked) {
             return;
         }
+        pendingTapZone = HitZone.NONE;
         dragging = true;
+    }
+
+    /**
+     * Starts tracking a single-pointer tap inside the left snooze or right
+     * dismiss zone. Returns {@code true} if the zone is actionable.
+     */
+    public boolean beginTap(HitZone zone) {
+        if (locked || zone == null || zone == HitZone.NONE || zone == HitZone.THUMB) {
+            pendingTapZone = HitZone.NONE;
+            return false;
+        }
+        if (zone == HitZone.SNOOZE && !snoozeEnabled) {
+            pendingTapZone = HitZone.NONE;
+            return false;
+        }
+        dragging = false;
+        pendingTapZone = zone;
+        return true;
+    }
+
+    /** Cancels any in-progress side-zone tap without triggering an action. */
+    public void cancelTap() {
+        pendingTapZone = HitZone.NONE;
+    }
+
+    /**
+     * Evaluates a pointer release for an active side-zone tap. Triggers the
+     * zone's action only when unlocked, released in the same zone, and pointer
+     * movement remained within {@code touchSlopPx}.
+     */
+    public Action endTap(HitZone releaseZone, float deltaX, float deltaY, float touchSlopPx) {
+        HitZone downZone = pendingTapZone;
+        pendingTapZone = HitZone.NONE;
+        if (locked || downZone == HitZone.NONE || releaseZone != downZone) {
+            return Action.NONE;
+        }
+        if (touchSlopPx < 0f || Float.isNaN(touchSlopPx) || Float.isNaN(deltaX) || Float.isNaN(deltaY)) {
+            return Action.NONE;
+        }
+        float distanceSq = deltaX * deltaX + deltaY * deltaY;
+        if (distanceSq > touchSlopPx * touchSlopPx) {
+            return Action.NONE;
+        }
+        if (downZone == HitZone.SNOOZE) {
+            return snoozeEnabled ? Action.SNOOZE : Action.NONE;
+        }
+        if (downZone == HitZone.DISMISS) {
+            return Action.DISMISS;
+        }
+        return Action.NONE;
+    }
+
+    /**
+     * Arms an action for keyboard/D-pad confirmation. Returns {@code true} when
+     * the requested action is valid and unlocked.
+     */
+    public boolean armAction(Action action) {
+        if (locked || action == null || action == Action.NONE) {
+            return false;
+        }
+        if (action == Action.SNOOZE && !snoozeEnabled) {
+            return false;
+        }
+        armedAction = action;
+        return true;
+    }
+
+    /** Clears any armed keyboard selection (e.g., on focus loss). */
+    public void clearArmedAction() {
+        armedAction = Action.NONE;
+    }
+
+    /**
+     * Confirms the currently armed keyboard action. When snooze is disabled and
+     * no action has been explicitly armed yet, confirming triggers
+     * {@link Action#DISMISS} directly.
+     */
+    public Action confirmArmedAction() {
+        if (locked) {
+            return Action.NONE;
+        }
+        if (armedAction == Action.SNOOZE) {
+            armedAction = Action.NONE;
+            return snoozeEnabled ? Action.SNOOZE : Action.NONE;
+        }
+        if (armedAction == Action.DISMISS) {
+            armedAction = Action.NONE;
+            return Action.DISMISS;
+        }
+        return snoozeEnabled ? Action.NONE : Action.DISMISS;
     }
 
     /**
@@ -102,10 +220,45 @@ public final class RingingSwipeGuard {
         this.offsetPx = clampOffset(offsetPx, maxOffsetPx, snoozeEnabled);
     }
 
-    /** Resets drag state and returns the thumb offset to center. */
+    /** Resets drag, tap, and keyboard armed state and returns the thumb offset to center. */
     public void reset() {
         dragging = false;
         offsetPx = 0f;
+        pendingTapZone = HitZone.NONE;
+        armedAction = Action.NONE;
+    }
+
+    /**
+     * Resolves a horizontal pointer coordinate inside {@code [trackLeft, trackRight]}
+     * into the centered thumb drag zone, left snooze tap zone (when enabled),
+     * right dismiss tap zone, or {@link HitZone#NONE}.
+     */
+    public static HitZone resolveHitZone(
+            float touchX,
+            float trackLeft,
+            float trackRight,
+            float thumbCenterX,
+            float thumbHitRadius,
+            boolean snoozeEnabled) {
+        if (trackRight <= trackLeft
+                || thumbHitRadius < 0f
+                || Float.isNaN(touchX)
+                || Float.isNaN(trackLeft)
+                || Float.isNaN(trackRight)
+                || Float.isNaN(thumbCenterX)
+                || Float.isNaN(thumbHitRadius)) {
+            return HitZone.NONE;
+        }
+        if (touchX < trackLeft || touchX > trackRight) {
+            return HitZone.NONE;
+        }
+        if (Math.abs(touchX - thumbCenterX) <= thumbHitRadius) {
+            return HitZone.THUMB;
+        }
+        if (touchX < thumbCenterX) {
+            return snoozeEnabled ? HitZone.SNOOZE : HitZone.NONE;
+        }
+        return HitZone.DISMISS;
     }
 
     /**

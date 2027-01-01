@@ -17,6 +17,29 @@ class AndroidResourceTest(unittest.TestCase):
 
         self.assertEqual(messages("values"), messages("values-zh-rCN"))
 
+    def test_ringing_swipe_strings_describe_tap_and_a11y_actions(self):
+        locale_rules = {
+            "values": ("tap", "swipe"),
+            "values-zh-rCN": ("点按", "滑动"),
+        }
+        for folder, (tap_token, swipe_token) in locale_rules.items():
+            strings = {
+                node.attrib["name"]: node.text or ""
+                for node in ET.parse(RES / folder / "strings.xml").findall("string")
+            }
+            for hint_key in ("ring_swipe_hint_both", "ring_swipe_hint_dismiss_only"):
+                self.assertIn(
+                    tap_token,
+                    strings[hint_key].lower(),
+                    f"{folder}: {hint_key} should mention tap operability",
+                )
+            for a11y_key in ("ring_swipe_a11y_both", "ring_swipe_a11y_dismiss_only"):
+                self.assertNotIn(
+                    swipe_token,
+                    strings[a11y_key].lower(),
+                    f"{folder}: {a11y_key} must not instruct TalkBack users to swipe",
+                )
+
     def test_night_palette_is_complete(self):
         def colors(folder):
             return {node.attrib["name"] for node in ET.parse(RES / folder / "colors.xml").findall("color")}
