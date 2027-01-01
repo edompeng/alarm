@@ -50,7 +50,7 @@ public final class RingingSwipeBar extends View {
     private static final int COLOR_SNOOZE_ARMED_FILL = 0x476FF7D0;
     private static final int COLOR_DISMISS_ARMED_FILL = 0x47F2F7F6;
     // Matches dark-surface focus ring tokens in values-night/colors.xml against #0A2025.
-    private static final int COLOR_FOCUS_RING_OUTER = 0xFF70DDCA;
+    private static final int COLOR_FOCUS_RING_OUTER = 0xFF7BE3D0;
     private static final int COLOR_FOCUS_RING_INNER = 0xFF101919;
 
     private static final long SPRING_BACK_DURATION_MS = 220L;

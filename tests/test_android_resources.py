@@ -172,16 +172,28 @@ class AndroidResourceTest(unittest.TestCase):
             self.assertGreaterEqual(contrast(text_color, end_color), 4.5)
             self.assertGreaterEqual(contrast(text_color, sun_composited), 4.5)
 
-        # RingingSwipeBar track border contrast against #0A2025 ringing background and #112B2E track
+        # RingingSwipeBar track border and focus ring contrast against #0A2025 ringing background and #112B2E track
         swipe_src = (APP / "src" / "com" / "edom" / "alarm" / "ui" / "RingingSwipeBar.java").read_text()
         bg_match = re.search(r"COLOR_TRACK_BG\s*=\s*0x([0-9A-Fa-f]{8})", swipe_src)
         border_match = re.search(r"COLOR_TRACK_BORDER\s*=\s*0x([0-9A-Fa-f]{8})", swipe_src)
+        focus_outer_match = re.search(r"COLOR_FOCUS_RING_OUTER\s*=\s*0x([0-9A-Fa-f]{8})", swipe_src)
+        focus_inner_match = re.search(r"COLOR_FOCUS_RING_INNER\s*=\s*0x([0-9A-Fa-f]{8})", swipe_src)
         self.assertIsNotNone(bg_match)
         self.assertIsNotNone(border_match)
+        self.assertIsNotNone(focus_outer_match)
+        self.assertIsNotNone(focus_inner_match)
         track_bg = f"#{bg_match.group(1)}"
         track_border = composite(f"#{border_match.group(1)}", "#0A2025")
         self.assertGreaterEqual(contrast(track_border, "#0A2025"), 3.0)
         self.assertGreaterEqual(contrast(track_border, track_bg), 3.0)
+
+        dark_palette = parse_colors("values-night")
+        focus_outer = f"#{focus_outer_match.group(1)[2:]}"
+        focus_inner = f"#{focus_inner_match.group(1)[2:]}"
+        self.assertEqual(focus_outer.upper(), dark_palette["focus_ring_outer"].upper())
+        self.assertEqual(focus_inner.upper(), dark_palette["focus_ring_inner"].upper())
+        self.assertGreaterEqual(contrast(focus_outer, "#0A2025"), 3.0)
+        self.assertGreaterEqual(contrast(focus_outer, focus_inner), 3.0)
 
     def test_shared_drawables_and_horizon_scrim_structure(self):
         # bg_soft has 1dp @color/outline resting stroke and 2dp @color/focus_ring focused stroke
