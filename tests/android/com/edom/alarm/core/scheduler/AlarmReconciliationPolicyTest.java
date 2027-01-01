@@ -10,7 +10,6 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.RegistrationMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
-import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -71,6 +70,8 @@ public final class AlarmReconciliationPolicyTest {
         batchesFiftyShiftedAlarmsAndMultipleExpiredAlarmsIntoSingleStoreWrite();
         skipsStoreWritesForUnchangedAppResume();
         isolatesPerAlarmFailureAndAbortsScheduleIfBatchCommitFails();
+        refreshesStatutoryRestDaysOnCalendarAndLaunchReasons();
+        validatesExpandedRepeatModesAndIntervalBounds();
     }
 
     private static void expiresOnlyTheUnansweredFallback() {
@@ -622,6 +623,72 @@ public final class AlarmReconciliationPolicyTest {
                 "failed batch commit reports incomplete reconciliation");
         AlarmDeliveryTestSupport.assertTrue(guardedGateway.identities.isEmpty(),
                 "gateway never schedules an occurrence when batch commit fails");
+    }
+
+    private static void refreshesStatutoryRestDaysOnCalendarAndLaunchReasons() {
+        FakeStore store = new FakeStore();
+        store.save(alarm(1L, 3, 2_000L, "rest-day"));
+        store.save(alarm(2L, 4, 2_000L, "interval").withIntervalSchedule(3, "2026-06-01"));
+        FakeGateway gateway = new FakeGateway();
+        long[] nextTrigger = new long[] {4_000L};
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, (alarm, now, zone) -> nextTrigger[0], gateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+
+        reconciler.reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED);
+        AlarmDeliveryTestSupport.assertEquals(4_000L, store.findById(1L).nextTriggerAtMs,
+                "HOLIDAY_RULES_CHANGED refreshes statutory rest-day alarm");
+        AlarmDeliveryTestSupport.assertEquals("interval", store.findById(2L).occurrenceId,
+                "HOLIDAY_RULES_CHANGED leaves custom interval alarm untouched");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(1L), gateway.cancelledReminders,
+                "HOLIDAY_RULES_CHANGED cancels advance reminder for shifted rest-day alarm");
+
+        nextTrigger[0] = 6_000L;
+        gateway.resetCounts();
+        reconciler.reconcile(ReconcileReason.PACKAGE_REPLACED);
+        AlarmDeliveryTestSupport.assertEquals(6_000L, store.findById(1L).nextTriggerAtMs,
+                "PACKAGE_REPLACED refreshes statutory rest-day alarm");
+        AlarmDeliveryTestSupport.assertEquals("interval", store.findById(2L).occurrenceId,
+                "PACKAGE_REPLACED preserves unchanged custom interval alarm");
+
+        nextTrigger[0] = 8_000L;
+        gateway.resetCounts();
+        reconciler.reconcile(ReconcileReason.APP_LAUNCH);
+        AlarmDeliveryTestSupport.assertEquals(8_000L, store.findById(1L).nextTriggerAtMs,
+                "APP_LAUNCH refreshes statutory rest-day alarm");
+        AlarmDeliveryTestSupport.assertEquals("interval", store.findById(2L).occurrenceId,
+                "APP_LAUNCH preserves unchanged custom interval alarm");
+    }
+
+    private static void validatesExpandedRepeatModesAndIntervalBounds() {
+        for (int mode = 0; mode <= 4; mode++) {
+            StoredAlarm valid = alarm(10L + mode, mode, 2_000L, "mode-" + mode);
+            AlarmDeliveryTestSupport.assertEquals(mode, valid.repeatMode,
+                    "StoredAlarm accepts repeatMode " + mode);
+        }
+        assertIllegalArgument(() -> alarm(20L, -1, 2_000L, "neg"), "rejects repeatMode -1");
+        assertIllegalArgument(() -> alarm(21L, 5, 2_000L, "over"), "rejects repeatMode 5");
+
+        StoredAlarm minInterval = alarm(22L, 4, 2_000L, "min").withIntervalSchedule(2, "2026-06-01");
+        StoredAlarm maxInterval = alarm(23L, 4, 2_000L, "max").withIntervalSchedule(365, "2026-06-01");
+        AlarmDeliveryTestSupport.assertEquals(2L, minInterval.intervalDays, "accepts intervalDays 2");
+        AlarmDeliveryTestSupport.assertEquals(365L, maxInterval.intervalDays, "accepts intervalDays 365");
+
+        assertIllegalArgument(() -> alarm(24L, 4, 2_000L, "bad").withIntervalSchedule(1, "2026-06-01"),
+                "rejects intervalDays 1");
+        assertIllegalArgument(() -> alarm(25L, 4, 2_000L, "bad").withIntervalSchedule(-2, "2026-06-01"),
+                "rejects negative intervalDays");
+        assertIllegalArgument(() -> alarm(26L, 4, 2_000L, "bad").withIntervalSchedule(366, "2026-06-01"),
+                "rejects intervalDays 366");
+    }
+
+    private static void assertIllegalArgument(Runnable action, String message) {
+        try {
+            action.run();
+        } catch (IllegalArgumentException expected) {
+            return;
+        }
+        throw new AssertionError("Expected IllegalArgumentException: " + message);
     }
 
     private static StoredAlarm alarm(long id, int repeatMode, long triggerAt, String occurrenceId) {

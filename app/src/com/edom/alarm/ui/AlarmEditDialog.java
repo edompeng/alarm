@@ -1,11 +1,14 @@
 package com.edom.alarm.ui;
 
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.provider.Settings;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -16,13 +19,21 @@ import android.widget.TimePicker;
 import android.widget.ToggleButton;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingingService;
 import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Calendar;
+import java.util.Locale;
 
 public class AlarmEditDialog extends AlarmDialog {
 
@@ -36,14 +47,24 @@ public class AlarmEditDialog extends AlarmDialog {
     private static final String ORIGINAL_CLAIM = "original_claim";
     private static final String ORIGINAL_ENABLED = "original_enabled";
     private static final String STATE_DELETE_CONFIRM_OPEN = "delete_confirm_open";
+    private static final String STATE_TARGET_DATE = "target_date";
+    private static final String STATE_ANCHOR_DATE = "anchor_date";
     private final AlarmListAdapter.AlarmItemModel mExistingItem;
     private final OnAlarmSavedListener mListener;
 
     private TimePicker mTpTime;
     private EditText mEtLabel;
     private RadioGroup mRgRepeat;
+    private LinearLayout mLayoutOnceDate;
+    private TextView mTvOnceDate;
+    private Button mBtnPickOnceDate;
+    private Button mBtnClearOnceDate;
     private LinearLayout mLayoutCustomDays;
     private ToggleButton[] mDayButtons;
+    private LinearLayout mLayoutCustomInterval;
+    private EditText mEtIntervalDays;
+    private TextView mTvAnchorDate;
+    private Button mBtnPickAnchorDate;
     private TextView mPreview;
     private boolean mApplyingPreset;
     private final Runnable mRefreshPreview = this::updatePreview;
@@ -54,8 +75,12 @@ public class AlarmEditDialog extends AlarmDialog {
 
     private String mSelectedRingtoneUri;
     private String mSelectedRingtoneTitle;
+    private String mSelectedTargetDate = "";
+    private String mSelectedAnchorDate = "";
+    private int mValidationErrorRes = R.string.choose_repeat_days;
     private boolean mPendingLocalRingtoneGrant;
     private AlertDialog mDeleteConfirmDialog;
+    private DatePickerDialog mDatePickerDialog;
 
     public AlarmEditDialog(Context context, AlarmListAdapter.AlarmItemModel existingItem,
                            OnAlarmSavedListener listener) {
@@ -73,7 +98,15 @@ public class AlarmEditDialog extends AlarmDialog {
         mTpTime = findViewById(R.id.tp_time);
         mEtLabel = findViewById(R.id.et_alarm_label);
         mRgRepeat = findViewById(R.id.rg_repeat_mode);
+        mLayoutOnceDate = findViewById(R.id.layout_once_date);
+        mTvOnceDate = findViewById(R.id.tv_once_date);
+        mBtnPickOnceDate = findViewById(R.id.btn_pick_once_date);
+        mBtnClearOnceDate = findViewById(R.id.btn_clear_once_date);
         mLayoutCustomDays = findViewById(R.id.layout_custom_days);
+        mLayoutCustomInterval = findViewById(R.id.layout_custom_interval);
+        mEtIntervalDays = findViewById(R.id.et_interval_days);
+        mTvAnchorDate = findViewById(R.id.tv_anchor_date);
+        mBtnPickAnchorDate = findViewById(R.id.btn_pick_anchor_date);
         mBtnDelete = findViewById(R.id.btn_delete_alarm);
         mTvRingtoneName = findViewById(R.id.tv_ringtone_name);
         mBtnPickRingtone = findViewById(R.id.btn_pick_ringtone);
@@ -88,19 +121,30 @@ public class AlarmEditDialog extends AlarmDialog {
         };
 
         mTpTime.setIs24HourView(true);
+        String todayIso = LocalDate.now().toString();
 
         if (mExistingItem != null) {
             tvTitle.setText(R.string.edit_alarm);
             mTpTime.setHour(mExistingItem.hour);
             mTpTime.setMinute(mExistingItem.minute);
             mEtLabel.setText(mExistingItem.label);
+            mSelectedTargetDate = mExistingItem.targetDate == null ? "" : mExistingItem.targetDate;
+            mSelectedAnchorDate = (mExistingItem.anchorDate != null && !mExistingItem.anchorDate.isEmpty())
+                    ? mExistingItem.anchorDate : todayIso;
+            int initialInterval = mExistingItem.intervalDays >= AlarmDeliveryModels.MIN_INTERVAL_DAYS
+                    && mExistingItem.intervalDays <= AlarmDeliveryModels.MAX_INTERVAL_DAYS
+                    ? mExistingItem.intervalDays : 3;
+            mEtIntervalDays.setText(String.valueOf(initialInterval));
 
-            if (mExistingItem.repeatMode == 2) {
+            if (mExistingItem.repeatMode == AlarmDeliveryModels.REPEAT_STATUTORY_WORKDAYS) {
                 mRgRepeat.check(R.id.rb_repeat_workdays);
-            } else if (mExistingItem.repeatMode == 1) {
+            } else if (mExistingItem.repeatMode == AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS) {
+                mRgRepeat.check(R.id.rb_repeat_rest_days);
+            } else if (mExistingItem.repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_WEEKDAYS) {
                 mRgRepeat.check(R.id.rb_repeat_custom);
-                mLayoutCustomDays.setVisibility(View.VISIBLE);
                 setDaysBitmask(mExistingItem.daysBitmask);
+            } else if (mExistingItem.repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL) {
+                mRgRepeat.check(R.id.rb_repeat_interval);
             } else {
                 mRgRepeat.check(R.id.rb_repeat_once);
             }
@@ -116,11 +160,48 @@ public class AlarmEditDialog extends AlarmDialog {
             now.add(Calendar.HOUR_OF_DAY, 1);
             mTpTime.setHour(now.get(Calendar.HOUR_OF_DAY));
             mTpTime.setMinute(0);
+            mSelectedTargetDate = "";
+            mSelectedAnchorDate = todayIso;
+            mEtIntervalDays.setText("3");
             mRgRepeat.check(R.id.rb_repeat_once);
 
             applyRingtone(null, null);
             mSwVibrate.setChecked(true);
         }
+
+        updateRepeatSectionVisibility(mRgRepeat.getCheckedRadioButtonId());
+        updateDateLabels();
+
+        mBtnPickOnceDate.setOnClickListener(v -> showDatePicker(mSelectedTargetDate, true, picked -> {
+            mSelectedTargetDate = picked;
+            updateDateLabels();
+            updatePreview();
+        }));
+        mBtnClearOnceDate.setOnClickListener(v -> {
+            mSelectedTargetDate = "";
+            updateDateLabels();
+            updatePreview();
+        });
+        mBtnPickAnchorDate.setOnClickListener(v -> showDatePicker(mSelectedAnchorDate, false, picked -> {
+            mSelectedAnchorDate = picked;
+            updateDateLabels();
+            updatePreview();
+        }));
+
+        mEtIntervalDays.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (isShowing()) {
+                    updatePreview();
+                }
+            }
+        });
 
         mBtnPickRingtone.setOnClickListener(v -> {
             Intent picker = new Intent(getContext(), RingtonePickerActivity.class)
@@ -136,8 +217,7 @@ public class AlarmEditDialog extends AlarmDialog {
         });
 
         mRgRepeat.setOnCheckedChangeListener((group, checkedId) -> {
-            mLayoutCustomDays.setVisibility(checkedId == R.id.rb_repeat_custom
-                    ? View.VISIBLE : View.GONE);
+            updateRepeatSectionVisibility(checkedId);
             updatePreview();
         });
         findViewById(R.id.btn_repeat_weekdays).setOnClickListener(v -> setDaysBitmask(0x3E));
@@ -151,6 +231,87 @@ public class AlarmEditDialog extends AlarmDialog {
         mTpTime.setOnTimeChangedListener((picker, hour, minute) -> updatePreview());
         findViewById(R.id.btn_cancel_alarm).setOnClickListener(v -> dismiss());
         findViewById(R.id.btn_save_alarm).setOnClickListener(v -> saveAlarm());
+    }
+
+    private interface OnDatePickedListener {
+        void onDatePicked(String isoDate);
+    }
+
+    private void showDatePicker(String initialIso, boolean restrictToTodayOrFuture,
+                                OnDatePickedListener listener) {
+        dismissDatePicker();
+        LocalDate initial = LocalDate.now();
+        if (initialIso != null && !initialIso.isEmpty()) {
+            try {
+                initial = LocalDate.parse(initialIso);
+            } catch (DateTimeParseException ignored) {
+                // Fall back to today.
+            }
+        }
+        DatePickerDialog dialog = new DatePickerDialog(
+                getContext(),
+                (view, year, month, dayOfMonth) -> {
+                    String iso = LocalDate.of(year, month + 1, dayOfMonth).toString();
+                    listener.onDatePicked(iso);
+                },
+                initial.getYear(),
+                initial.getMonthValue() - 1,
+                initial.getDayOfMonth());
+        if (restrictToTodayOrFuture) {
+            long startOfTodayMs = LocalDate.now().atStartOfDay(ZoneId.systemDefault())
+                    .toInstant().toEpochMilli();
+            dialog.getDatePicker().setMinDate(startOfTodayMs);
+        }
+        mDatePickerDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (mDatePickerDialog == d) {
+                mDatePickerDialog = null;
+            }
+        });
+        dialog.show();
+    }
+
+    private void dismissDatePicker() {
+        if (mDatePickerDialog != null) {
+            DatePickerDialog dialog = mDatePickerDialog;
+            mDatePickerDialog = null;
+            if (dialog.isShowing()) {
+                dialog.dismiss();
+            }
+        }
+    }
+
+    private void updateRepeatSectionVisibility(int checkedId) {
+        mLayoutOnceDate.setVisibility(checkedId == R.id.rb_repeat_once ? View.VISIBLE : View.GONE);
+        mLayoutCustomDays.setVisibility(checkedId == R.id.rb_repeat_custom ? View.VISIBLE : View.GONE);
+        mLayoutCustomInterval.setVisibility(checkedId == R.id.rb_repeat_interval ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateDateLabels() {
+        if (mSelectedTargetDate == null || mSelectedTargetDate.isEmpty()) {
+            mTvOnceDate.setText(R.string.once_date_auto);
+            mBtnClearOnceDate.setVisibility(View.GONE);
+        } else {
+            mTvOnceDate.setText(getContext().getString(
+                    R.string.once_date_selected, formatIsoDate(mSelectedTargetDate)));
+            mBtnClearOnceDate.setVisibility(View.VISIBLE);
+        }
+        String anchor = (mSelectedAnchorDate == null || mSelectedAnchorDate.isEmpty())
+                ? LocalDate.now().toString() : mSelectedAnchorDate;
+        mSelectedAnchorDate = anchor;
+        mTvAnchorDate.setText(getContext().getString(
+                R.string.interval_anchor_date_label, formatIsoDate(anchor)));
+    }
+
+    private String formatIsoDate(String isoDate) {
+        try {
+            LocalDate parsed = LocalDate.parse(isoDate);
+            Locale locale = LocalizationManager.getTargetLocale(getContext());
+            String pattern = "zh".equals(locale.getLanguage()) ? "yyyy年M月d日" : "MMM d, yyyy";
+            return parsed.format(DateTimeFormatter.ofPattern(pattern, locale));
+        } catch (DateTimeParseException ignored) {
+            return isoDate;
+        }
     }
 
     void applyRingtone(String uri, String title) {
@@ -183,6 +344,8 @@ public class AlarmEditDialog extends AlarmDialog {
         }
         state.putString(RingtonePickerActivity.EXTRA_SELECTED_URI, mSelectedRingtoneUri);
         state.putString(RingtonePickerActivity.EXTRA_SELECTED_TITLE, mSelectedRingtoneTitle);
+        state.putString(STATE_TARGET_DATE, mSelectedTargetDate);
+        state.putString(STATE_ANCHOR_DATE, mSelectedAnchorDate);
         state.putBoolean(RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT,
                 mPendingLocalRingtoneGrant);
         state.putBoolean(STATE_DELETE_CONFIRM_OPEN,
@@ -213,8 +376,10 @@ public class AlarmEditDialog extends AlarmDialog {
         applyRingtone(state.getString(RingtonePickerActivity.EXTRA_SELECTED_URI),
                 state.getString(RingtonePickerActivity.EXTRA_SELECTED_TITLE),
                 state.getBoolean(RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT, false));
-        mLayoutCustomDays.setVisibility(mRgRepeat.getCheckedRadioButtonId() == R.id.rb_repeat_custom
-                ? View.VISIBLE : View.GONE);
+        mSelectedTargetDate = state.getString(STATE_TARGET_DATE, "");
+        mSelectedAnchorDate = state.getString(STATE_ANCHOR_DATE, LocalDate.now().toString());
+        updateRepeatSectionVisibility(mRgRepeat.getCheckedRadioButtonId());
+        updateDateLabels();
         updatePreview();
         if (mExistingItem != null && state.getBoolean(STATE_DELETE_CONFIRM_OPEN, false)) {
             showDeleteConfirmation();
@@ -256,6 +421,7 @@ public class AlarmEditDialog extends AlarmDialog {
 
     @Override
     public void dismiss() {
+        dismissDatePicker();
         dismissDeleteConfirmation();
         super.dismiss();
     }
@@ -268,6 +434,7 @@ public class AlarmEditDialog extends AlarmDialog {
 
     @Override
     protected void onStop() {
+        dismissDatePicker();
         dismissDeleteConfirmation();
         mPreview.removeCallbacks(mRefreshPreview);
         super.onStop();
@@ -279,7 +446,8 @@ public class AlarmEditDialog extends AlarmDialog {
         mPreview.postDelayed(mRefreshPreview, 60_000L - now % 60_000L);
         AlarmListAdapter.AlarmItemModel draft = readDraft();
         if (draft == null) {
-            mPreview.setText(R.string.choose_repeat_days);
+            mPreview.setText(mValidationErrorRes != 0
+                    ? mValidationErrorRes : R.string.choose_repeat_days);
             return;
         }
         StoredAlarm alarm = draft.toStoredAlarm();
@@ -303,6 +471,7 @@ public class AlarmEditDialog extends AlarmDialog {
     }
 
     private AlarmListAdapter.AlarmItemModel readDraft() {
+        mValidationErrorRes = 0;
         int hour = mTpTime.getHour();
         int minute = mTpTime.getMinute();
         String label = mEtLabel.getText().toString().trim();
@@ -310,45 +479,98 @@ public class AlarmEditDialog extends AlarmDialog {
             label = getContext().getString(R.string.default_alarm_label);
         }
 
-        int repeatMode = 0; // default once
-        int daysBitmask = 0;
-
-        int checkedId = mRgRepeat.getCheckedRadioButtonId();
-        if (checkedId == R.id.rb_repeat_workdays) {
-            repeatMode = 2; // Statutory workdays
-        } else if (checkedId == R.id.rb_repeat_custom) {
-            repeatMode = 1;
-            daysBitmask = getDaysBitmask();
-            if (daysBitmask == 0) {
-                return null;
-            }
-        }
-
         long id = mExistingItem != null ? mExistingItem.id : System.currentTimeMillis();
         // Editing must not re-enable an alarm the user deliberately switched off.
         boolean isEnabled = mExistingItem == null || mExistingItem.isEnabled;
 
+        int repeatMode = AlarmDeliveryModels.REPEAT_ONCE;
+        int daysBitmask = 0;
+        String targetDate = "";
+        int intervalDays = 0;
+        String anchorDate = "";
+
+        int checkedId = mRgRepeat.getCheckedRadioButtonId();
+        if (checkedId == R.id.rb_repeat_workdays) {
+            repeatMode = AlarmDeliveryModels.REPEAT_STATUTORY_WORKDAYS;
+        } else if (checkedId == R.id.rb_repeat_rest_days) {
+            repeatMode = AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS;
+        } else if (checkedId == R.id.rb_repeat_custom) {
+            repeatMode = AlarmDeliveryModels.REPEAT_CUSTOM_WEEKDAYS;
+            daysBitmask = getDaysBitmask();
+            if (daysBitmask == 0) {
+                mValidationErrorRes = R.string.choose_repeat_days;
+                return null;
+            }
+        } else if (checkedId == R.id.rb_repeat_interval) {
+            repeatMode = AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL;
+            intervalDays = parseIntervalDays();
+            if (intervalDays < AlarmDeliveryModels.MIN_INTERVAL_DAYS
+                    || intervalDays > AlarmDeliveryModels.MAX_INTERVAL_DAYS) {
+                mValidationErrorRes = R.string.choose_interval_days;
+                return null;
+            }
+            anchorDate = (mSelectedAnchorDate == null || mSelectedAnchorDate.isEmpty())
+                    ? LocalDate.now().toString() : mSelectedAnchorDate;
+        } else {
+            repeatMode = AlarmDeliveryModels.REPEAT_ONCE;
+            targetDate = mSelectedTargetDate == null ? "" : mSelectedTargetDate.trim();
+            if (isEnabled && !targetDate.isEmpty()) {
+                try {
+                    LocalDate parsedTarget = LocalDate.parse(targetDate);
+                    ZonedDateTime targetTrigger = ZonedDateTime.of(
+                            LocalDateTime.of(parsedTarget, LocalTime.of(hour, minute)),
+                            ZoneId.systemDefault());
+                    if (!targetTrigger.toInstant().isAfter(Instant.now())) {
+                        mValidationErrorRes = R.string.choose_future_date;
+                        return null;
+                    }
+                } catch (DateTimeParseException invalid) {
+                    mValidationErrorRes = R.string.choose_future_date;
+                    return null;
+                }
+            }
+        }
+
         AlarmListAdapter.AlarmItemModel item = new AlarmListAdapter.AlarmItemModel(
                 id, hour, minute, isEnabled, repeatMode, daysBitmask, label,
-                // Choosing a clock time or repeat pattern converts a duration into
+                // Choosing a clock time, target date, or repeat pattern converts a duration into
                 // a regular alarm. Label/sound-only edits preserve nap seconds.
-                mExistingItem != null && mExistingItem.isQuickNap && repeatMode == 0
+                mExistingItem != null && mExistingItem.isQuickNap
+                        && repeatMode == AlarmDeliveryModels.REPEAT_ONCE
+                        && targetDate.isEmpty()
                         && hour == mExistingItem.hour && minute == mExistingItem.minute,
                 mSelectedRingtoneUri,
                 mSelectedRingtoneTitle,
                 mSwVibrate.isChecked(),
-                mExistingItem != null ? mExistingItem.skippedDates : new java.util.ArrayList<>()
+                mExistingItem != null ? mExistingItem.skippedDates : new java.util.ArrayList<>(),
+                targetDate,
+                intervalDays,
+                anchorDate
         );
 
         item.original = mExistingItem == null ? null : mExistingItem.original;
         return item;
     }
 
+    private int parseIntervalDays() {
+        String raw = mEtIntervalDays.getText() == null ? "" : mEtIntervalDays.getText().toString().trim();
+        if (raw.isEmpty()) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException invalid) {
+            return -1;
+        }
+    }
+
     private void saveAlarm() {
         mTpTime.clearFocus();
         AlarmListAdapter.AlarmItemModel item = readDraft();
         if (item == null) {
-            android.widget.Toast.makeText(getContext(), R.string.choose_repeat_days,
+            int errorRes = mValidationErrorRes != 0
+                    ? mValidationErrorRes : R.string.choose_repeat_days;
+            android.widget.Toast.makeText(getContext(), errorRes,
                     android.widget.Toast.LENGTH_SHORT).show();
             return;
         }
