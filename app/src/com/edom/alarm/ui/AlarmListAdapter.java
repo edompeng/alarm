@@ -14,6 +14,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -264,13 +265,19 @@ public class AlarmListAdapter extends BaseAdapter {
         }
 
         long nowMs = System.currentTimeMillis();
-        boolean canSkipNext = item.isEnabled && !elapsedNap && item.nextTriggerAtMs > nowMs;
-        boolean hasSkippedDates = item.skippedDates != null && !item.skippedDates.isEmpty();
+        boolean canSkipNext = !elapsedNap && AlarmSkipUiPolicy.canSkipNext(
+                item.repeatMode, item.isQuickNap, item.isEnabled, item.nextTriggerAtMs, nowMs);
+        int skippedCount = item.skippedDates == null ? 0 : item.skippedDates.size();
+        boolean showVacation = !elapsedNap && AlarmSkipUiPolicy.shouldShowVacationBadge(
+                item.repeatMode, item.isQuickNap, item.isEnabled, skippedCount);
 
         if (canSkipNext) {
+            boolean nextRingToday = AlarmSkipUiPolicy.isNextRingToday(
+                    item.nextTriggerAtMs, nowMs, ZoneId.systemDefault());
             holder.btnSkipNext.setVisibility(View.VISIBLE);
-            holder.btnSkipNext.setContentDescription(
-                    mContext.getString(R.string.skip_next_for, time, label));
+            holder.btnSkipNext.setText(nextRingToday ? R.string.skip_today : R.string.skip_next);
+            holder.btnSkipNext.setContentDescription(mContext.getString(
+                    nextRingToday ? R.string.skip_today_for : R.string.skip_next_for, time, label));
             holder.btnSkipNext.setOnClickListener(v -> {
                 if (mSkipNextClickListener != null) {
                     mSkipNextClickListener.onSkipNext(item);
@@ -281,10 +288,22 @@ public class AlarmListAdapter extends BaseAdapter {
             holder.btnSkipNext.setOnClickListener(null);
         }
 
-        // Render Vacation Badge
-        if (hasSkippedDates) {
+        // Render Vacation Badge / Action
+        if (showVacation) {
             holder.tvVacation.setVisibility(View.VISIBLE);
-            holder.tvVacation.setText(mContext.getString(R.string.vacation_badge_format, item.skippedDates.size()));
+            if (skippedCount > 0) {
+                holder.tvVacation.setText(mContext.getString(
+                        R.string.vacation_badge_format, skippedCount));
+                holder.tvVacation.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                        R.drawable.ic_calendar, 0, 0, 0);
+                holder.tvVacation.setBackgroundResource(R.drawable.bg_soft);
+                holder.tvVacation.setTextColor(mContext.getColor(R.color.primary));
+            } else {
+                holder.tvVacation.setText(R.string.vacation_short);
+                holder.tvVacation.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0);
+                holder.tvVacation.setBackgroundResource(R.drawable.bg_chip_outline);
+                holder.tvVacation.setTextColor(mContext.getColor(R.color.text_secondary));
+            }
             ViewGroup.MarginLayoutParams lp =
                     (ViewGroup.MarginLayoutParams) holder.tvVacation.getLayoutParams();
             lp.setMarginStart(canSkipNext
@@ -300,7 +319,7 @@ public class AlarmListAdapter extends BaseAdapter {
             holder.tvVacation.setOnClickListener(null);
         }
 
-        holder.layoutActions.setVisibility(canSkipNext || hasSkippedDates ? View.VISIBLE : View.GONE);
+        holder.layoutActions.setVisibility(canSkipNext || showVacation ? View.VISIBLE : View.GONE);
 
         if (item.isEnabled && item.nextTriggerAtMs > nowMs) {
             holder.tvCountdown.setVisibility(View.VISIBLE);

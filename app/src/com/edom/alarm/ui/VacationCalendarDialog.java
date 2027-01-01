@@ -60,7 +60,7 @@ public class VacationCalendarDialog extends AlarmDialog {
     private static final String STATE_SKIPPED_DATES = "skipped_dates";
     private static final String STATE_DISPLAY_YEAR = "display_year";
     private static final String STATE_DISPLAY_MONTH = "display_month";
-    private static final String STATE_CONFIRM_OPEN = "confirm_open";
+    private static final String STATE_CLEAR_CONFIRM_OPEN = "clear_confirm_open";
 
     private final long mAlarmId;
     private final AlarmListAdapter.AlarmItemModel mAlarm;
@@ -70,10 +70,11 @@ public class VacationCalendarDialog extends AlarmDialog {
 
     private Calendar mCalendar;
     private TextView mTvMonthTitle;
+    private TextView mTvCalendarSummary;
     private TextView mTvCalendarStatus;
     private GridView mGvCalendarDays;
     private CalendarGridAdapter mAdapter;
-    private AlertDialog mConfirmDialog;
+    private AlertDialog mClearConfirmDialog;
 
     public VacationCalendarDialog(Context context, AlarmListAdapter.AlarmItemModel alarm,
                                   OnVacationDatesSavedListener listener) {
@@ -95,9 +96,15 @@ public class VacationCalendarDialog extends AlarmDialog {
         mCalendar = Calendar.getInstance();
 
         mTvMonthTitle = findViewById(R.id.tv_month_title);
+        mTvCalendarSummary = findViewById(R.id.tv_calendar_summary);
         mTvCalendarStatus = findViewById(R.id.tv_calendar_status);
         mGvCalendarDays = findViewById(R.id.gv_calendar_days);
         mGvCalendarDays.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+
+        TextView tvLegendSkip = findViewById(R.id.tv_legend_skip);
+        if (tvLegendSkip != null) {
+            tvLegendSkip.setPaintFlags(tvLegendSkip.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+        }
 
         Button btnPrevMonth = findViewById(R.id.btn_prev_month);
         Button btnNextMonth = findViewById(R.id.btn_next_month);
@@ -116,16 +123,16 @@ public class VacationCalendarDialog extends AlarmDialog {
         mGvCalendarDays.setAdapter(mAdapter);
 
         updateCalendarDisplay();
+        updateSummary();
 
         Button btnClear = findViewById(R.id.btn_clear_calendar);
         if (btnClear != null) {
             btnClear.setOnClickListener(v -> {
-                int clearedCount = mSkippedDates.size();
-                mSkippedDates.clear();
-                if (clearedCount > 0 && mAdapter != null) {
-                    mAdapter.notifyDataSetChanged();
+                if (AlarmSkipUiPolicy.shouldConfirmClearSkips(mSkippedDates.size())) {
+                    showClearConfirmation();
+                } else {
+                    announceClearStatus(0);
                 }
-                announceClearStatus(clearedCount);
             });
         }
 
@@ -134,36 +141,42 @@ public class VacationCalendarDialog extends AlarmDialog {
     }
 
     private void saveSkips() {
-        List<String> skippedDates = getSkippedDates();
-        if (skippedDates.isEmpty()) {
-            notifySaved(true);
-            dismiss();
-            return;
-        }
-        showSkipConfirmation(skippedDates);
+        notifySaved(hasFutureRingingDate());
+        dismiss();
     }
 
-    private void showSkipConfirmation(List<String> skippedDates) {
-        if (mConfirmDialog != null && mConfirmDialog.isShowing()) {
+    private void showClearConfirmation() {
+        if (mClearConfirmDialog != null && mClearConfirmDialog.isShowing()) {
             return;
         }
-        AlertDialog dialog = SkipConfirmationDialog.show(getContext(), skippedDates,
-                () -> {
-                    notifySaved(hasFutureRingingDate());
-                    dismiss();
-                });
-        mConfirmDialog = dialog;
+        AlertDialog dialog = new AlertDialog.Builder(getContext())
+                .setTitle(R.string.clear_skips)
+                .setMessage(R.string.clear_skips_confirm)
+                .setPositiveButton(R.string.confirm, (d, which) -> performClearSkips())
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+        mClearConfirmDialog = dialog;
         dialog.setOnDismissListener(d -> {
-            if (mConfirmDialog == d) {
-                mConfirmDialog = null;
+            if (mClearConfirmDialog == d) {
+                mClearConfirmDialog = null;
             }
         });
     }
 
-    private void dismissConfirmDialog() {
-        if (mConfirmDialog != null) {
-            AlertDialog dialog = mConfirmDialog;
-            mConfirmDialog = null;
+    private void performClearSkips() {
+        int clearedCount = mSkippedDates.size();
+        mSkippedDates.clear();
+        if (clearedCount > 0 && mAdapter != null) {
+            mAdapter.notifyDataSetChanged();
+        }
+        updateSummary();
+        announceClearStatus(clearedCount);
+    }
+
+    private void dismissClearConfirmDialog() {
+        if (mClearConfirmDialog != null) {
+            AlertDialog dialog = mClearConfirmDialog;
+            mClearConfirmDialog = null;
             if (dialog.isShowing()) {
                 dialog.dismiss();
             }
@@ -178,7 +191,8 @@ public class VacationCalendarDialog extends AlarmDialog {
             state.putInt(STATE_DISPLAY_YEAR, mCalendar.get(Calendar.YEAR));
             state.putInt(STATE_DISPLAY_MONTH, mCalendar.get(Calendar.MONTH));
         }
-        state.putBoolean(STATE_CONFIRM_OPEN, mConfirmDialog != null && mConfirmDialog.isShowing());
+        state.putBoolean(STATE_CLEAR_CONFIRM_OPEN,
+                mClearConfirmDialog != null && mClearConfirmDialog.isShowing());
         return state;
     }
 
@@ -198,8 +212,10 @@ public class VacationCalendarDialog extends AlarmDialog {
             mCalendar.set(Calendar.MONTH, state.getInt(STATE_DISPLAY_MONTH));
         }
         updateCalendarDisplay();
-        if (state.getBoolean(STATE_CONFIRM_OPEN, false) && !mSkippedDates.isEmpty()) {
-            showSkipConfirmation(getSkippedDates());
+        updateSummary();
+        if (state.getBoolean(STATE_CLEAR_CONFIRM_OPEN, false)
+                && AlarmSkipUiPolicy.shouldConfirmClearSkips(mSkippedDates.size())) {
+            showClearConfirmation();
         }
     }
 
@@ -221,13 +237,13 @@ public class VacationCalendarDialog extends AlarmDialog {
 
     @Override
     public void dismiss() {
-        dismissConfirmDialog();
+        dismissClearConfirmDialog();
         super.dismiss();
     }
 
     @Override
     protected void onStop() {
-        dismissConfirmDialog();
+        dismissClearConfirmDialog();
         super.onStop();
     }
 
@@ -277,7 +293,37 @@ public class VacationCalendarDialog extends AlarmDialog {
         if (mAdapter != null) {
             mAdapter.notifyDataSetChanged();
         }
+        updateSummary();
         announceToggleStatus(date, nowSkipped);
+    }
+
+    private void updateSummary() {
+        if (mTvCalendarSummary == null) {
+            return;
+        }
+        Context context = getContext();
+        Locale targetLocale = LocalizationManager.getTargetLocale(context);
+        String nextRingLabel = "";
+        if (mAlarm != null) {
+            long nowMs = System.currentTimeMillis();
+            long nextTriggerAtMs = mCalculator.calculateNextTriggerAtMs(
+                    alarmSnapshot(new HashSet<>(getSkippedDates())).withEnabled(true),
+                    Instant.ofEpochMilli(nowMs),
+                    ZoneId.systemDefault());
+            if (nextTriggerAtMs > nowMs) {
+                nextRingLabel = RingCountdownFormatter.date(context, nowMs, nextTriggerAtMs)
+                        + " " + RingCountdownFormatter.time(context, nextTriggerAtMs);
+            }
+        }
+        mTvCalendarSummary.setText(AlarmSkipUiPolicy.formatCalendarSummary(
+                mSkippedDates.size(),
+                nextRingLabel,
+                targetLocale,
+                context.getString(R.string.edit_skips_none),
+                context.getString(R.string.edit_skips_one),
+                context.getString(R.string.edit_skips_many),
+                context.getString(R.string.calendar_summary_with_next),
+                context.getString(R.string.calendar_summary_no_next)));
     }
 
     private void announceToggleStatus(LocalDate date, boolean skipped) {

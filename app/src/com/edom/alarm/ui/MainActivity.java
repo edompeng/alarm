@@ -323,38 +323,57 @@ public class MainActivity extends Activity {
     }
 
     private void openVacationCalendar(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
+        if (item == null || !AlarmSkipUiPolicy.supportsSkipControls(item.repeatMode, item.isQuickNap)) {
+            return;
+        }
         VacationCalendarDialog dialog = new VacationCalendarDialog(
                 this, item, this::applyVacationResult);
         showTrackedDialog(DIALOG_VACATION, dialog, item.original, -1, draft);
     }
 
     private void openAlarmOptions(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
-        boolean canSkipNext = canSkipNext(item, System.currentTimeMillis());
-        CharSequence[] options = canSkipNext
-                ? new CharSequence[] {
-                        getString(R.string.skip_next),
-                        getString(R.string.vacation_mode),
-                        getString(R.string.edit_alarm),
-                        getString(R.string.delete_alarm)
-                }
-                : new CharSequence[] {
-                        getString(R.string.vacation_mode),
-                        getString(R.string.edit_alarm),
-                        getString(R.string.delete_alarm)
-                };
+        long nowMs = System.currentTimeMillis();
+        List<AlarmSkipUiPolicy.OverflowAction> actions = AlarmSkipUiPolicy.overflowActions(
+                item.repeatMode, item.isQuickNap, item.isEnabled, item.nextTriggerAtMs, nowMs);
+        CharSequence[] options = new CharSequence[actions.size()];
+        for (int i = 0; i < actions.size(); i++) {
+            switch (actions.get(i)) {
+                case SKIP_NEXT:
+                    boolean nextRingToday = AlarmSkipUiPolicy.isNextRingToday(
+                            item.nextTriggerAtMs, nowMs, ZoneId.systemDefault());
+                    options[i] = getString(nextRingToday ? R.string.skip_today : R.string.skip_next);
+                    break;
+                case VACATION_MODE:
+                    options[i] = getString(R.string.vacation_mode);
+                    break;
+                case EDIT_ALARM:
+                    options[i] = getString(R.string.edit_alarm);
+                    break;
+                case DELETE_ALARM:
+                    options[i] = getString(R.string.delete_alarm);
+                    break;
+            }
+        }
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(item.label != null && !item.label.isEmpty()
                         ? item.label : getString(R.string.alarm_options))
                 .setItems(options, (d, which) -> {
-                    int actionIndex = canSkipNext ? which : which + 1;
-                    if (actionIndex == 0) {
-                        skipNextOccurrence(item);
-                    } else if (actionIndex == 1) {
-                        openVacationCalendar(item, null);
-                    } else if (actionIndex == 2) {
-                        openEditor(item, null);
-                    } else if (actionIndex == 3) {
-                        openDeleteConfirmation(item, null);
+                    if (which < 0 || which >= actions.size()) {
+                        return;
+                    }
+                    switch (actions.get(which)) {
+                        case SKIP_NEXT:
+                            skipNextOccurrence(item);
+                            break;
+                        case VACATION_MODE:
+                            openVacationCalendar(item, null);
+                            break;
+                        case EDIT_ALARM:
+                            openEditor(item, null);
+                            break;
+                        case DELETE_ALARM:
+                            openDeleteConfirmation(item, null);
+                            break;
                     }
                 })
                 .create();
@@ -362,7 +381,8 @@ public class MainActivity extends Activity {
     }
 
     private boolean canSkipNext(AlarmListAdapter.AlarmItemModel item, long nowMs) {
-        return item != null && item.isEnabled && item.nextTriggerAtMs > nowMs;
+        return item != null && AlarmSkipUiPolicy.canSkipNext(
+                item.repeatMode, item.isQuickNap, item.isEnabled, item.nextTriggerAtMs, nowMs);
     }
 
     private void skipNextOccurrence(AlarmListAdapter.AlarmItemModel item) {
@@ -381,18 +401,6 @@ public class MainActivity extends Activity {
         mApplication.registrationGateway().cancelAdvanceNotification(item.id);
         if (!item.skippedDates.contains(skippedIso)) {
             item.skippedDates.add(skippedIso);
-        }
-        if (item.isQuickNap || item.repeatMode == 0) {
-            if (item.isQuickNap || ExpiredAlarmPolicy.shouldDeleteExpired(this)) {
-                removeAlarm(item.id);
-                Toast.makeText(this, R.string.toast_skip_next_deleted, Toast.LENGTH_SHORT).show();
-            } else {
-                item.isEnabled = false;
-                if (saveAlarm(item)) {
-                    Toast.makeText(this, R.string.toast_skip_next_disabled, Toast.LENGTH_SHORT).show();
-                }
-            }
-            return;
         }
 
         if (!saveAlarm(item)) {

@@ -6,7 +6,9 @@
     <string name="quick_nap">Quick Nap</string>
     <string name="snooze">Snooze</string>
     <string name="dismiss">Dismiss</string>
+    <string name="skip_today">Skip Today</string>
     <string name="skip_next">Skip Next</string>
+    <string name="vacation_short">Vacation</string>
     <string name="vacation_mode">Vacation Mode (Skip Multiple Days)</string>
     <string name="alarm_options">Alarm Options</string>
     <string name="alarm_ringing_toast_prefix">Alarm will ring in </string>
@@ -45,7 +47,7 @@
     <string name="empty_alarms">No alarms saved.\nTap \'＋  Add alarm\' to set one.</string>
     <string name="edit_alarm">Edit Alarm</string>
     <string name="delete_alarm">Delete Alarm</string>
-    <string name="select_dates_to_skip">Tap a highlighted date to skip that day:</string>
+    <string name="select_dates_to_skip">Tap a highlighted date to skip it; tap again to restore.</string>
     <string name="save_skips">Save</string>
     <string name="confirm">Confirm</string>
     <string name="upcoming_alarm">Upcoming Alarm</string>
@@ -159,7 +161,8 @@
     <string name="repeat_once">Ring Once</string>
     <string name="repeat_once_on_date">Ring Once · %1$s</string>
     <string name="repeat_every_n_days">Every %1$d days</string>
-    <string name="skip_next_for">Skip next ring for %1$s, %2$s</string>
+    <string name="skip_today_for">Skip Today for %1$s, %2$s</string>
+    <string name="skip_next_for">Skip Next for %1$s, %2$s</string>
     <string name="toast_skip_next_rescheduled">Skipped. Next ring: %1$s</string>
     <string name="toast_skip_next_disabled">Skipped next ring; one-time alarm switched off</string>
     <string name="toast_skip_next_deleted">Skipped next ring; one-time alarm removed</string>
@@ -218,6 +221,12 @@
     <string name="calendar_status_cleared_one">Cleared 1 skipped date</string>
     <string name="calendar_status_cleared_many">Cleared %1$d skipped dates</string>
     <string name="calendar_status_cleared_none">No skipped dates to clear</string>
+    <string name="manage_skips">Manage skips</string>
+    <string name="edit_skips_none">No skipped dates</string>
+    <string name="edit_skips_one">1 skipped date</string>
+    <string name="edit_skips_many">%1$d skipped dates</string>
+    <string name="calendar_summary_with_next">%1$s · Next ring: %2$s</string>
+    <string name="calendar_summary_no_next">%1$s · No upcoming ring</string>
     <string name="ring_in_days_minutes">%1$d d %2$d min</string>
     <string name="snooze_duration">Snooze length</string>
     <string name="snooze_max">Snooze limit</string>
