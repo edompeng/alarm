@@ -157,6 +157,7 @@ public class SettingsDialog extends AlarmDialog {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.dialog_settings);
+        applyDialogTitle(mActivity.getString(R.string.settings), findViewById(R.id.tv_settings_title));
 
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(mActivity);
 
@@ -302,8 +303,12 @@ public class SettingsDialog extends AlarmDialog {
         View.OnClickListener openUpdates = v -> AppUpdateActivity.open(mActivity);
         findViewById(R.id.btn_updates).setOnClickListener(openUpdates);
         TextView tvSettingsVersion = findViewById(R.id.tv_settings_version);
-        tvSettingsVersion.setText(AppVersionUtils.getFormattedVersion(mActivity));
+        String version = AppVersionUtils.getFormattedVersion(mActivity);
+        tvSettingsVersion.setText(version);
+        tvSettingsVersion.setContentDescription(mActivity.getString(R.string.settings_version_entry, version));
         tvSettingsVersion.setOnClickListener(openUpdates);
+        AccessibilityHelper.applyButtonRole(
+                tvSettingsVersion, mActivity.getString(R.string.action_open_updates));
 
         // Buttons
         findViewById(R.id.btn_cancel_settings).setOnClickListener(v -> dismiss());
