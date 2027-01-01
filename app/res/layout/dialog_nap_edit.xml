@@ -9,6 +9,7 @@
         android:id="@+id/tv_nap_edit_title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:accessibilityHeading="true"
         android:text="@string/nap_edit_title"
         android:textSize="18sp"
         android:textStyle="bold"

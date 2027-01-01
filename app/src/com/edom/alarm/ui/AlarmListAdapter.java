@@ -232,6 +232,7 @@ public class AlarmListAdapter extends BaseAdapter {
         if (convertView == null) {
             convertView = LayoutInflater.from(mContext).inflate(R.layout.item_alarm_card, parent, false);
             holder = new ViewHolder();
+            holder.summaryContainer = convertView.findViewById(R.id.alarm_summary_container);
             holder.tvTime = convertView.findViewById(R.id.tv_alarm_time);
             holder.tvLabel = convertView.findViewById(R.id.tv_alarm_label);
             holder.tvRepeat = convertView.findViewById(R.id.tv_alarm_repeat);
@@ -241,6 +242,10 @@ public class AlarmListAdapter extends BaseAdapter {
             holder.options = convertView.findViewById(R.id.btn_alarm_options);
             holder.tvCountdown = convertView.findViewById(R.id.tv_alarm_countdown);
             holder.swEnabled = convertView.findViewById(R.id.sw_alarm_enabled);
+            AccessibilityHelper.applyButtonRole(
+                    holder.summaryContainer,
+                    mContext.getString(R.string.action_edit_alarm),
+                    mContext.getString(R.string.action_open_alarm_options));
             convertView.setTag(holder);
         } else {
             holder = (ViewHolder) convertView.getTag();
@@ -319,6 +324,7 @@ public class AlarmListAdapter extends BaseAdapter {
         if (hasSkippedDates) {
             holder.tvVacation.setVisibility(View.VISIBLE);
             holder.tvVacation.setText(mContext.getString(R.string.vacation_badge_format, item.skippedDates.size()));
+            holder.tvVacation.setClickable(true);
             ViewGroup.MarginLayoutParams lp =
                     (ViewGroup.MarginLayoutParams) holder.tvVacation.getLayoutParams();
             lp.setMarginStart(canSkipNext
@@ -329,9 +335,13 @@ public class AlarmListAdapter extends BaseAdapter {
                     mVacationBadgeClickListener.onVacationBadgeClick(item);
                 }
             });
+            AccessibilityHelper.applyButtonRole(
+                    holder.tvVacation, mContext.getString(R.string.action_manage_vacation_skips));
         } else {
             holder.tvVacation.setVisibility(View.GONE);
             holder.tvVacation.setOnClickListener(null);
+            holder.tvVacation.setClickable(false);
+            AccessibilityHelper.clearAccessibilityDelegate(holder.tvVacation);
         }
 
         holder.layoutActions.setVisibility(canSkipNext || hasSkippedDates ? View.VISIBLE : View.GONE);
@@ -348,13 +358,13 @@ public class AlarmListAdapter extends BaseAdapter {
             }
         });
 
-        convertView.setOnClickListener(v -> {
+        holder.summaryContainer.setOnClickListener(v -> {
             if (mClickListener != null) {
                 mClickListener.onClick(item);
             }
         });
 
-        convertView.setOnLongClickListener(v -> {
+        holder.summaryContainer.setOnLongClickListener(v -> {
             if (mClickListener != null) {
                 mClickListener.onLongClick(item);
                 return true;
@@ -426,6 +436,7 @@ public class AlarmListAdapter extends BaseAdapter {
     }
 
     private static class ViewHolder {
+        View summaryContainer;
         TextView tvTime;
         TextView tvLabel;
         TextView tvRepeat;

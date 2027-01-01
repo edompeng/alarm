@@ -42,6 +42,8 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Main dashboard for Android Smart Alarm.
@@ -54,6 +56,7 @@ public class MainActivity extends Activity {
     private static final String TAG = "SmartAlarm:MainActivity";
     private static final int REQUEST_CODE_EXPORT_BACKUP = 2002;
     private static final int REQUEST_CODE_IMPORT_BACKUP = 2003;
+    private static final ExecutorService BACKUP_IO_EXECUTOR = Executors.newSingleThreadExecutor();
     private ListView mAlarmListView;
     private TextView mTvEmpty;
     private TextView mAlarmsTitle;
@@ -179,6 +182,7 @@ public class MainActivity extends Activity {
         View versionEntry = findViewById(R.id.app_version_entry);
         versionEntry.setContentDescription(getString(R.string.updates_entry, getString(R.string.app_name), version));
         versionEntry.setOnClickListener(v -> AppUpdateActivity.open(this));
+        AccessibilityHelper.applyButtonRole(versionEntry, getString(R.string.action_open_updates));
 
         findViewById(R.id.btn_settings).setOnClickListener(v -> openSettings(null));
 
@@ -576,69 +580,149 @@ public class MainActivity extends Activity {
     }
 
     private void handleExportBackupResult(Uri destinationUri) {
-        try {
-            String json = AlarmBackupStorage.exportJson(this, mAlarmStore);
-            AlarmBackupStorage.writeUtf8(this, destinationUri, json);
-            Toast.makeText(this, R.string.backup_export_success, Toast.LENGTH_SHORT).show();
-        } catch (Exception failed) {
-            Toast.makeText(this, R.string.backup_export_failed, Toast.LENGTH_LONG).show();
-        }
+        Context appContext = getApplicationContext();
+        BACKUP_IO_EXECUTOR.execute(() -> {
+            boolean success;
+            try {
+                String json = AlarmBackupStorage.exportJson(appContext, mAlarmStore);
+                AlarmBackupStorage.writeUtf8(appContext, destinationUri, json);
+                success = true;
+            } catch (Exception failed) {
+                success = false;
+            }
+            boolean exported = success;
+            mCountdownHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                Toast.makeText(
+                        this,
+                        exported ? R.string.backup_export_success : R.string.backup_export_failed,
+                        exported ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+            });
+        });
     }
 
     private void handleImportBackupResult(Uri sourceUri) {
-        BackupDocument document;
-        try {
-            document = AlarmBackupStorage.readAndValidate(this, sourceUri);
-        } catch (BackupFormatException invalid) {
-            int messageRes = invalid.reason == BackupFormatException.Reason.UNSUPPORTED_VERSION
-                    ? R.string.backup_import_unsupported_version
-                    : R.string.backup_import_invalid_json;
-            showImportError(messageRes);
-            return;
-        } catch (Exception failed) {
-            showImportError(R.string.backup_import_read_failed);
-            return;
-        }
-        promptImportMode(document);
+        Context appContext = getApplicationContext();
+        BACKUP_IO_EXECUTOR.execute(() -> {
+            BackupDocument document;
+            List<StoredAlarm> existingSnapshot;
+            int errorMessageRes = 0;
+            try {
+                document = AlarmBackupStorage.readAndValidate(appContext, sourceUri);
+                existingSnapshot = mAlarmStore.loadAll();
+            } catch (BackupFormatException invalid) {
+                document = null;
+                existingSnapshot = Collections.emptyList();
+                if (invalid.reason == BackupFormatException.Reason.UNSUPPORTED_VERSION) {
+                    errorMessageRes = R.string.backup_import_unsupported_version;
+                } else if (invalid.reason == BackupFormatException.Reason.PAYLOAD_TOO_LARGE) {
+                    errorMessageRes = R.string.backup_import_too_large;
+                } else {
+                    errorMessageRes = R.string.backup_import_invalid_json;
+                }
+            } catch (Exception failed) {
+                document = null;
+                existingSnapshot = Collections.emptyList();
+                errorMessageRes = R.string.backup_import_read_failed;
+            }
+            final BackupDocument parsedDocument = document;
+            final List<StoredAlarm> snapshot = existingSnapshot;
+            final int errorRes = errorMessageRes;
+            mCountdownHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (parsedDocument == null) {
+                    showImportError(errorRes);
+                    return;
+                }
+                if (!snapshot.isEmpty()) {
+                    promptImportMode(parsedDocument, snapshot, false);
+                } else {
+                    applyBackupImport(parsedDocument, ImportMode.REPLACE, snapshot);
+                }
+            });
+        });
     }
 
-    private void promptImportMode(BackupDocument document) {
+    private void promptImportMode(
+            BackupDocument document,
+            List<StoredAlarm> expectedExisting,
+            boolean concurrentChangeDetected) {
+        int messageRes = concurrentChangeDetected
+                ? R.string.backup_import_conflict_message
+                : R.string.backup_import_mode_message;
         new AlertDialog.Builder(this)
                 .setTitle(R.string.backup_import_mode_title)
-                .setMessage(getString(R.string.backup_import_mode_message, document.alarms.size()))
+                .setMessage(getString(messageRes, document.alarms.size()))
                 .setPositiveButton(R.string.backup_import_merge,
-                        (dialog, which) -> applyBackupImport(document, ImportMode.MERGE))
+                        (dialog, which) -> applyBackupImport(document, ImportMode.MERGE, expectedExisting))
                 .setNegativeButton(R.string.backup_import_replace,
-                        (dialog, which) -> applyBackupImport(document, ImportMode.REPLACE))
+                        (dialog, which) -> applyBackupImport(document, ImportMode.REPLACE, expectedExisting))
                 .setNeutralButton(R.string.cancel, null)
                 .show();
     }
 
-    private void applyBackupImport(BackupDocument document, ImportMode mode) {
-        try {
-            AlarmBackupStorage.ImportResult result = AlarmBackupStorage.applyImport(
-                    this, mAlarmStore, mApplication.registrationGateway(), document, mode);
-            ReconcileReport report = mApplication.reconciler()
-                    .reconcile(ReconcileReason.BACKUP_RESTORED);
-            mApplication.ringtoneUriPermissionManager()
-                    .pruneUnreferencedPermissions(mAlarmStore.loadAll());
-            if (result.holidayUrlChanged) {
-                HolidaySyncManager.checkAndSyncAuto(this, mHolidayRulesListener);
-            }
-            Toast.makeText(this,
-                    getString(R.string.backup_import_success, result.importedAlarmCount),
-                    Toast.LENGTH_LONG).show();
-            if (result.languageChanged) {
-                recreate();
+    private void applyBackupImport(
+            BackupDocument document, ImportMode mode, List<StoredAlarm> expectedExisting) {
+        Context appContext = getApplicationContext();
+        BACKUP_IO_EXECUTOR.execute(() -> {
+            AlarmBackupStorage.ImportResult importResult;
+            ReconcileReport reconcileReport = null;
+            try {
+                importResult = AlarmBackupStorage.applyImport(
+                        appContext,
+                        mAlarmStore,
+                        mApplication.registrationGateway(),
+                        document,
+                        mode,
+                        expectedExisting);
+                if (!importResult.conflictDetected) {
+                    reconcileReport = mApplication.reconciler()
+                            .reconcile(ReconcileReason.BACKUP_RESTORED);
+                    mApplication.ringtoneUriPermissionManager()
+                            .pruneUnreferencedPermissions(mAlarmStore.loadAll());
+                }
+            } catch (RuntimeException failed) {
+                mCountdownHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        showImportError(R.string.backup_import_read_failed);
+                    }
+                });
                 return;
             }
-            loadNapPresets();
-            updateNapButtons();
-            List<StoredAlarm> alarms = loadAlarms();
-            mProtectionPresenter.present(report, alarms);
-        } catch (RuntimeException failed) {
-            showImportError(R.string.backup_import_read_failed);
-        }
+            final AlarmBackupStorage.ImportResult result = importResult;
+            final ReconcileReport report = reconcileReport;
+            mCountdownHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (result.conflictDetected) {
+                    loadAlarms();
+                    promptImportMode(document, result.latestExistingAlarms, true);
+                    return;
+                }
+                if (result.holidayUrlChanged) {
+                    HolidaySyncManager.checkAndSyncAuto(this, mHolidayRulesListener);
+                }
+                String message = getString(R.string.backup_import_success, result.importedAlarmCount);
+                if (result.ringtoneFallbackCount > 0) {
+                    message = message + "\n" + getString(
+                            R.string.backup_import_ringtone_fallback, result.ringtoneFallbackCount);
+                }
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                if (result.languageChanged) {
+                    recreate();
+                    return;
+                }
+                loadNapPresets();
+                updateNapButtons();
+                List<StoredAlarm> alarms = loadAlarms();
+                mProtectionPresenter.present(report, alarms);
+            });
+        });
     }
 
     private void showImportError(int messageRes) {

@@ -17,6 +17,29 @@ class AndroidResourceTest(unittest.TestCase):
 
         self.assertEqual(messages("values"), messages("values-zh-rCN"))
 
+    def test_ringing_swipe_strings_describe_tap_and_a11y_actions(self):
+        locale_rules = {
+            "values": ("tap", "swipe"),
+            "values-zh-rCN": ("点按", "滑动"),
+        }
+        for folder, (tap_token, swipe_token) in locale_rules.items():
+            strings = {
+                node.attrib["name"]: node.text or ""
+                for node in ET.parse(RES / folder / "strings.xml").findall("string")
+            }
+            for hint_key in ("ring_swipe_hint_both", "ring_swipe_hint_dismiss_only"):
+                self.assertIn(
+                    tap_token,
+                    strings[hint_key].lower(),
+                    f"{folder}: {hint_key} should mention tap operability",
+                )
+            for a11y_key in ("ring_swipe_a11y_both", "ring_swipe_a11y_dismiss_only"):
+                self.assertNotIn(
+                    swipe_token,
+                    strings[a11y_key].lower(),
+                    f"{folder}: {a11y_key} must not instruct TalkBack users to swipe",
+                )
+
     def test_night_palette_is_complete(self):
         def colors(folder):
             return {node.attrib["name"] for node in ET.parse(RES / folder / "colors.xml").findall("color")}
@@ -513,6 +536,101 @@ class AndroidResourceTest(unittest.TestCase):
             self.assertIn(("sharedpref", "smart_alarm_prefs.xml"), sec_includes)
             self.assertIn(("sharedpref", "app_updates.xml"), sec_excludes)
             self.assertIn(("root", "cache"), sec_excludes)
+
+    def test_custom_dialog_titles_are_headings(self):
+        dialog_titles = {
+            "dialog_alarm_edit.xml": "tv_dialog_title",
+            "dialog_nap_edit.xml": "tv_nap_edit_title",
+            "dialog_settings.xml": "tv_settings_title",
+            "dialog_vacation_calendar.xml": "tv_month_title",
+        }
+        for filename, title_id in dialog_titles.items():
+            root = ET.parse(RES / "layout" / filename).getroot()
+            matches = [
+                elem for elem in root.iter("TextView")
+                if elem.attrib.get(f"{ANDROID_NS}id") in (f"@+id/{title_id}", f"@id/{title_id}")
+            ]
+            self.assertEqual(len(matches), 1, f"{filename}: expected single title TextView '{title_id}'")
+            title_elem = matches[0]
+            has_heading = (
+                title_elem.attrib.get(f"{ANDROID_NS}accessibilityHeading") == "true"
+                or title_elem.attrib.get("style") == "@style/SectionHeading"
+            )
+            self.assertTrue(has_heading, f"{filename}: '{title_id}' must be marked as an accessibility heading")
+
+    def test_alarm_card_focus_hierarchy_is_flat(self):
+        card_root = ET.parse(RES / "layout" / "item_alarm_card.xml").getroot()
+        self.assertNotEqual(card_root.attrib.get(f"{ANDROID_NS}focusable"), "true")
+        self.assertNotEqual(card_root.attrib.get(f"{ANDROID_NS}clickable"), "true")
+
+        interactive_tags = {"Button", "ImageButton", "Switch", "CheckBox", "ToggleButton"}
+
+        def is_interactive(elem):
+            return (
+                elem.tag in interactive_tags
+                or elem.attrib.get(f"{ANDROID_NS}focusable") == "true"
+                or elem.attrib.get(f"{ANDROID_NS}clickable") == "true"
+            )
+
+        def assert_no_nested_interactive(elem, ancestor_interactive=False):
+            current_interactive = is_interactive(elem)
+            if ancestor_interactive and current_interactive:
+                elem_id = elem.attrib.get(f"{ANDROID_NS}id", elem.tag)
+                self.fail(f"item_alarm_card.xml nests interactive view '{elem_id}' inside another interactive container")
+            for child in elem:
+                assert_no_nested_interactive(child, ancestor_interactive or current_interactive)
+
+        assert_no_nested_interactive(card_root)
+
+        summary_nodes = [
+            elem for elem in card_root.iter("LinearLayout")
+            if elem.attrib.get(f"{ANDROID_NS}id") == "@+id/alarm_summary_container"
+        ]
+        self.assertEqual(len(summary_nodes), 1, "item_alarm_card.xml must define alarm_summary_container")
+        summary = summary_nodes[0]
+        self.assertEqual(summary.attrib.get(f"{ANDROID_NS}clickable"), "true")
+        self.assertEqual(summary.attrib.get(f"{ANDROID_NS}focusable"), "true")
+        summary_child_ids = {
+            child.attrib.get(f"{ANDROID_NS}id")
+            for child in summary.iter()
+            if child.attrib.get(f"{ANDROID_NS}id")
+        }
+        for expected_id in (
+            "@+id/tv_alarm_time",
+            "@+id/tv_alarm_label",
+            "@+id/tv_alarm_repeat",
+            "@+id/tv_alarm_countdown",
+        ):
+            self.assertIn(expected_id, summary_child_ids)
+
+    def test_weekday_toggle_has_non_color_state_cues(self):
+        checked_root = ET.parse(RES / "drawable" / "bg_weekday_checked.xml").getroot()
+        self.assertEqual(checked_root.tag, "layer-list")
+        self.assertGreaterEqual(len(checked_root.findall("item")), 2, "checked weekday drawable needs layered cue")
+        self.assertTrue(
+            len(list(checked_root.iter("stroke"))) > 0,
+            "checked weekday drawable should include a border stroke",
+        )
+
+        unchecked_root = ET.parse(RES / "drawable" / "bg_weekday_unchecked.xml").getroot()
+        self.assertTrue(
+            len(list(unchecked_root.iter("stroke"))) > 0,
+            "unchecked weekday drawable should include a border stroke",
+        )
+
+        selector_root = ET.parse(RES / "drawable" / "bg_weekday.xml").getroot()
+        drawables = {
+            elem.attrib.get(f"{ANDROID_NS}drawable")
+            for elem in selector_root.iter("item")
+            if elem.attrib.get(f"{ANDROID_NS}drawable")
+        }
+        self.assertIn("@drawable/bg_weekday_checked", drawables)
+        self.assertIn("@drawable/bg_weekday_unchecked", drawables)
+        selector_strokes = {
+            (s.attrib.get(f"{ANDROID_NS}width"), s.attrib.get(f"{ANDROID_NS}color"))
+            for s in selector_root.iter("stroke")
+        }
+        self.assertIn(("2dp", "@color/focus_ring"), selector_strokes)
 
     def test_no_unused_strings_or_layout_ids(self):
         repo_root = APP.parent
