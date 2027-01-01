@@ -7,6 +7,7 @@ import android.os.Looper;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.InputStream;
@@ -166,9 +167,10 @@ public class HolidaySyncManager {
                 });
             } catch (Exception e) {
                 COORDINATOR.recordSyncFailure(storage, syncContext.capturedGeneration);
+                android.util.Log.w("SmartAlarm:Calendar", SyncError.formatLogSummary(e));
 
                 if (callback != null) {
-                    final String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    final String msg = formatSyncError(context, e);
                     MAIN_HANDLER.post(() -> callback.onError(msg));
                 }
             }
@@ -364,7 +366,7 @@ public class HolidaySyncManager {
 
     private static SyncResult executeFetchAndParse(String urlString) throws Exception {
         if (!HolidayRules.validSubscription(urlString)) {
-            throw new IllegalArgumentException("Expected an HTTPS calendar URL");
+            throw new SyncError.SyncException(SyncError.URL, "Expected an HTTPS calendar URL");
         }
         URL url = new URL(urlString);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -377,15 +379,15 @@ public class HolidaySyncManager {
         try {
             int responseCode = conn.getResponseCode();
             if (responseCode != HttpURLConnection.HTTP_OK) {
-                throw new java.io.IOException("HTTP " + responseCode);
+                throw new SyncError.SyncException(SyncError.HTTP, responseCode, "HTTP " + responseCode);
             }
             if (!"https".equalsIgnoreCase(conn.getURL().getProtocol())) {
-                throw new java.io.IOException("Insecure holiday redirect");
+                throw new SyncError.SyncException(SyncError.REDIRECT, "Insecure holiday redirect");
             }
             try (InputStream stream = conn.getInputStream()) {
                 SyncResult result = parsePayload(HolidayRules.readPayload(stream));
                 if (DEFAULT_SYNC_URL.equals(urlString) && !result.complete) {
-                    throw new IllegalArgumentException("Incomplete calendar snapshot");
+                    throw new SyncError.SyncException(SyncError.PAYLOAD, "Incomplete calendar snapshot");
                 }
                 return result;
             }
@@ -396,45 +398,53 @@ public class HolidaySyncManager {
 
     private static SyncResult parsePayload(String body) throws Exception {
         if (body.isEmpty()) {
-            throw new RuntimeException("Empty response received from server");
+            throw new SyncError.SyncException(SyncError.PAYLOAD, "Empty response received from server");
         }
 
         SyncResult result = new SyncResult();
 
-        if (body.startsWith("[")) {
-            // Multi-year array: parse all years
-            JSONArray arr = new JSONArray(body);
-            if (arr.length() == 0) throw new RuntimeException("Empty holiday JSON array");
-            for (int i = 0; i < arr.length(); i++) {
-                parseYearObject(arr.getJSONObject(i), result);
-            }
-        } else if (body.startsWith("{")) {
-            JSONObject obj = new JSONObject(body);
-            result.complete = Boolean.TRUE.equals(obj.opt("complete"));
-            if (obj.has("years")) {
-                JSONArray yearsArr = obj.getJSONArray("years");
-                for (int i = 0; i < yearsArr.length(); i++) {
-                    parseYearObject(yearsArr.getJSONObject(i), result);
+        try {
+            if (body.startsWith("[")) {
+                // Multi-year array: parse all years
+                JSONArray arr = new JSONArray(body);
+                if (arr.length() == 0) {
+                    throw new SyncError.SyncException(SyncError.PAYLOAD, "Empty holiday JSON array");
                 }
-            } else if (obj.has("rules")) {
-                // Baseline schema
-                parseBaselineObject(obj, result);
+                for (int i = 0; i < arr.length(); i++) {
+                    parseYearObject(arr.getJSONObject(i), result);
+                }
+            } else if (body.startsWith("{")) {
+                JSONObject obj = new JSONObject(body);
+                result.complete = Boolean.TRUE.equals(obj.opt("complete"));
+                if (obj.has("years")) {
+                    JSONArray yearsArr = obj.getJSONArray("years");
+                    for (int i = 0; i < yearsArr.length(); i++) {
+                        parseYearObject(yearsArr.getJSONObject(i), result);
+                    }
+                } else if (obj.has("rules")) {
+                    // Baseline schema
+                    parseBaselineObject(obj, result);
+                } else {
+                    // Standard single year object conforming to HolidaySyncModel
+                    parseYearObject(obj, result);
+                }
             } else {
-                // Standard single year object conforming to HolidaySyncModel
-                parseYearObject(obj, result);
+                throw new SyncError.SyncException(SyncError.PAYLOAD, "Invalid JSON format");
             }
-        } else {
-            throw new RuntimeException("Invalid JSON format");
+        } catch (JSONException e) {
+            throw new SyncError.SyncException(SyncError.PAYLOAD, "Invalid holiday JSON", e);
         }
 
         if (result.holidays.isEmpty() && result.workdays.isEmpty()) {
-            throw new IllegalArgumentException("No holiday rules found");
+            throw new SyncError.SyncException(SyncError.PAYLOAD, "No holiday rules found");
         }
         // Validate intersection
         Set<String> overlap = new HashSet<>(result.holidays);
         overlap.retainAll(result.workdays);
         if (!overlap.isEmpty()) {
-            throw new RuntimeException("Validation error: Dates overlap between holidays and workdays: " + overlap);
+            throw new SyncError.SyncException(
+                    SyncError.PAYLOAD,
+                    "Validation error: Dates overlap between holidays and workdays: " + overlap);
         }
 
         return result;
@@ -443,16 +453,16 @@ public class HolidaySyncManager {
     private static void parseYearObject(JSONObject obj, SyncResult result) throws Exception {
         int y = obj.getInt("year");
         if (y < 2020 || y > 2099) {
-            throw new RuntimeException("Invalid year in holiday config: " + y);
+            throw new SyncError.SyncException(SyncError.PAYLOAD, "Invalid year in holiday config: " + y);
         }
         if (!result.years.add(String.valueOf(y))) {
-            throw new IllegalArgumentException("Duplicate year in holiday config");
+            throw new SyncError.SyncException(SyncError.PAYLOAD, "Duplicate year in holiday config");
         }
         result.year = Math.max(result.year, y);
         JSONArray hArr = obj.getJSONArray("holidays");
         JSONArray wArr = obj.getJSONArray("workdays");
         if (hArr.length() + wArr.length() == 0) {
-            throw new IllegalArgumentException("Empty holiday year");
+            throw new SyncError.SyncException(SyncError.PAYLOAD, "Empty holiday year");
         }
         for (int i = 0; i < hArr.length(); i++) {
             String d = hArr.getString(i);
@@ -473,9 +483,14 @@ public class HolidaySyncManager {
             JSONObject r = rules.getJSONObject(i);
             String d = r.getString("date");
             int type = r.getInt("type");
-            int y = Integer.parseInt(d.substring(0, 4));
+            int y;
+            try {
+                y = Integer.parseInt(d.substring(0, 4));
+            } catch (IndexOutOfBoundsException | NumberFormatException e) {
+                throw new SyncError.SyncException(SyncError.PAYLOAD, "Invalid baseline date: " + d, e);
+            }
             if (y < 2020 || y > 2099 || (type != 2 && type != 3)) {
-                throw new IllegalArgumentException("Invalid baseline year or rule type");
+                throw new SyncError.SyncException(SyncError.PAYLOAD, "Invalid baseline year or rule type");
             }
             result.years.add(String.valueOf(y));
             result.year = Math.max(result.year, y);
@@ -490,16 +505,43 @@ public class HolidaySyncManager {
 
     private static void validateDateFormat(String dateStr, int expectedYear) throws Exception {
         if (!dateStr.matches("^\\d{4}-\\d{2}-\\d{2}$")) {
-            throw new RuntimeException("Invalid date format: " + dateStr + " (expected YYYY-MM-DD)");
+            throw new SyncError.SyncException(
+                    SyncError.PAYLOAD,
+                    "Invalid date format: " + dateStr + " (expected YYYY-MM-DD)");
         }
         if (!dateStr.startsWith(String.valueOf(expectedYear))) {
-            throw new RuntimeException("Date " + dateStr + " does not match specified year " + expectedYear);
+            throw new SyncError.SyncException(
+                    SyncError.PAYLOAD,
+                    "Date " + dateStr + " does not match specified year " + expectedYear);
         }
         try {
             // Reject impossible calendar dates such as 2026-02-30 or 2026-13-01.
             LocalDate.parse(dateStr);
         } catch (DateTimeParseException exception) {
-            throw new RuntimeException("Invalid calendar date: " + dateStr);
+            throw new SyncError.SyncException(
+                    SyncError.PAYLOAD, "Invalid calendar date: " + dateStr, exception);
+        }
+    }
+
+    static String formatSyncError(Context context, Throwable error) {
+        SyncError kind = SyncError.classify(error);
+        int httpStatus = SyncError.httpStatus(error);
+        switch (kind) {
+            case URL:
+                return context.getString(R.string.sync_error_url);
+            case HTTP:
+                return httpStatus > 0
+                        ? context.getString(R.string.sync_error_http_code, httpStatus)
+                        : context.getString(R.string.sync_error_http);
+            case REDIRECT:
+                return context.getString(R.string.sync_error_redirect);
+            case PAYLOAD:
+                return context.getString(R.string.sync_error_payload);
+            case STORAGE:
+                return context.getString(R.string.sync_error_storage);
+            case NETWORK:
+            default:
+                return context.getString(R.string.sync_error_network);
         }
     }
 

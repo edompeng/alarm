@@ -91,6 +91,7 @@ public final class AlarmBackupCodec {
         public final int advanceNotificationMinutes;
         public final int snoozeIntervalMinutes;
         public final int snoozeMaxCount;
+        public final int ringTimeoutMinutes;
         public final boolean powerButtonDismissEnabled;
         public final String volumeKeyAction;
         public final boolean mathChallengeEnabled;
@@ -117,6 +118,33 @@ public final class AlarmBackupCodec {
                     advanceNotificationMinutes,
                     snoozeIntervalMinutes,
                     snoozeMaxCount,
+                    RingTimeoutPolicy.DEFAULT_MINUTES,
+                    powerButtonDismissEnabled,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    Collections.emptySet(),
+                    Collections.emptySet());
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                int ringTimeoutMinutes,
+                boolean powerButtonDismissEnabled,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    ringTimeoutMinutes,
                     powerButtonDismissEnabled,
                     RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
                     MathChallenge.DEFAULT_ENABLED,
@@ -146,6 +174,38 @@ public final class AlarmBackupCodec {
                     advanceNotificationMinutes,
                     snoozeIntervalMinutes,
                     snoozeMaxCount,
+                    RingTimeoutPolicy.DEFAULT_MINUTES,
+                    powerButtonDismissEnabled,
+                    RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                    MathChallenge.DEFAULT_ENABLED,
+                    MathChallenge.DEFAULT_DIFFICULTY,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                int ringTimeoutMinutes,
+                boolean powerButtonDismissEnabled,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    ringTimeoutMinutes,
                     powerButtonDismissEnabled,
                     RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
                     MathChallenge.DEFAULT_ENABLED,
@@ -176,6 +236,7 @@ public final class AlarmBackupCodec {
                     advanceNotificationMinutes,
                     snoozeIntervalMinutes,
                     snoozeMaxCount,
+                    RingTimeoutPolicy.DEFAULT_MINUTES,
                     powerButtonDismissEnabled,
                     volumeKeyAction,
                     mathChallengeEnabled,
@@ -202,11 +263,46 @@ public final class AlarmBackupCodec {
                 List<NapPreset> quickNapPresets,
                 Set<String> cachedHolidayDates,
                 Set<String> cachedWorkdayDates) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    RingTimeoutPolicy.DEFAULT_MINUTES,
+                    powerButtonDismissEnabled,
+                    volumeKeyAction,
+                    mathChallengeEnabled,
+                    mathChallengeDifficulty,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                int ringTimeoutMinutes,
+                boolean powerButtonDismissEnabled,
+                String volumeKeyAction,
+                boolean mathChallengeEnabled,
+                int mathChallengeDifficulty,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates) {
             this.language = validateLanguage(language);
             this.advanceNotificationEnabled = advanceNotificationEnabled;
             this.advanceNotificationMinutes = validateAdvanceMinutes(advanceNotificationMinutes);
             this.snoozeIntervalMinutes = validateSnoozeMinutes(snoozeIntervalMinutes);
             this.snoozeMaxCount = validateSnoozeLimit(snoozeMaxCount);
+            this.ringTimeoutMinutes = validateRingTimeoutMinutes(ringTimeoutMinutes);
             this.powerButtonDismissEnabled = powerButtonDismissEnabled;
             this.volumeKeyAction =
                     RingingKeyPolicy.VolumeAction.fromPreference(volumeKeyAction).toPreference();
@@ -325,6 +421,13 @@ public final class AlarmBackupCodec {
                 ? alarm.intervalDays : 0;
         String anchorDate = alarm.repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL
                 ? alarm.anchorDate : "";
+        Integer snoozeInterval = alarm.snoozeIntervalMinutes != null
+                && alarm.snoozeIntervalMinutes >= 1
+                && alarm.snoozeIntervalMinutes <= 60
+                ? alarm.snoozeIntervalMinutes : null;
+        Integer snoozeLimit = alarm.snoozeMaxCount != null
+                && alarm.snoozeMaxCount >= -1
+                ? alarm.snoozeMaxCount : null;
         return new StoredAlarm(
                 alarm.id,
                 alarm.hour,
@@ -348,6 +451,7 @@ public final class AlarmBackupCodec {
                 intervalDays,
                 anchorDate)
                 .withSnoozeCount(0)
+                .withSnoozeOverrides(snoozeInterval, snoozeLimit)
                 .withAudioHaptics(
                         alarm.crescendoSeconds,
                         alarm.targetVolumePercent,
@@ -421,6 +525,8 @@ public final class AlarmBackupCodec {
                 && Objects.equals(a.skippedDates, b.skippedDates)
                 && Objects.equals(a.targetDate, b.targetDate)
                 && Objects.equals(a.anchorDate, b.anchorDate)
+                && Objects.equals(a.snoozeIntervalMinutes, b.snoozeIntervalMinutes)
+                && Objects.equals(a.snoozeMaxCount, b.snoozeMaxCount)
                 && Objects.equals(a.occurrenceId, b.occurrenceId)
                 && Objects.equals(a.lastClaimedOccurrenceId, b.lastClaimedOccurrenceId);
     }
@@ -534,6 +640,7 @@ public final class AlarmBackupCodec {
                 alarm.intervalDays,
                 alarm.anchorDate)
                 .withSnoozeCount(0)
+                .withSnoozeOverrides(alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount)
                 .withAudioHaptics(
                         alarm.crescendoSeconds,
                         alarm.targetVolumePercent,
@@ -565,6 +672,7 @@ public final class AlarmBackupCodec {
                 alarm.intervalDays,
                 alarm.anchorDate)
                 .withSnoozeCount(alarm.snoozeCount)
+                .withSnoozeOverrides(alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount)
                 .withAudioHaptics(
                         alarm.crescendoSeconds,
                         alarm.targetVolumePercent,
@@ -591,7 +699,9 @@ public final class AlarmBackupCodec {
                     && Objects.equals(alarm.ringtoneUri, candidate.ringtoneUri)
                     && Objects.equals(alarm.skippedDates, candidate.skippedDates)
                     && Objects.equals(alarm.targetDate, candidate.targetDate)
-                    && Objects.equals(alarm.anchorDate, candidate.anchorDate)) {
+                    && Objects.equals(alarm.anchorDate, candidate.anchorDate)
+                    && Objects.equals(alarm.snoozeIntervalMinutes, candidate.snoozeIntervalMinutes)
+                    && Objects.equals(alarm.snoozeMaxCount, candidate.snoozeMaxCount)) {
                 return true;
             }
         }
@@ -615,6 +725,7 @@ public final class AlarmBackupCodec {
         appendField(out, 4, "advanceNotificationMinutes", s.advanceNotificationMinutes, true);
         appendField(out, 4, "snoozeIntervalMinutes", s.snoozeIntervalMinutes, true);
         appendField(out, 4, "snoozeMaxCount", s.snoozeMaxCount, true);
+        appendField(out, 4, "ringTimeoutMinutes", s.ringTimeoutMinutes, true);
         appendBoolField(out, 4, "powerButtonDismissEnabled", s.powerButtonDismissEnabled, true);
         appendStringField(out, 4, "volumeKeyAction", s.volumeKeyAction, true);
         appendBoolField(out, 4, "mathChallengeEnabled", s.mathChallengeEnabled, true);
@@ -672,7 +783,11 @@ public final class AlarmBackupCodec {
                 out.append("],\n");
                 appendStringField(out, 6, "targetDate", alarm.targetDate, true);
                 appendField(out, 6, "intervalDays", alarm.intervalDays, true);
-                appendStringField(out, 6, "anchorDate", alarm.anchorDate, false);
+                appendStringField(out, 6, "anchorDate", alarm.anchorDate, true);
+                appendNullableIntField(
+                        out, 6, "snoozeIntervalMinutes", alarm.snoozeIntervalMinutes, true);
+                appendNullableIntField(
+                        out, 6, "snoozeMaxCount", alarm.snoozeMaxCount, false);
                 out.append("    }");
                 if (i + 1 < document.alarms.size()) {
                     out.append(',');
@@ -762,6 +877,17 @@ public final class AlarmBackupCodec {
             int snoozeLimit = map.containsKey("snoozeMaxCount")
                     ? requireInt(map.get("snoozeMaxCount"), "settings.snoozeMaxCount")
                     : SnoozePolicy.DEFAULT_LIMIT;
+            int ringTimeoutMinutes;
+            if (map.containsKey("ringTimeoutMinutes")) {
+                ringTimeoutMinutes = requireInt(
+                        map.get("ringTimeoutMinutes"), "settings.ringTimeoutMinutes");
+            } else if (map.containsKey(RingTimeoutPolicy.KEY_MINUTES)) {
+                ringTimeoutMinutes = requireInt(
+                        map.get(RingTimeoutPolicy.KEY_MINUTES),
+                        "settings." + RingTimeoutPolicy.KEY_MINUTES);
+            } else {
+                ringTimeoutMinutes = RingTimeoutPolicy.DEFAULT_MINUTES;
+            }
             boolean powerDismiss = map.containsKey("powerButtonDismissEnabled")
                     ? requireBoolean(map.get("powerButtonDismissEnabled"),
                             "settings.powerButtonDismissEnabled")
@@ -812,6 +938,7 @@ public final class AlarmBackupCodec {
                     advMinutes,
                     snoozeMinutes,
                     snoozeLimit,
+                    ringTimeoutMinutes,
                     powerDismiss,
                     volumeKeyAction,
                     mathChallengeEnabled,
@@ -932,6 +1059,9 @@ public final class AlarmBackupCodec {
             String effectiveAnchorDate = repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL
                     ? anchorDate : "";
 
+            Integer snoozeIntervalMinutes = decodeOptionalSnoozeMinutes(map, prefix);
+            Integer snoozeMaxCount = decodeOptionalSnoozeLimit(map, prefix);
+
             // Always strip transient delivery fields regardless of whether they appeared in JSON.
             return new StoredAlarm(
                     id,
@@ -956,6 +1086,7 @@ public final class AlarmBackupCodec {
                     effectiveIntervalDays,
                     effectiveAnchorDate)
                     .withSnoozeCount(0)
+                    .withSnoozeOverrides(snoozeIntervalMinutes, snoozeMaxCount)
                     .withAudioHaptics(
                             crescendoSeconds,
                             targetVolumePercent,
@@ -1026,6 +1157,56 @@ public final class AlarmBackupCodec {
             return limit;
         }
         throw new IllegalArgumentException("Invalid snoozeMaxCount: " + limit);
+    }
+
+    private static int validateRingTimeoutMinutes(int minutes) {
+        if (minutes >= RingTimeoutPolicy.MIN_MINUTES
+                && minutes <= RingTimeoutPolicy.MAX_MINUTES) {
+            return minutes;
+        }
+        throw new IllegalArgumentException("Invalid ringTimeoutMinutes: " + minutes);
+    }
+
+    private static Integer decodeOptionalSnoozeMinutes(Map<String, Object> map, String prefix)
+            throws BackupFormatException {
+        if (map.containsKey("snoozeIntervalMinutes")) {
+            Object raw = map.get("snoozeIntervalMinutes");
+            if (raw == null) {
+                return null;
+            }
+            return Integer.valueOf(validateSnoozeMinutes(
+                    requireInt(raw, prefix + ".snoozeIntervalMinutes")));
+        }
+        if (map.containsKey(SnoozePolicy.KEY_MINUTES)) {
+            Object raw = map.get(SnoozePolicy.KEY_MINUTES);
+            if (raw == null) {
+                return null;
+            }
+            return Integer.valueOf(validateSnoozeMinutes(
+                    requireInt(raw, prefix + "." + SnoozePolicy.KEY_MINUTES)));
+        }
+        return null;
+    }
+
+    private static Integer decodeOptionalSnoozeLimit(Map<String, Object> map, String prefix)
+            throws BackupFormatException {
+        if (map.containsKey("snoozeMaxCount")) {
+            Object raw = map.get("snoozeMaxCount");
+            if (raw == null) {
+                return null;
+            }
+            return Integer.valueOf(validateSnoozeLimit(
+                    requireInt(raw, prefix + ".snoozeMaxCount")));
+        }
+        if (map.containsKey(SnoozePolicy.KEY_LIMIT)) {
+            Object raw = map.get(SnoozePolicy.KEY_LIMIT);
+            if (raw == null) {
+                return null;
+            }
+            return Integer.valueOf(validateSnoozeLimit(
+                    requireInt(raw, prefix + "." + SnoozePolicy.KEY_LIMIT)));
+        }
+        return null;
     }
 
     private static String validateHolidayUrl(String value) {
@@ -1156,6 +1337,20 @@ public final class AlarmBackupCodec {
         appendIndent(out, indent);
         appendJsonString(out, key);
         out.append(": ").append(value);
+        if (comma) out.append(',');
+        out.append('\n');
+    }
+
+    private static void appendNullableIntField(
+            StringBuilder out, int indent, String key, Integer value, boolean comma) {
+        appendIndent(out, indent);
+        appendJsonString(out, key);
+        out.append(": ");
+        if (value == null) {
+            out.append("null");
+        } else {
+            out.append(value.intValue());
+        }
         if (comma) out.append(',');
         out.append('\n');
     }

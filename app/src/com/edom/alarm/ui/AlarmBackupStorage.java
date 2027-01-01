@@ -21,6 +21,7 @@ import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.NapDuration;
+import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 import java.io.ByteArrayOutputStream;
@@ -199,6 +200,7 @@ final class AlarmBackupStorage {
                     .putInt(SettingsDialog.KEY_ADVANCE_MINUTES, settings.advanceNotificationMinutes)
                     .putInt(SnoozePolicy.KEY_MINUTES, settings.snoozeIntervalMinutes)
                     .putInt(SnoozePolicy.KEY_LIMIT, settings.snoozeMaxCount)
+                    .putInt(RingTimeoutPolicy.KEY_MINUTES, settings.ringTimeoutMinutes)
                     .putBoolean(SettingsDialog.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
                     .putString(SettingsDialog.KEY_VOLUME_KEY_ACTION, settings.volumeKeyAction)
                     .putBoolean(
@@ -329,6 +331,8 @@ final class AlarmBackupStorage {
         if (snoozeLimit < -1) {
             snoozeLimit = SnoozePolicy.DEFAULT_LIMIT;
         }
+        int ringTimeoutMinutes = RingTimeoutPolicy.clampMinutes(
+                prefs.getInt(RingTimeoutPolicy.KEY_MINUTES, RingTimeoutPolicy.DEFAULT_MINUTES));
         boolean powerDismiss = prefs.getBoolean(
                 SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS);
         String volumeKeyAction = RingingKeyPolicy.VolumeAction.fromPreference(
@@ -368,6 +372,7 @@ final class AlarmBackupStorage {
                 advMinutes,
                 snoozeMinutes,
                 snoozeLimit,
+                ringTimeoutMinutes,
                 powerDismiss,
                 volumeKeyAction,
                 mathChallengeEnabled,

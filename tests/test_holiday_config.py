@@ -102,6 +102,24 @@ class TestHolidayConfig(unittest.TestCase):
             "HolidaySyncManager must point to official repo default URL",
         )
 
+    def test_manual_sync_failure_log_excludes_raw_exception(self):
+        manager_path = os.path.join(
+            REPO_ROOT, "app", "src", "com", "edom", "alarm", "ui", "HolidaySyncManager.java"
+        )
+        with open(manager_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        self.assertIn(
+            'android.util.Log.w("SmartAlarm:Calendar", SyncError.formatLogSummary(e));',
+            content,
+            "Manual sync failure must log only sanitized SyncError summary",
+        )
+        self.assertNotIn(
+            'android.util.Log.w("SmartAlarm:Calendar", "Manual holiday sync failed", e);',
+            content,
+            "Manual sync failure must not pass raw exception chain to Log.w",
+        )
+
     def test_national_day_2026_arrangement_matches_both_sources(self):
         """2026-10-06 is a holiday and 2026-10-08 stays a workday for statutory alarms."""
         baseline_path = os.path.join(
