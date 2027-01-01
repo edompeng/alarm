@@ -91,6 +91,8 @@ public final class AlarmReconciliationPolicyTest {
         directGatewayCallersSerializeWithReconcilerPerAlarmLock();
         scheduleFollowingOccurrenceRejectsConcurrentReplacementAndDeletion();
         skipTodayClaimTransitionAndSnoozeRollbackRejectConcurrentWrites();
+        claimHandoffProtectedAcrossBatchSingleAndConflictRetry();
+        abandonedClaimCrashResidueRecoversAfterGraceAndReceiverValidatesReread();
     }
 
     private static void expiresOnlyTheUnansweredFallback() {
@@ -1851,6 +1853,323 @@ public final class AlarmReconciliationPolicyTest {
                 "failed snooze rollback never resurrects deleted alarm");
         AlarmDeliveryTestSupport.assertEquals(1L, snoozeGatewayEvents.size(),
                 "failed snooze rollback does not re-schedule deleted alarm");
+    }
+
+    private static void claimHandoffProtectedAcrossBatchSingleAndConflictRetry() {
+        ZoneId utc = ZoneId.of("UTC");
+
+        // Subcase A: Direct BACKUP_RESTORED batch reconcile and single reconcileAlarm during the
+        // transient window between claimOccurrence and transitionClaimedOccurrence (recurring,
+        // one-time with deleteExpired=true, and quick nap).
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        StoredAlarm recurring = alarm(1L, 1, 20_000L, "1:1:20000");
+        StoredAlarm oneTime = alarm(2L, 0, 20_000L, "2:1:20000");
+        StoredAlarm quickNap = new StoredAlarm(3L, 8, 0, true, 0, 0, "Nap", true, null, "",
+                true, Collections.emptySet(), 20_000L, 1L, "3:1:20000", "", MissedState.NONE, "");
+        store.save(recurring);
+        store.save(oneTime);
+        store.save(quickNap);
+
+        AlarmDeliveryTestSupport.assertEquals(ClaimResult.CLAIMED,
+                store.claimOccurrence(1L, "1:1:20000", 20_000L, "1970-01-01"),
+                "recurring alarm claims occurrence");
+        AlarmDeliveryTestSupport.assertEquals(ClaimResult.CLAIMED,
+                store.claimOccurrence(2L, "2:1:20000", 20_000L, "1970-01-01"),
+                "one-time alarm claims occurrence");
+        AlarmDeliveryTestSupport.assertEquals(ClaimResult.CLAIMED,
+                store.claimOccurrence(3L, "3:1:20000", 20_000L, "1970-01-01"),
+                "quick nap claims occurrence");
+
+        FakeGateway gateway = new FakeGateway();
+        NextOccurrenceCalculator calc40k = (alarm, now, zone) -> 40_000L;
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, calc40k, gateway, () -> 20_001L, () -> utc, alarm -> true);
+
+        ReconcileReport batchReport = reconciler.reconcile(ReconcileReason.BACKUP_RESTORED);
+        AlarmDeliveryTestSupport.assertTrue(batchReport.completed,
+                "BACKUP_RESTORED reconcile completes while deferring claimed handoffs");
+        AlarmDeliveryTestSupport.assertTrue(store.loadPendingMissedOutcomes().isEmpty(),
+                "claimed handoffs must not record missed outcomes during batch reconcile");
+        AlarmDeliveryTestSupport.assertTrue(
+                AlarmDeliveryPolicy.ownsClaim(store.findById(1L), "1:1:20000"),
+                "recurring alarm keeps claim during batch reconcile handoff");
+        AlarmDeliveryTestSupport.assertTrue(
+                AlarmDeliveryPolicy.ownsClaim(store.findById(2L), "2:1:20000"),
+                "one-time alarm keeps claim and is not deleted during batch reconcile handoff");
+        AlarmDeliveryTestSupport.assertTrue(
+                store.findById(3L) != null
+                        && AlarmDeliveryPolicy.ownsClaim(store.findById(3L), "3:1:20000"),
+                "quick nap is not deleted and keeps claim during batch reconcile handoff");
+        AlarmDeliveryTestSupport.assertTrue(gateway.scheduledIds.isEmpty() && gateway.cancelledIds.isEmpty(),
+                "deferred claim handoffs issue no gateway schedule or cancel calls");
+
+        // Single-alarm reconcileAlarm must also protect each alarm type.
+        AlarmDeliveryTestSupport.assertTrue(reconciler.reconcileAlarm(1L).completed,
+                "single reconcileAlarm completes for claimed recurring alarm");
+        AlarmDeliveryTestSupport.assertTrue(reconciler.reconcileAlarm(2L).completed,
+                "single reconcileAlarm completes for claimed one-time alarm");
+        AlarmDeliveryTestSupport.assertTrue(reconciler.reconcileAlarm(3L).completed,
+                "single reconcileAlarm completes for claimed quick nap");
+        AlarmDeliveryTestSupport.assertTrue(store.loadPendingMissedOutcomes().isEmpty(),
+                "single reconcileAlarm records no missed outcomes during claim handoff");
+        AlarmDeliveryTestSupport.assertTrue(
+                AlarmDeliveryPolicy.ownsClaim(store.findById(1L), "1:1:20000")
+                        && AlarmDeliveryPolicy.ownsClaim(store.findById(2L), "2:1:20000")
+                        && AlarmDeliveryPolicy.ownsClaim(store.findById(3L), "3:1:20000"),
+                "all three alarm types retain claim after single reconcileAlarm");
+
+        // Receiver now completes transitionClaimedOccurrence for all three.
+        Registration recReg = AlarmDeliveryPolicy.transitionClaimedOccurrence(
+                store, calc40k, gateway, reconciler, store.findById(1L), "1:1:20000", 20_000L, 20_001L, utc);
+        AlarmDeliveryPolicy.transitionClaimedOccurrence(
+                store, calc40k, gateway, reconciler, store.findById(2L), "2:1:20000", 20_000L, 20_001L, utc);
+        AlarmDeliveryPolicy.transitionClaimedOccurrence(
+                store, calc40k, gateway, reconciler, store.findById(3L), "3:1:20000", 20_000L, 20_001L, utc);
+        AlarmDeliveryTestSupport.assertTrue(recReg != null && recReg.isRegistered(),
+                "recurring alarm registers following occurrence after deferred reconcile");
+        AlarmDeliveryTestSupport.assertEquals(40_000L, store.findById(1L).nextTriggerAtMs,
+                "recurring alarm advances to 40000");
+        AlarmDeliveryTestSupport.assertTrue(
+                AlarmDeliveryPolicy.ownsClaim(store.findById(1L), "1:1:20000"),
+                "recurring alarm retains claim after transition");
+        AlarmDeliveryTestSupport.assertFalse(store.findById(2L).enabled,
+                "one-time alarm is disabled after transition");
+        AlarmDeliveryTestSupport.assertTrue(
+                AlarmDeliveryPolicy.ownsClaim(store.findById(2L), "2:1:20000"),
+                "one-time alarm retains claim after transition");
+        AlarmDeliveryTestSupport.assertTrue(
+                store.findById(3L) != null && !store.findById(3L).enabled
+                        && AlarmDeliveryPolicy.ownsClaim(store.findById(3L), "3:1:20000"),
+                "quick nap is disabled (not deleted) and retains claim after transition");
+        AlarmDeliveryTestSupport.assertTrue(store.loadPendingMissedOutcomes().isEmpty(),
+                "no missed outcomes recorded across full handoff");
+
+        // Subcase B: Real two-thread interleaving where reconcile(BACKUP_RESTORED) plans on an old
+        // unclaimed snapshot, conflicts because Receiver claims concurrently, and retries while
+        // Receiver is paused before transitionClaimedOccurrence.
+        SynchronizedAlarmScheduleStore backing = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        backing.save(alarm(10L, 1, 20_000L, "10:1:20000"));
+        backing.save(alarm(11L, 0, 20_000L, "11:1:20000"));
+        backing.save(new StoredAlarm(12L, 8, 0, true, 0, 0, "Nap12", true, null, "",
+                true, Collections.emptySet(), 20_000L, 1L, "12:1:20000", "", MissedState.NONE, ""));
+
+        HookedStore hooked = new HookedStore(backing);
+        FakeGateway interleavedGateway = new FakeGateway();
+        AlarmScheduleReconciler interleavedReconciler = new AlarmScheduleReconciler(
+                hooked, calc40k, interleavedGateway, () -> 20_001L, () -> utc, alarm -> true);
+
+        CountDownLatch receiverClaimed = new CountDownLatch(1);
+        CountDownLatch allowReceiverTransition = new CountDownLatch(1);
+        AtomicReference<Throwable> receiverError = new AtomicReference<>();
+        AtomicBoolean triggerStarted = new AtomicBoolean(false);
+        Thread receiverThread = new Thread(() -> {
+            AlarmScheduleReconciler.beginClaimHandoff(10L, "10:1:20000");
+            AlarmScheduleReconciler.beginClaimHandoff(11L, "11:1:20000");
+            AlarmScheduleReconciler.beginClaimHandoff(12L, "12:1:20000");
+            try {
+                backing.claimOccurrence(10L, "10:1:20000", 20_000L, "1970-01-01");
+                backing.claimOccurrence(11L, "11:1:20000", 20_000L, "1970-01-01");
+                backing.claimOccurrence(12L, "12:1:20000", 20_000L, "1970-01-01");
+                receiverClaimed.countDown();
+                if (!allowReceiverTransition.await(5L, TimeUnit.SECONDS)) {
+                    throw new AssertionError("timed out waiting to finish receiver transition");
+                }
+                AlarmDeliveryPolicy.transitionClaimedOccurrence(
+                        backing, calc40k, interleavedGateway, interleavedReconciler,
+                        backing.findById(10L), "10:1:20000", 20_000L, 20_001L, utc);
+                AlarmDeliveryPolicy.transitionClaimedOccurrence(
+                        backing, calc40k, interleavedGateway, interleavedReconciler,
+                        backing.findById(11L), "11:1:20000", 20_000L, 20_001L, utc);
+                AlarmDeliveryPolicy.transitionClaimedOccurrence(
+                        backing, calc40k, interleavedGateway, interleavedReconciler,
+                        backing.findById(12L), "12:1:20000", 20_000L, 20_001L, utc);
+            } catch (Throwable failure) {
+                receiverError.set(failure);
+            } finally {
+                AlarmScheduleReconciler.endClaimHandoff(10L, "10:1:20000");
+                AlarmScheduleReconciler.endClaimHandoff(11L, "11:1:20000");
+                AlarmScheduleReconciler.endClaimHandoff(12L, "12:1:20000");
+            }
+        });
+
+        hooked.beforeConditionalBatch = () -> {
+            if (triggerStarted.compareAndSet(false, true)) {
+                receiverThread.start();
+                try {
+                    AlarmDeliveryTestSupport.assertTrue(
+                            receiverClaimed.await(5L, TimeUnit.SECONDS),
+                            "receiver thread claimed all three alarms before batch commit");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(interrupted);
+                }
+            }
+        };
+
+        ReconcileReport retryReport = interleavedReconciler.reconcile(ReconcileReason.BACKUP_RESTORED);
+        allowReceiverTransition.countDown();
+        try {
+            receiverThread.join(5_000L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(interrupted);
+        }
+        AlarmDeliveryTestSupport.assertTrue(receiverError.get() == null,
+                "interleaved receiver thread completed without error");
+        AlarmDeliveryTestSupport.assertTrue(retryReport.completed,
+                "reconcile completed after conflict retry");
+        AlarmDeliveryTestSupport.assertEquals(1L, hooked.conditionalBatchAttempts,
+                "first batch attempt conflicted and retry deferred claimed handoffs with no second write");
+        AlarmDeliveryTestSupport.assertTrue(backing.loadPendingMissedOutcomes().isEmpty(),
+                "conflict retry during claim handoff records zero missed outcomes");
+        AlarmDeliveryTestSupport.assertEquals(40_000L, backing.findById(10L).nextTriggerAtMs,
+                "recurring alarm advanced to 40000 by receiver");
+        AlarmDeliveryTestSupport.assertTrue(
+                AlarmDeliveryPolicy.ownsClaim(backing.findById(10L), "10:1:20000")
+                        && AlarmDeliveryPolicy.ownsClaim(backing.findById(11L), "11:1:20000")
+                        && backing.findById(12L) != null
+                        && AlarmDeliveryPolicy.ownsClaim(backing.findById(12L), "12:1:20000"),
+                "recurring, one-time, and quick nap all keep claim after conflict-retry interleaving");
+        AlarmDeliveryTestSupport.assertFalse(
+                AlarmScheduleReconciler.isActiveClaimHandoff(10L, "10:1:20000")
+                        || AlarmScheduleReconciler.isActiveClaimHandoff(11L, "11:1:20000")
+                        || AlarmScheduleReconciler.isActiveClaimHandoff(12L, "12:1:20000"),
+                "in-process handoff markers are cleared in finally");
+
+        // Subcase C: Active in-process handoff protects Doze-delayed trigger even beyond grace window.
+        SynchronizedAlarmScheduleStore delayedStore = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        delayedStore.save(alarm(20L, 1, 20_000L, "20:1:20000"));
+        long lateNowMs = 20_000L + AlarmScheduleReconciler.CLAIM_HANDOFF_GRACE_MS + 60_000L;
+        AlarmScheduleReconciler delayedReconciler = new AlarmScheduleReconciler(
+                delayedStore, calc40k, new FakeGateway(), () -> lateNowMs, () -> utc);
+        AlarmScheduleReconciler.beginClaimHandoff(20L, "20:1:20000");
+        try {
+            delayedStore.claimOccurrence(20L, "20:1:20000", 20_000L, "1970-01-01");
+            delayedReconciler.reconcile(ReconcileReason.BACKUP_RESTORED);
+            delayedReconciler.reconcileAlarm(20L);
+            AlarmDeliveryTestSupport.assertTrue(delayedStore.loadPendingMissedOutcomes().isEmpty(),
+                    "in-process handoff protects delayed trigger beyond grace window");
+            AlarmDeliveryTestSupport.assertTrue(
+                    AlarmDeliveryPolicy.ownsClaim(delayedStore.findById(20L), "20:1:20000"),
+                    "delayed trigger retains claim during active in-process handoff");
+        } finally {
+            AlarmScheduleReconciler.endClaimHandoff(20L, "20:1:20000");
+        }
+    }
+
+    private static void abandonedClaimCrashResidueRecoversAfterGraceAndReceiverValidatesReread() {
+        ZoneId utc = ZoneId.of("UTC");
+        long afterGraceNowMs = 20_000L + AlarmScheduleReconciler.CLAIM_HANDOFF_GRACE_MS + 1L;
+        NextOccurrenceCalculator calc90k = (alarm, now, zone) -> 90_000L;
+
+        // Subcase A1: Batch reconcile recovers crash-residue claimed records past grace window.
+        SynchronizedAlarmScheduleStore batchStore = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        batchStore.save(alarm(30L, 1, 20_000L, "30:1:20000").withClaimedOccurrence("30:1:20000"));
+        batchStore.save(alarm(31L, 0, 20_000L, "31:1:20000").withClaimedOccurrence("31:1:20000"));
+        batchStore.save(new StoredAlarm(32L, 8, 0, true, 0, 0, "OrphanNap", true, null, "",
+                true, Collections.emptySet(), 20_000L, 1L, "32:1:20000", "32:1:20000",
+                MissedState.NONE, ""));
+
+        FakeGateway batchGateway = new FakeGateway();
+        AlarmScheduleReconciler batchReconciler = new AlarmScheduleReconciler(
+                batchStore, calc90k, batchGateway, () -> afterGraceNowMs, () -> utc);
+        ReconcileReport recoveredBatch = batchReconciler.reconcile(ReconcileReason.APP_LAUNCH);
+        AlarmDeliveryTestSupport.assertTrue(recoveredBatch.completed,
+                "batch reconcile recovers orphaned crash-residue records");
+        AlarmDeliveryTestSupport.assertEquals(3L, batchStore.loadPendingMissedOutcomes().size(),
+                "all three orphaned crash-residue alarms record missed outcomes");
+        AlarmDeliveryTestSupport.assertEquals(90_000L, batchStore.findById(30L).nextTriggerAtMs,
+                "orphaned recurring alarm advances to next occurrence");
+        AlarmDeliveryTestSupport.assertFalse(
+                AlarmDeliveryPolicy.ownsClaim(batchStore.findById(30L), "30:1:20000"),
+                "orphaned recurring alarm clears stale claim");
+        AlarmDeliveryTestSupport.assertFalse(batchStore.findById(31L).enabled,
+                "orphaned one-time alarm is disabled");
+        AlarmDeliveryTestSupport.assertFalse(
+                AlarmDeliveryPolicy.ownsClaim(batchStore.findById(31L), "31:1:20000"),
+                "orphaned one-time alarm clears stale claim");
+        AlarmDeliveryTestSupport.assertTrue(batchStore.findById(32L) == null,
+                "orphaned quick nap is deleted after grace window");
+
+        // Subcase A2: Single reconcileAlarm also recovers crash-residue records past grace window.
+        SynchronizedAlarmScheduleStore singleStore = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        singleStore.save(alarm(40L, 1, 20_000L, "40:1:20000").withClaimedOccurrence("40:1:20000"));
+        singleStore.save(alarm(41L, 0, 20_000L, "41:1:20000").withClaimedOccurrence("41:1:20000"));
+        singleStore.save(new StoredAlarm(42L, 8, 0, true, 0, 0, "OrphanNap42", true, null, "",
+                true, Collections.emptySet(), 20_000L, 1L, "42:1:20000", "42:1:20000",
+                MissedState.NONE, ""));
+
+        AlarmScheduleReconciler singleReconciler = new AlarmScheduleReconciler(
+                singleStore, calc90k, new FakeGateway(), () -> afterGraceNowMs, () -> utc);
+        AlarmDeliveryTestSupport.assertTrue(singleReconciler.reconcileAlarm(40L).completed,
+                "single reconcileAlarm recovers orphaned recurring alarm");
+        AlarmDeliveryTestSupport.assertTrue(singleReconciler.reconcileAlarm(41L).completed,
+                "single reconcileAlarm recovers orphaned one-time alarm");
+        AlarmDeliveryTestSupport.assertTrue(singleReconciler.reconcileAlarm(42L).completed,
+                "single reconcileAlarm recovers orphaned quick nap");
+        AlarmDeliveryTestSupport.assertEquals(3L, singleStore.loadPendingMissedOutcomes().size(),
+                "single reconcileAlarm records missed outcomes for all three orphaned alarms");
+        AlarmDeliveryTestSupport.assertEquals(90_000L, singleStore.findById(40L).nextTriggerAtMs,
+                "single reconcileAlarm advances orphaned recurring alarm");
+        AlarmDeliveryTestSupport.assertFalse(singleStore.findById(41L).enabled,
+                "single reconcileAlarm disables orphaned one-time alarm");
+        AlarmDeliveryTestSupport.assertTrue(singleStore.findById(42L) == null,
+                "single reconcileAlarm deletes orphaned quick nap");
+
+        // Subcase B: Receiver re-read rejects same-ID replacement before transitioning.
+        SynchronizedAlarmScheduleStore replaceStore = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        replaceStore.save(alarm(50L, 1, 20_000L, "50:1:20000"));
+        AlarmDeliveryTestSupport.assertEquals(ClaimResult.CLAIMED,
+                replaceStore.claimOccurrence(50L, "50:1:20000", 20_000L, "1970-01-01"),
+                "original recurring alarm claimed");
+        // Same-ID replacement happens between claimOccurrence and Receiver's findById re-read.
+        StoredAlarm replacementRecurring = alarm(50L, 1, 60_000L, "50:9:60000");
+        replaceStore.save(replacementRecurring);
+        StoredAlarm rereadRecurring = replaceStore.findById(50L);
+        AlarmDeliveryTestSupport.assertFalse(
+                AlarmDeliveryPolicy.matchesClaimedTrigger(rereadRecurring, "50:1:20000", 20_000L),
+                "re-read rejects same-ID replacement without matching claim/occurrence/trigger");
+        // Even if replacement somehow carried the same lastClaimedOccurrenceId, mismatched
+        // occurrenceId/triggerAtMs must still be rejected.
+        AlarmDeliveryTestSupport.assertFalse(
+                AlarmDeliveryPolicy.matchesClaimedTrigger(
+                        replacementRecurring.withClaimedOccurrence("50:1:20000"),
+                        "50:1:20000",
+                        20_000L),
+                "re-read rejects mismatched occurrenceId/triggerAtMs even with same claim");
+
+        FakeGateway replaceGateway = new FakeGateway();
+        Registration rejected = AlarmDeliveryPolicy.transitionClaimedOccurrence(
+                replaceStore, calc90k, replaceGateway, null,
+                rereadRecurring, "50:1:20000", 20_000L, 20_001L, utc);
+        AlarmDeliveryTestSupport.assertFalse(rejected != null && rejected.isRegistered(),
+                "transitionClaimedOccurrence aborts on superseded replacement");
+        AlarmDeliveryTestSupport.assertEquals(60_000L, replaceStore.findById(50L).nextTriggerAtMs,
+                "same-ID recurring replacement is untouched");
+        AlarmDeliveryTestSupport.assertTrue(replaceGateway.scheduledIds.isEmpty(),
+                "no gateway schedule issued for superseded recurring replacement");
+
+        replaceStore.save(alarm(51L, 0, 20_000L, "51:1:20000"));
+        replaceStore.claimOccurrence(51L, "51:1:20000", 20_000L, "1970-01-01");
+        StoredAlarm replacementOneTime = alarm(51L, 0, 70_000L, "51:9:70000");
+        replaceStore.save(replacementOneTime);
+        StoredAlarm rereadOneTime = replaceStore.findById(51L);
+        AlarmDeliveryTestSupport.assertFalse(
+                AlarmDeliveryPolicy.matchesClaimedTrigger(rereadOneTime, "51:1:20000", 20_000L),
+                "re-read rejects same-ID one-time replacement");
+        AlarmDeliveryPolicy.transitionClaimedOccurrence(
+                replaceStore, calc90k, replaceGateway, null,
+                rereadOneTime, "51:1:20000", 20_000L, 20_001L, utc);
+        AlarmDeliveryTestSupport.assertTrue(replaceStore.findById(51L).enabled,
+                "same-ID one-time replacement remains enabled and untouched");
+        AlarmDeliveryTestSupport.assertEquals(70_000L, replaceStore.findById(51L).nextTriggerAtMs,
+                "same-ID one-time replacement retains its trigger time");
     }
 
     private static Registration findRegistration(List<Registration> entries, long alarmId) {

@@ -23,8 +23,11 @@ import java.util.function.Supplier;
 /** Restores derived AlarmManager registrations from durable logical alarm state. */
 public final class AlarmScheduleReconciler {
     static final int MAX_CONFLICT_RETRIES = 3;
+    public static final long CLAIM_HANDOFF_GRACE_MS = 30_000L;
     private static final int GATEWAY_LOCK_STRIPES = 16;
     private static final Object[] GATEWAY_LOCKS = new Object[GATEWAY_LOCK_STRIPES];
+    private static final Object ACTIVE_HANDOFFS_LOCK = new Object();
+    private static final Map<String, Integer> ACTIVE_CLAIM_HANDOFFS = new HashMap<>();
 
     static {
         for (int i = 0; i < GATEWAY_LOCKS.length; i++) {
@@ -361,7 +364,8 @@ public final class AlarmScheduleReconciler {
                 if (current != null
                         && current.enabled
                         && current.nextTriggerAtMs > nowMs
-                        && !current.occurrenceId.isEmpty()) {
+                        && !current.occurrenceId.isEmpty()
+                        && !isClaimHandoffProtected(current, nowMs)) {
                     registrationGateway.scheduleAdvanceNotification(
                             current, current.nextTriggerAtMs);
                 } else {
@@ -406,6 +410,67 @@ public final class AlarmScheduleReconciler {
      */
     public static Object gatewayLockFor(long alarmId) {
         return GATEWAY_LOCKS[Math.floorMod(Long.hashCode(alarmId), GATEWAY_LOCKS.length)];
+    }
+
+    /**
+     * Marks an in-process trigger handoff ({@code claimOccurrence -> transitionClaimedOccurrence})
+     * as active so concurrent reconciliation defers instead of expiring or deleting the claimed
+     * occurrence mid-handoff. Always pair with {@link #endClaimHandoff(long, String)} in a
+     * {@code finally} block.
+     */
+    public static void beginClaimHandoff(long alarmId, String occurrenceId) {
+        if (occurrenceId == null || occurrenceId.isEmpty()) {
+            return;
+        }
+        String key = claimHandoffKey(alarmId, occurrenceId);
+        synchronized (ACTIVE_HANDOFFS_LOCK) {
+            Integer count = ACTIVE_CLAIM_HANDOFFS.get(key);
+            ACTIVE_CLAIM_HANDOFFS.put(key, count == null ? 1 : count + 1);
+        }
+    }
+
+    /** Clears an in-process trigger handoff marker registered via {@link #beginClaimHandoff}. */
+    public static void endClaimHandoff(long alarmId, String occurrenceId) {
+        if (occurrenceId == null || occurrenceId.isEmpty()) {
+            return;
+        }
+        String key = claimHandoffKey(alarmId, occurrenceId);
+        synchronized (ACTIVE_HANDOFFS_LOCK) {
+            Integer count = ACTIVE_CLAIM_HANDOFFS.get(key);
+            if (count == null || count <= 1) {
+                ACTIVE_CLAIM_HANDOFFS.remove(key);
+            } else {
+                ACTIVE_CLAIM_HANDOFFS.put(key, count - 1);
+            }
+        }
+    }
+
+    static boolean isActiveClaimHandoff(long alarmId, String occurrenceId) {
+        if (occurrenceId == null || occurrenceId.isEmpty()) {
+            return false;
+        }
+        String key = claimHandoffKey(alarmId, occurrenceId);
+        synchronized (ACTIVE_HANDOFFS_LOCK) {
+            return ACTIVE_CLAIM_HANDOFFS.containsKey(key);
+        }
+    }
+
+    private static String claimHandoffKey(long alarmId, String occurrenceId) {
+        return alarmId + "|" + occurrenceId;
+    }
+
+    private static boolean isClaimHandoffProtected(StoredAlarm alarm, long nowMs) {
+        if (!AlarmDeliveryPolicy.isClaimedCurrentOccurrence(alarm)) {
+            return false;
+        }
+        if (isActiveClaimHandoff(alarm.id, alarm.occurrenceId)) {
+            return true;
+        }
+        if (alarm.nextTriggerAtMs <= 0L) {
+            return false;
+        }
+        long elapsedSinceTrigger = nowMs - alarm.nextTriggerAtMs;
+        return elapsedSinceTrigger >= 0L && elapsedSinceTrigger <= CLAIM_HANDOFF_GRACE_MS;
     }
 
     private static boolean matchesVerifiedRegistration(
@@ -468,6 +533,9 @@ public final class AlarmScheduleReconciler {
             boolean canSkipIfUnchanged,
             List<Registration> entries,
             List<Long> failedAlarmIds) {
+        if (action.kind == ActionKind.DEFER_CLAIM_HANDOFF) {
+            return true;
+        }
         if (action.kind == ActionKind.PRE_COMMIT_FAILURE) {
             recordRegistrationOutcome(action.original.id, null);
             entries.add(action.failedEntry);
@@ -542,6 +610,14 @@ public final class AlarmScheduleReconciler {
     }
 
     private AlarmPlan planAlarm(StoredAlarm original, ReconcileReason reason, long nowMs) {
+        if (isClaimHandoffProtected(original, nowMs)) {
+            return new AlarmPlan(
+                    null,
+                    null,
+                    null,
+                    PlannedAction.deferClaimHandoff(original));
+        }
+
         MissedAlarmOutcome stagedOutcome = null;
         StoredAlarm stagedUpsert = null;
         Long stagedDeleteId = null;
@@ -549,6 +625,7 @@ public final class AlarmScheduleReconciler {
         boolean changed = false;
 
         StoredAlarm alarm = original;
+        boolean recoveringClaimedCurrent = AlarmDeliveryPolicy.isClaimedCurrentOccurrence(original);
         AlarmDeliveryPolicy.ExpirationDecision expiration =
                 AlarmDeliveryPolicy.expireOccurrence(original, nowMs);
         if (expiration.action != AlarmDeliveryPolicy.ExpirationAction.NONE) {
@@ -563,6 +640,9 @@ public final class AlarmScheduleReconciler {
                     alarm = null;
                 } else {
                     alarm = original.withMissedState(expiration.missedState).withEnabled(false);
+                    if (recoveringClaimedCurrent) {
+                        alarm = alarm.withClaimedOccurrence("");
+                    }
                     stagedUpsert = alarm;
                 }
             } else {
@@ -576,6 +656,9 @@ public final class AlarmScheduleReconciler {
                         // No future occurrence can be computed: disabling the alarm prevents the
                         // missed outcome from being re-recorded on every reconcile pass.
                         alarm = original.withMissedState(expiration.missedState).withEnabled(false);
+                        if (recoveringClaimedCurrent) {
+                            alarm = alarm.withClaimedOccurrence("");
+                        }
                         stagedUpsert = alarm;
                     }
                 } else {
@@ -649,6 +732,7 @@ public final class AlarmScheduleReconciler {
     }
 
     private enum ActionKind {
+        DEFER_CLAIM_HANDOFF,
         PRE_COMMIT_FAILURE,
         CANCEL_ONLY,
         SCHEDULE
@@ -678,6 +762,17 @@ public final class AlarmScheduleReconciler {
             this.cancelAdvanceFirst = cancelAdvanceFirst;
             this.changed = changed;
             this.failedEntry = failedEntry;
+        }
+
+        static PlannedAction deferClaimHandoff(StoredAlarm original) {
+            return new PlannedAction(
+                    ActionKind.DEFER_CLAIM_HANDOFF,
+                    original,
+                    original,
+                    null,
+                    false,
+                    false,
+                    null);
         }
 
         static PlannedAction failed(StoredAlarm original, Registration failedEntry) {

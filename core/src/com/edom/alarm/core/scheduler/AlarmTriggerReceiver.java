@@ -83,23 +83,40 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
             AlarmApplication application, Intent intent, long alarmId) {
         String occurrenceId = intent.getStringExtra(EXTRA_OCCURRENCE_ID);
         long triggerAtMs = intent.getLongExtra(EXTRA_TRIGGER_AT_MS, 0L);
+        if (occurrenceId == null || occurrenceId.isEmpty()) {
+            Log.i(TAG, "Rejected alarm " + alarmId + " claim=" + ClaimResult.INVALID);
+            return;
+        }
         String scheduledDate = Instant.ofEpochMilli(triggerAtMs)
                 .atZone(ZoneId.systemDefault()).toLocalDate().toString();
-        ClaimResult claim = application.alarmStore().claimOccurrence(
-                alarmId, occurrenceId, triggerAtMs, scheduledDate);
-        if (claim != ClaimResult.CLAIMED) {
-            Log.i(TAG, "Rejected alarm " + alarmId + " claim=" + claim);
-            return;
-        }
+        StoredAlarm claimed;
+        AlarmScheduleReconciler.beginClaimHandoff(alarmId, occurrenceId);
+        try {
+            ClaimResult claim = application.alarmStore().claimOccurrence(
+                    alarmId, occurrenceId, triggerAtMs, scheduledDate);
+            if (claim != ClaimResult.CLAIMED) {
+                Log.i(TAG, "Rejected alarm " + alarmId + " claim=" + claim);
+                return;
+            }
 
-        StoredAlarm claimed = application.alarmStore().findById(alarmId);
-        if (claimed == null) {
+            synchronized (AlarmScheduleReconciler.gatewayLockFor(alarmId)) {
+                claimed = application.alarmStore().findById(alarmId);
+                if (!AlarmDeliveryPolicy.matchesClaimedTrigger(
+                        claimed, occurrenceId, triggerAtMs)) {
+                    Log.i(TAG, "Claimed alarm " + alarmId + " superseded before handoff");
+                    return;
+                }
+                application.registrationGateway().cancelAdvanceNotification(alarmId);
+            }
+            transitionClaimedOccurrence(application, claimed, occurrenceId, triggerAtMs);
+        } finally {
+            AlarmScheduleReconciler.endClaimHandoff(alarmId, occurrenceId);
+        }
+        if (!AlarmDeliveryPolicy.ownsClaim(
+                application.alarmStore().findById(alarmId), occurrenceId)) {
+            Log.i(TAG, "Claimed alarm " + alarmId + " lost claim before service handoff");
             return;
         }
-        synchronized (AlarmScheduleReconciler.gatewayLockFor(alarmId)) {
-            application.registrationGateway().cancelAdvanceNotification(alarmId);
-        }
-        transitionClaimedOccurrence(application, claimed);
         scheduleClaimTimeout(application, alarmId, occurrenceId);
         try {
             application.serviceHandoff().start(claimed);
@@ -169,7 +186,13 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
     }
 
     private void transitionClaimedOccurrence(
-            AlarmApplication application, StoredAlarm claimed) {
+            AlarmApplication application,
+            StoredAlarm claimed,
+            String occurrenceId,
+            long triggerAtMs) {
+        if (!AlarmDeliveryPolicy.matchesClaimedTrigger(claimed, occurrenceId, triggerAtMs)) {
+            return;
+        }
         if (claimed.quickNap || claimed.repeatMode == 0) {
             // Keep the disabled record until completion so snooze can re-enable it. Quick Naps
             // are deleted only when the active ringing occurrence is dismissed or times out.

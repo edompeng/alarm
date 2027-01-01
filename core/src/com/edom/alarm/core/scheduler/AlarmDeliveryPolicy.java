@@ -127,6 +127,57 @@ public final class AlarmDeliveryPolicy {
                 && occurrenceId.equals(alarm.lastClaimedOccurrenceId);
     }
 
+    /**
+     * Returns whether {@code alarm} is currently enabled and holds an active claim on its own
+     * current {@code occurrenceId} (the transient window between {@code claimOccurrence} and
+     * {@code transitionClaimedOccurrence}).
+     */
+    public static boolean isClaimedCurrentOccurrence(StoredAlarm alarm) {
+        return alarm != null
+                && alarm.enabled
+                && !alarm.occurrenceId.isEmpty()
+                && alarm.occurrenceId.equals(alarm.lastClaimedOccurrenceId);
+    }
+
+    /**
+     * Returns whether {@code alarm} still represents the exact enabled occurrence that was just
+     * claimed by {@link AlarmTriggerReceiver} and has not been replaced, disabled, or advanced.
+     */
+    public static boolean matchesClaimedTrigger(
+            StoredAlarm alarm, String occurrenceId, long triggerAtMs) {
+        return alarm != null
+                && alarm.enabled
+                && ownsClaim(alarm, occurrenceId)
+                && occurrenceId.equals(alarm.occurrenceId)
+                && alarm.nextTriggerAtMs == triggerAtMs;
+    }
+
+    /**
+     * Transitions a freshly claimed occurrence after verifying {@code claimed} still owns
+     * {@code occurrenceId} with matching {@code occurrenceId} and {@code triggerAtMs}.
+     */
+    static Registration transitionClaimedOccurrence(
+            AlarmScheduleStore store,
+            NextOccurrenceCalculator calculator,
+            AlarmRegistrationGateway gateway,
+            AlarmScheduleReconciler reconciler,
+            StoredAlarm claimed,
+            String occurrenceId,
+            long triggerAtMs,
+            long nowMs,
+            ZoneId zone) {
+        if (!matchesClaimedTrigger(claimed, occurrenceId, triggerAtMs)) {
+            return supersededRegistration(
+                    claimed == null ? -1L : claimed.id, occurrenceId, triggerAtMs);
+        }
+        if (claimed.quickNap || claimed.repeatMode == 0) {
+            disableClaimedOneTimeOccurrence(store, reconciler, claimed);
+            return null;
+        }
+        return scheduleFollowingOccurrence(
+                store, calculator, gateway, reconciler, claimed, nowMs, zone);
+    }
+
     /** A failed replacement must not leave an unregistered snooze in durable state. */
     static Registration registerSnooze(AlarmScheduleStore store, AlarmRegistrationGateway gateway,
             StoredAlarm claimed, StoredAlarm snoozed, long nowMs) {
