@@ -25,7 +25,6 @@ runs:
         : "${BUILD_TOOLS_VERSION:?build-tools-version input must not be empty}"
         ANDROID_ROOT="/usr/local/lib/android/sdk"
         echo "ANDROID_HOME=${ANDROID_ROOT}" >> "${GITHUB_ENV}"
-        echo "ANDROID_SDK_ROOT=${ANDROID_ROOT}" >> "${GITHUB_ENV}"
         if [ -f "${ANDROID_ROOT}/platforms/android-${API_LEVEL}/android.jar" ] && [ -x "${ANDROID_ROOT}/build-tools/${BUILD_TOOLS_VERSION}/apksigner" ]; then
           echo "Android SDK platform ${API_LEVEL} and build-tools ${BUILD_TOOLS_VERSION} already present; skipping sdkmanager download."
           exit 0

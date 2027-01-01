@@ -182,7 +182,7 @@ jobs:
           signature="$("${tools}/apksigner" verify --verbose --print-certs "${universal}")"
           printf '%s\n' "${signature}" | grep -E '^Verified using '
           "${tools}/zipalign" -c 4 "${universal}"
-          metadata="$("${tools}/aapt" dump badging "${universal}")"
+          metadata="$("${tools}/aapt2" dump badging "${universal}")"
           if grep -q '^application-debuggable' <<< "${metadata}"; then
             echo "::error::Refusing to distribute a debuggable APK."
             exit 1
@@ -291,7 +291,7 @@ jobs:
             exit 1
           fi
           "${tools}/zipalign" -c 4 "${universal}"
-          metadata="$("${tools}/aapt" dump badging "${universal}")"
+          metadata="$("${tools}/aapt2" dump badging "${universal}")"
           if grep -q '^application-debuggable' <<< "${metadata}"; then
             echo "::error::Refusing to distribute a debuggable APK."
             exit 1
