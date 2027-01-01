@@ -3,6 +3,7 @@ package com.edom.alarm.core.scheduler;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import java.util.Collection;
 import java.util.List;
 
 /** Durable alarm state and atomic occurrence-claim boundary. */
@@ -49,4 +50,16 @@ public interface AlarmScheduleStore {
     List<MissedAlarmOutcome> loadPendingMissedOutcomes();
 
     void acknowledgeMissedOutcome(String outcomeId);
+
+    /** Acknowledges multiple missed outcomes in one durable write when supported by the store. */
+    default void acknowledgeMissedOutcomes(Collection<String> outcomeIds) {
+        if (outcomeIds == null || outcomeIds.isEmpty()) {
+            return;
+        }
+        for (String outcomeId : outcomeIds) {
+            if (outcomeId != null) {
+                acknowledgeMissedOutcome(outcomeId);
+            }
+        }
+    }
 }

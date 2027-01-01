@@ -2,10 +2,11 @@
 <resources>
     <string name="app_name">智能闹钟</string>
     <string name="statutory_workdays">法定工作日</string>
+    <string name="statutory_rest_days">法定节假日及休息日</string>
     <string name="quick_nap">快速小憩</string>
     <string name="snooze">稍后提醒</string>
     <string name="dismiss">关闭</string>
-    <string name="skip_today">跳过今天</string>
+    <string name="skip_next">跳过下次</string>
     <string name="vacation_mode">休假模式 (跳过多天)</string>
     <string name="alarm_options">闹钟选项</string>
     <string name="alarm_ringing_toast_prefix">闹钟将在 </string>
@@ -117,7 +118,18 @@
     <string name="repeat_mode">重复模式</string>
     <string name="repeat_once_default">仅响一次（默认）</string>
     <string name="repeat_statutory_workdays">法定工作日（智能调休）</string>
+    <string name="repeat_statutory_rest_days">法定节假日及休息日（智能调休）</string>
     <string name="repeat_custom_days">自定义周期</string>
+    <string name="repeat_custom_interval">按天数间隔重复</string>
+    <string name="once_date_auto">日期：最近一次</string>
+    <string name="once_date_selected">日期：%1$s</string>
+    <string name="choose_date">选择日期</string>
+    <string name="clear_date">默认</string>
+    <string name="interval_days_label">间隔天数</string>
+    <string name="interval_days_hint">2–365</string>
+    <string name="interval_anchor_date_label">起始日期：%1$s</string>
+    <string name="choose_interval_days">请输入 2 至 365 之间的间隔天数。</string>
+    <string name="choose_future_date">请选择未来的日期和时间。</string>
     <string name="alarm_ringtone">闹钟铃声</string>
     <string name="choose_ringtone">选择</string>
     <string name="vibrate_on_ring">响铃时振动</string>
@@ -145,6 +157,12 @@
     <string name="repeat_mon_to_fri">周一至周五</string>
     <string name="repeat_weekends">周末</string>
     <string name="repeat_once">仅响一次</string>
+    <string name="repeat_once_on_date">仅响一次 · %1$s</string>
+    <string name="repeat_every_n_days">每 %1$d 天</string>
+    <string name="skip_next_for">跳过 %1$s，%2$s 的下一次响铃</string>
+    <string name="toast_skip_next_rescheduled">已跳过本次，下次响铃：%1$s</string>
+    <string name="toast_skip_next_disabled">已跳过本次响铃，单次闹钟已关闭</string>
+    <string name="toast_skip_next_deleted">已跳过本次响铃，单次闹钟已移除</string>
     <string name="vacation_badge_format">休假跳过（%1$d天）</string>
 
     <!-- Skip Confirmation Dialog -->
@@ -159,7 +177,6 @@
     <string name="toast_skips_saved">休假跳过日期已保存</string>
     <string name="toast_nap_cancelled">快速小憩已取消并移除</string>
     <string name="toast_nap_scheduled">快速小憩已设定：%1$s</string>
-    <string name="toast_nap_duration_set">已设定 %1$d 分钟快速小憩</string>
     <string name="toast_alarm_enabled">%1$s 闹钟已开启</string>
     <string name="toast_alarm_disabled">%1$s 闹钟已关闭</string>
     <string name="toast_sync_url_empty">节假日配置订阅源地址不能为空</string>
@@ -300,13 +317,17 @@
     <string name="alarm_reliability_status_action_needed">需要设置</string>
     <string name="alarm_reliability_exact_title">精确闹钟</string>
     <string name="alarm_reliability_exact_desc">确保闹钟按设定时间准时触发。</string>
+    <string name="alarm_reliability_exact_setup_desc">去设置精确闹钟</string>
     <string name="alarm_reliability_notifications_title">通知与响铃渠道</string>
     <string name="alarm_reliability_notifications_desc">允许高优先级响铃通知。</string>
+    <string name="alarm_reliability_notifications_setup_desc">去设置通知与响铃渠道</string>
     <string name="alarm_reliability_full_screen_title">锁屏全屏提醒</string>
     <string name="alarm_reliability_full_screen_desc">在锁屏界面直接展示闹钟控制页。</string>
+    <string name="alarm_reliability_full_screen_setup_desc">去设置锁屏全屏提醒</string>
     <string name="alarm_reliability_battery_title">电池与后台保活</string>
     <string name="alarm_reliability_battery_desc">将智能闹钟加入电池优化白名单，避免后台被系统停止。</string>
     <string name="alarm_reliability_allow">允许</string>
+    <string name="alarm_reliability_battery_allow_desc">允许电池与后台保活</string>
     <string name="alarm_reliability_force_stop_title">强行停止后恢复</string>
     <string name="alarm_reliability_force_stop_desc">如果你在系统设置中强行停止了智能闹钟，重新打开一次应用即可恢复已安排的闹钟。</string>
 

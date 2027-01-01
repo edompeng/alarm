@@ -72,6 +72,149 @@ class AndroidResourceTest(unittest.TestCase):
             self.assertGreaterEqual(contrast(palette["primary"], palette["surface_tint"]), 4.5)
             self.assertGreaterEqual(contrast("#FFFFFF", palette["primary_button"]), 4.5)
 
+    def test_palette_and_control_contrast_meets_wcag_aa(self):
+        def parse_colors(folder):
+            return {
+                node.attrib["name"]: node.text.strip()
+                for node in ET.parse(RES / folder / "colors.xml").findall("color")
+            }
+
+        def parse_rgba(hex_color):
+            value = hex_color.lstrip("#")
+            if len(value) == 6:
+                return (int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16), 255)
+            return (int(value[2:4], 16), int(value[4:6], 16), int(value[6:8], 16), int(value[0:2], 16))
+
+        def composite(fg_hex, bg_hex):
+            fr, fg, fb, fa = parse_rgba(fg_hex)
+            br, bg, bb, _ = parse_rgba(bg_hex)
+            alpha = fa / 255.0
+            r = round(fr * alpha + br * (1.0 - alpha))
+            g = round(fg * alpha + bg * (1.0 - alpha))
+            b = round(fb * alpha + bb * (1.0 - alpha))
+            return f"#{r:02X}{g:02X}{b:02X}"
+
+        def linearize(channel):
+            c = channel / 255.0
+            return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+        def luminance(hex_color):
+            r, g, b, _ = parse_rgba(hex_color)
+            return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+
+        def contrast(c1, c2):
+            l1, l2 = luminance(c1), luminance(c2)
+            lighter, darker = max(l1, l2), min(l1, l2)
+            return (lighter + 0.05) / (darker + 0.05)
+
+        for folder in ("values", "values-night"):
+            p = parse_colors(folder)
+            # SC 1.4.3 normal text contrast (>= 4.5:1)
+            self.assertGreaterEqual(contrast(p["text_primary"], p["background"]), 4.5)
+            self.assertGreaterEqual(contrast(p["text_primary"], p["card_background"]), 4.5)
+            self.assertGreaterEqual(contrast(p["text_secondary"], p["background"]), 4.5)
+            self.assertGreaterEqual(contrast(p["text_secondary"], p["card_background"]), 4.5)
+            self.assertGreaterEqual(contrast(p["primary"], p["background"]), 4.5)
+            self.assertGreaterEqual(contrast(p["primary"], p["card_background"]), 4.5)
+            self.assertGreaterEqual(contrast(p["primary"], p["surface_tint"]), 4.5)
+            self.assertGreaterEqual(contrast(p["danger"], p["surface_tint"]), 4.5)
+            self.assertGreaterEqual(contrast(p["warning_text"], p["warning"]), 4.5)
+            self.assertGreaterEqual(contrast("#FFFFFF", p["primary_button"]), 4.5)
+
+            # Pressed (ripple-composited) button text contrast (>= 4.5:1)
+            pressed_soft = composite(p["ripple"], p["surface_tint"])
+            self.assertGreaterEqual(contrast(p["primary"], pressed_soft), 4.5)
+            self.assertGreaterEqual(contrast(p["danger"], pressed_soft), 4.5)
+            pressed_primary = composite(p["ripple_on_primary"], p["primary_button"])
+            self.assertGreaterEqual(contrast("#FFFFFF", pressed_primary), 4.5)
+
+            # SC 1.4.11 non-text contrast (>= 3.0:1) for buttons, borders, and focus rings
+            self.assertGreaterEqual(contrast(p["primary_button"], p["background"]), 3.0)
+            self.assertGreaterEqual(contrast(p["primary_button"], p["card_background"]), 3.0)
+            for surface in (p["background"], p["card_background"], p["surface_tint"]):
+                self.assertGreaterEqual(contrast(p["outline"], surface), 3.0)
+                self.assertGreaterEqual(contrast(p["focus_ring"], surface), 3.0)
+            self.assertGreaterEqual(contrast(p["warning_border"], p["background"]), 3.0)
+            self.assertGreaterEqual(contrast(p["warning_border"], p["warning"]), 3.0)
+
+        # Horizon gradient and scrim contrast over sun artwork (>= 4.5:1)
+        horizon_grad = ET.parse(RES / "drawable" / "bg_horizon.xml").find("gradient")
+        self.assertIsNotNone(horizon_grad)
+        end_color = horizon_grad.attrib[f"{ANDROID_NS}endColor"]
+        scrim_solid = ET.parse(RES / "drawable" / "bg_horizon_scrim.xml").find("solid")
+        self.assertIsNotNone(scrim_solid)
+        scrim_color = scrim_solid.attrib[f"{ANDROID_NS}color"]
+        sun_composited = composite(scrim_color, "#FFE29B")
+        for text_color in ("#FFFFFF", "#C4F3E9", "#E3FAF7"):
+            self.assertGreaterEqual(contrast(text_color, end_color), 4.5)
+            self.assertGreaterEqual(contrast(text_color, sun_composited), 4.5)
+
+        # RingingSwipeBar track border contrast against #0A2025 ringing background and #112B2E track
+        swipe_src = (APP / "src" / "com" / "edom" / "alarm" / "ui" / "RingingSwipeBar.java").read_text()
+        bg_match = re.search(r"COLOR_TRACK_BG\s*=\s*0x([0-9A-Fa-f]{8})", swipe_src)
+        border_match = re.search(r"COLOR_TRACK_BORDER\s*=\s*0x([0-9A-Fa-f]{8})", swipe_src)
+        self.assertIsNotNone(bg_match)
+        self.assertIsNotNone(border_match)
+        track_bg = f"#{bg_match.group(1)}"
+        track_border = composite(f"#{border_match.group(1)}", "#0A2025")
+        self.assertGreaterEqual(contrast(track_border, "#0A2025"), 3.0)
+        self.assertGreaterEqual(contrast(track_border, track_bg), 3.0)
+
+    def test_shared_drawables_and_horizon_scrim_structure(self):
+        # bg_soft has 1dp @color/outline resting stroke and 2dp @color/focus_ring focused stroke
+        soft_root = ET.parse(RES / "drawable" / "bg_soft.xml").getroot()
+        soft_strokes = {
+            (s.attrib.get(f"{ANDROID_NS}width"), s.attrib.get(f"{ANDROID_NS}color"))
+            for s in soft_root.iter("stroke")
+        }
+        self.assertIn(("1dp", "@color/outline"), soft_strokes)
+        self.assertIn(("2dp", "@color/focus_ring"), soft_strokes)
+
+        # bg_warning has 1dp @color/warning_border stroke
+        warning_root = ET.parse(RES / "drawable" / "bg_warning.xml").getroot()
+        warning_strokes = {
+            (s.attrib.get(f"{ANDROID_NS}width"), s.attrib.get(f"{ANDROID_NS}color"))
+            for s in warning_root.iter("stroke")
+        }
+        self.assertIn(("1dp", "@color/warning_border"), warning_strokes)
+
+        # bg_card has 1dp @color/outline resting stroke and 2dp @color/focus_ring focused stroke
+        card_root = ET.parse(RES / "drawable" / "bg_card.xml").getroot()
+        card_strokes = {
+            (s.attrib.get(f"{ANDROID_NS}width"), s.attrib.get(f"{ANDROID_NS}color"))
+            for s in card_root.iter("stroke")
+        }
+        self.assertIn(("1dp", "@color/outline"), card_strokes)
+        self.assertIn(("2dp", "@color/focus_ring"), card_strokes)
+
+        # bg_action uses @color/ripple_on_primary and dual-ring focused strokes
+        action_root = ET.parse(RES / "drawable" / "bg_action.xml").getroot()
+        ripples = list(action_root.iter("ripple"))
+        self.assertEqual(len(ripples), 1)
+        self.assertEqual(ripples[0].attrib.get(f"{ANDROID_NS}color"), "@color/ripple_on_primary")
+        action_strokes = {
+            (s.attrib.get(f"{ANDROID_NS}width"), s.attrib.get(f"{ANDROID_NS}color"))
+            for s in action_root.iter("stroke")
+        }
+        self.assertIn(("2dp", "@color/text_primary"), action_strokes)
+        self.assertIn(("2dp", "@color/focus_ring_inner"), action_strokes)
+
+        # dashboard_header.xml and activity_app_update.xml place bg_horizon_scrim between art and text
+        for layout_name in ("dashboard_header.xml", "activity_app_update.xml"):
+            root = ET.parse(RES / "layout" / layout_name).getroot()
+            horizon_frames = [
+                el for el in root.iter("FrameLayout")
+                if el.attrib.get(f"{ANDROID_NS}background") == "@drawable/bg_horizon"
+            ]
+            self.assertEqual(len(horizon_frames), 1, f"{layout_name} should have one bg_horizon FrameLayout")
+            children = list(horizon_frames[0])
+            tags = [child.tag for child in children]
+            self.assertEqual(tags, ["ImageView", "View", "LinearLayout"], f"{layout_name} scrim layer order mismatch")
+            self.assertEqual(
+                children[1].attrib.get(f"{ANDROID_NS}background"),
+                "@drawable/bg_horizon_scrim",
+            )
+
     def test_interactive_and_focus_drawables_declare_state_focused(self):
         android_ns = "{http://schemas.android.com/apk/res/android}"
         required_drawables = (
@@ -204,6 +347,126 @@ class AndroidResourceTest(unittest.TestCase):
                     len(strings[key]), min_len,
                     f"{folder}: {key}='{strings[key]}' should be a full weekday name",
                 )
+
+    def test_alarm_reliability_headings_and_button_descriptions(self):
+        styles_root = ET.parse(RES / "values" / "styles.xml").getroot()
+        style_defs = {}
+        for style in styles_root.findall("style"):
+            name = style.attrib["name"]
+            parent = style.attrib.get("parent")
+            if not parent and "." in name:
+                parent = name.rsplit(".", 1)[0]
+            items = {item.attrib["name"]: item.text for item in style.findall("item")}
+            style_defs[name] = (parent, items)
+
+        def resolve_style_attr(style_name, attr_name):
+            seen = set()
+            current = style_name
+            while current and current not in seen and current in style_defs:
+                seen.add(current)
+                parent, items = style_defs[current]
+                if attr_name in items:
+                    return items[attr_name]
+                current = parent.removeprefix("@style/") if parent else None
+            return None
+
+        self.assertIn("SectionHeading.Card", style_defs)
+        self.assertEqual(resolve_style_attr("SectionHeading.Card", "android:accessibilityHeading"), "true")
+        self.assertEqual(resolve_style_attr("SectionHeading.Card", "android:textSize"), "16sp")
+
+        layout_root = ET.parse(RES / "layout" / "activity_alarm_reliability.xml").getroot()
+
+        def is_heading(elem):
+            direct = elem.attrib.get(f"{ANDROID_NS}accessibilityHeading")
+            if direct is not None:
+                return direct == "true"
+            style_attr = elem.attrib.get("style", "")
+            if style_attr.startswith("@style/"):
+                return resolve_style_attr(style_attr.removeprefix("@style/"), "android:accessibilityHeading") == "true"
+            return False
+
+        expected_card_titles = {
+            "@string/alarm_reliability_exact_title",
+            "@string/alarm_reliability_notifications_title",
+            "@string/alarm_reliability_full_screen_title",
+            "@string/alarm_reliability_battery_title",
+            "@string/alarm_reliability_force_stop_title",
+        }
+        found_card_titles = set()
+        summary_title_found = False
+        action_buttons = {}
+        expected_button_ids = {
+            "@+id/btn_reliability_exact",
+            "@+id/btn_reliability_notifications",
+            "@+id/btn_reliability_full_screen",
+            "@+id/btn_reliability_battery",
+        }
+
+        for elem in layout_root.iter():
+            view_id = elem.attrib.get(f"{ANDROID_NS}id")
+            text_attr = elem.attrib.get(f"{ANDROID_NS}text")
+            if elem.tag == "TextView" and text_attr in expected_card_titles:
+                found_card_titles.add(text_attr)
+                self.assertTrue(
+                    is_heading(elem),
+                    f"Checklist card title {text_attr} must expose android:accessibilityHeading='true'",
+                )
+            elif view_id == "@+id/reliability_summary_title":
+                summary_title_found = True
+                self.assertFalse(
+                    is_heading(elem),
+                    "reliability_summary_title should remain a status banner rather than a heading",
+                )
+                self.assertEqual(elem.attrib.get(f"{ANDROID_NS}accessibilityLiveRegion"), "polite")
+            elif elem.tag == "Button" and view_id in expected_button_ids:
+                action_buttons[view_id] = (
+                    text_attr,
+                    elem.attrib.get(f"{ANDROID_NS}contentDescription"),
+                )
+
+        self.assertEqual(found_card_titles, expected_card_titles)
+        self.assertTrue(summary_title_found)
+        self.assertEqual(set(action_buttons.keys()), expected_button_ids)
+
+        desc_refs = []
+        for view_id, (text_ref, desc_ref) in action_buttons.items():
+            self.assertTrue(
+                bool(text_ref) and text_ref.startswith("@string/"),
+                f"{view_id} must reference a @string/... visible text",
+            )
+            self.assertTrue(
+                bool(desc_ref) and desc_ref.startswith("@string/"),
+                f"{view_id} must declare a @string/... android:contentDescription",
+            )
+            desc_refs.append(desc_ref)
+        self.assertEqual(len(desc_refs), len(set(desc_refs)), "Action buttons must use unique contentDescription keys")
+
+        for folder in ("values", "values-zh-rCN"):
+            strings = {
+                node.attrib["name"]: node.text or ""
+                for node in ET.parse(RES / folder / "strings.xml").findall("string")
+            }
+            resolved_descs = []
+            for view_id, (text_ref, desc_ref) in action_buttons.items():
+                text_key = text_ref.removeprefix("@string/")
+                desc_key = desc_ref.removeprefix("@string/")
+                self.assertIn(text_key, strings, f"{folder}: missing {text_key}")
+                self.assertIn(desc_key, strings, f"{folder}: missing {desc_key}")
+                visible_text = strings[text_key]
+                desc_text = strings[desc_key]
+                self.assertTrue(
+                    desc_text.startswith(visible_text),
+                    f"{folder}: {view_id} contentDescription '{desc_text}' must start with visible text '{visible_text}'",
+                )
+                self.assertGreater(
+                    len(desc_text), len(visible_text),
+                    f"{folder}: {view_id} contentDescription '{desc_text}' must add context beyond '{visible_text}'",
+                )
+                resolved_descs.append(desc_text)
+            self.assertEqual(
+                len(resolved_descs), len(set(resolved_descs)),
+                f"{folder}: action button contentDescriptions must be unique",
+            )
 
     def test_auto_backup_manifest_and_rules(self):
         manifest = ET.parse(APP / "AndroidManifest.xml").getroot()

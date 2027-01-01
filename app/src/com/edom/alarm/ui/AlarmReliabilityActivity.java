@@ -21,11 +21,13 @@ import com.edom.alarm.core.scheduler.AlarmCapabilityEvaluator;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.CapabilitySnapshot;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryPolicy;
+import com.edom.alarm.core.scheduler.AutoBackupRestorePolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 
 /** Unified alarm delivery readiness checklist and background keep-alive setup screen. */
 public final class AlarmReliabilityActivity extends Activity {
-    private static final String NOTIFICATIONS_REQUESTED = "notification_permission_requested";
+    private static final String NOTIFICATIONS_REQUESTED =
+            AutoBackupRestorePolicy.KEY_NOTIFICATIONS_REQUESTED;
 
     private AlarmApplication application;
     private AlarmCapabilityEvaluator evaluator;
@@ -64,7 +66,6 @@ public final class AlarmReliabilityActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        LocalizationManager.updateActivityLocale(this);
         setContentView(R.layout.activity_alarm_reliability);
 
         application = AlarmApplication.from(this);
