@@ -242,7 +242,8 @@
     <string name="ringtone_preview_error">无法试听这段铃声，请尝试其他铃声。</string>
     <string name="ringtone_busy">闹钟正在响铃，结束后可试听。</string>
     <string name="ringtone_silent">静音</string>
-    <string name="ringtone_browse_local">选择本地音频文件…</string>
+    <string name="ringtone_browse_local">添加本地音频</string>
+    <string name="ringtone_local_audio_subtitle">本地音频文件</string>
     <string name="ringtone_custom_audio">自定义音频</string>
     <string name="ringtone_permission_error">无法持久访问该音频文件，请选择其他文件。</string>
     <string name="ringtone_picker_unavailable">未找到可用于选择音频文件的文件管理器。</string>
