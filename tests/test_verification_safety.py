@@ -1,10 +1,10 @@
 """Exercise the real device-script entry points with a disposable fake adb."""
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 ADB = r"""#!/usr/bin/env bash

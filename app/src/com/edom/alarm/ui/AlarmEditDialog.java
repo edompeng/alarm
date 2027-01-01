@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.provider.Settings;
 import android.os.Bundle;
 import android.text.Editable;
@@ -20,6 +21,8 @@ import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.AlarmRingingService;
+import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -35,7 +38,7 @@ import java.util.Locale;
 public class AlarmEditDialog extends AlarmDialog {
 
     public interface OnAlarmSavedListener {
-        void onAlarmSaved(AlarmListAdapter.AlarmItemModel item);
+        boolean onAlarmSaved(AlarmListAdapter.AlarmItemModel item, boolean requiresPersistableGrant);
         void onAlarmDeleted(AlarmListAdapter.AlarmItemModel item);
     }
 
@@ -75,6 +78,7 @@ public class AlarmEditDialog extends AlarmDialog {
     private String mSelectedTargetDate = "";
     private String mSelectedAnchorDate = "";
     private int mValidationErrorRes = R.string.choose_repeat_days;
+    private boolean mPendingLocalRingtoneGrant;
     private AlertDialog mDeleteConfirmDialog;
     private DatePickerDialog mDatePickerDialog;
 
@@ -201,7 +205,14 @@ public class AlarmEditDialog extends AlarmDialog {
 
         mBtnPickRingtone.setOnClickListener(v -> {
             Intent picker = new Intent(getContext(), RingtonePickerActivity.class)
-                    .putExtra(RingtonePickerActivity.EXTRA_SELECTED_URI, mSelectedRingtoneUri);
+                    .putExtra(RingtonePickerActivity.EXTRA_SELECTED_URI, mSelectedRingtoneUri)
+                    .putExtra(RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT,
+                            mPendingLocalRingtoneGrant);
+            if (mPendingLocalRingtoneGrant && mSelectedRingtoneUri != null) {
+                picker.setData(Uri.parse(mSelectedRingtoneUri));
+                picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            }
             getOwnerActivity().startActivityForResult(picker, RingtonePickerActivity.PICK_SOUND);
         });
 
@@ -304,9 +315,22 @@ public class AlarmEditDialog extends AlarmDialog {
     }
 
     void applyRingtone(String uri, String title) {
-        boolean systemDefault = uri == null || uri.isEmpty()
-                || Settings.System.DEFAULT_ALARM_ALERT_URI.toString().equals(uri);
-        mSelectedRingtoneUri = systemDefault ? null : uri;
+        applyRingtone(uri, title, false);
+    }
+
+    void applyRingtone(String uri, String title, boolean requiresPersistableGrant) {
+        if (AlarmRingtoneMode.isSilent(uri)) {
+            mSelectedRingtoneUri = AlarmRingingService.SILENT_RINGTONE_URI;
+            mSelectedRingtoneTitle = getContext().getString(R.string.ringtone_silent);
+            mPendingLocalRingtoneGrant = false;
+            mTvRingtoneName.setText(mSelectedRingtoneTitle);
+            return;
+        }
+        Uri defaultUri = Settings.System.DEFAULT_ALARM_ALERT_URI;
+        String defaultUriString = defaultUri == null ? null : defaultUri.toString();
+        mSelectedRingtoneUri = AlarmRingtoneMode.resolveStorageUri(uri, defaultUriString);
+        boolean systemDefault = mSelectedRingtoneUri == null;
+        mPendingLocalRingtoneGrant = !systemDefault && requiresPersistableGrant;
         mSelectedRingtoneTitle = systemDefault || title == null || title.isEmpty()
                 ? getContext().getString(R.string.default_alarm_sound) : title;
         mTvRingtoneName.setText(mSelectedRingtoneTitle);
@@ -322,6 +346,8 @@ public class AlarmEditDialog extends AlarmDialog {
         state.putString(RingtonePickerActivity.EXTRA_SELECTED_TITLE, mSelectedRingtoneTitle);
         state.putString(STATE_TARGET_DATE, mSelectedTargetDate);
         state.putString(STATE_ANCHOR_DATE, mSelectedAnchorDate);
+        state.putBoolean(RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT,
+                mPendingLocalRingtoneGrant);
         state.putBoolean(STATE_DELETE_CONFIRM_OPEN,
                 mDeleteConfirmDialog != null && mDeleteConfirmDialog.isShowing());
         return state;
@@ -348,7 +374,8 @@ public class AlarmEditDialog extends AlarmDialog {
     public void onRestoreInstanceState(Bundle state) {
         super.onRestoreInstanceState(state);
         applyRingtone(state.getString(RingtonePickerActivity.EXTRA_SELECTED_URI),
-                state.getString(RingtonePickerActivity.EXTRA_SELECTED_TITLE));
+                state.getString(RingtonePickerActivity.EXTRA_SELECTED_TITLE),
+                state.getBoolean(RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT, false));
         mSelectedTargetDate = state.getString(STATE_TARGET_DATE, "");
         mSelectedAnchorDate = state.getString(STATE_ANCHOR_DATE, LocalDate.now().toString());
         updateRepeatSectionVisibility(mRgRepeat.getCheckedRadioButtonId());
@@ -547,8 +574,8 @@ public class AlarmEditDialog extends AlarmDialog {
                     android.widget.Toast.LENGTH_SHORT).show();
             return;
         }
-        if (mListener != null) {
-            mListener.onAlarmSaved(item);
+        if (mListener != null && !mListener.onAlarmSaved(item, mPendingLocalRingtoneGrant)) {
+            return;
         }
         dismiss();
     }

@@ -205,6 +205,8 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
             application.registrationGateway().cancel(alarmId);
             if (alarm.quickNap || ExpiredAlarmPolicy.shouldDeleteExpired(application)) {
                 application.alarmStore().delete(alarmId);
+                application.ringtoneUriPermissionManager()
+                        .pruneUnreferencedPermissions(application.alarmStore().loadAll());
             } else {
                 application.alarmStore().save(alarm.withEnabled(false));
             }
