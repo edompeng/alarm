@@ -253,22 +253,6 @@ public class HolidaySyncManager {
         return rules(context).isWorkday(date);
     }
 
-    public static boolean isStatutoryWorkday(Context context, String dateStr) {
-        try {
-            return isStatutoryWorkday(context, LocalDate.parse(dateStr));
-        } catch (DateTimeParseException ignored) {
-            return true;
-        }
-    }
-
-    public static Set<String> getCachedHolidays(Context context) {
-        return rules(context).holidays;
-    }
-
-    public static Set<String> getCachedWorkdays(Context context) {
-        return rules(context).workdays;
-    }
-
     /** Clears the in-memory holiday rules cache so the next read reloads from storage. */
     public static void invalidateCache() {
         COORDINATOR.invalidateCache();

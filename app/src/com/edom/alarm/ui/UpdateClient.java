@@ -152,9 +152,12 @@ final class UpdateClient {
             if (resolver.update(target, values, null, null) != 1) throw new IOException("Cannot publish");
             published = true;
             preferences.edit().putLong("saved_id", ContentUris.parseId(target))
-                    .putString("saved_sha256", release.sha256).apply();
+                    .putString("saved_sha256", release.sha256)
+                    .putLong("saved_version_code", release.versionCode)
+                    .putString("saved_version_name", release.versionName)
+                    .apply();
             // Duplicate names receive their final suffix only after IS_PENDING is cleared.
-            String name = displayName(target);
+            String name = displayName(target, 0);
             return name == null ? release.fileName() : name;
         } finally {
             if (!published) resolver.delete(target, null, null);
@@ -163,31 +166,41 @@ final class UpdateClient {
 
     String findSaved(UpdateRelease release) {
         long id = preferences.getLong("saved_id", -1);
-        if (id < 0 || !release.sha256.equals(preferences.getString("saved_sha256", null))) return null;
+        if (id < 0 || !release.sha256.equals(preferences.getString("saved_sha256", null))
+                || preferences.getLong("saved_version_code", -1) != release.versionCode
+                || !release.versionName.equals(preferences.getString("saved_version_name", null))) {
+            return null;
+        }
         Uri uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
-        // The user can move, replace or delete a public download. Recheck the bytes and package.
+        // The user can move, replace or delete a public download. Stream-verify its bytes directly.
         try {
-            String name = displayName(uri);
+            String name = displayName(uri, release.sizeBytes);
             if (name == null) return null;
-            try (InputStream in = app.getContentResolver().openInputStream(uri);
-                    OutputStream out = new FileOutputStream(pending)) {
+            try (InputStream in = app.getContentResolver().openInputStream(uri)) {
                 if (in == null) return null;
-                release.copyVerified(in, out, ignored -> {});
+                release.verifyStream(in);
             }
-            verifyPackage(release);
             return name;
         } catch (IOException | RuntimeException ignored) {
             return null;
-        } finally {
-            discard();
         }
     }
 
-    private String displayName(Uri target) {
-        String[] columns = { MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH };
+    private String displayName(Uri target, long expectedSize) {
+        String[] columns = {
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.IS_PENDING,
+        };
         try (Cursor cursor = app.getContentResolver().query(target, columns, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()
                     && (Environment.DIRECTORY_DOWNLOADS + "/").equals(cursor.getString(1))) {
+                if (!cursor.isNull(3) && cursor.getInt(3) != 0) return null;
+                if (expectedSize > 0 && !cursor.isNull(2)) {
+                    long reportedSize = cursor.getLong(2);
+                    if (reportedSize > 0 && reportedSize != expectedSize) return null;
+                }
                 return cursor.getString(0);
             }
         } catch (RuntimeException ignored) {

@@ -38,6 +38,9 @@ public final class NextOccurrenceCalculatorTest {
     queriesScheduledDatesAndFutureOccurrenceForOneShotAndQuickNap();
     checksFutureOccurrenceAcrossDisabledAlarmsAnd370DayHorizon();
     supportsDefaultQueryMethodsOnLambdaCalculators();
+    resolvesOneShotTargetDateFuturePastSkippedMalformedAndDst();
+    appliesStatutoryRestDaysForWeekendsHolidaysMakeupWorkdaysAndSkips();
+    resolvesCustomIntervalRecurrenceAcrossRolloversLeapYearsDstAndSkips();
   }
 
   private static void resolvesCustomDayBitmaskUsingSundayAsBitZero() {
@@ -428,6 +431,224 @@ public final class NextOccurrenceCalculatorTest {
     AlarmDeliveryTestSupport.assertTrue(
         lambda.hasFutureOccurrence(daily, now, UTC),
         "default hasFutureOccurrence works on single-method lambda implementations");
+  }
+
+  private static void resolvesOneShotTargetDateFuturePastSkippedMalformedAndDst() {
+    NextOccurrenceCalculator calculator = new DefaultNextOccurrenceCalculator(new FakeHolidayCalendar());
+    Instant now = Instant.parse("2026-06-07T12:00:00Z");
+
+    StoredAlarm futureTarget =
+        alarm(0, 0, false, Collections.emptySet(), 9, 0).withTargetDate("2026-06-15");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-06-15T09:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(futureTarget, now, UTC),
+        "future targetDate schedules on that exact date");
+    AlarmDeliveryTestSupport.assertTrue(
+        calculator.isScheduledOnDate(futureTarget, LocalDate.of(2026, 6, 15), now, UTC),
+        "targetDate is scheduled on its exact date");
+    AlarmDeliveryTestSupport.assertFalse(
+        calculator.isScheduledOnDate(futureTarget, LocalDate.of(2026, 6, 8), now, UTC),
+        "targetDate does not match tomorrow");
+    AlarmDeliveryTestSupport.assertTrue(
+        calculator.hasFutureOccurrence(futureTarget, now, UTC),
+        "unskipped future targetDate has a future occurrence");
+
+    StoredAlarm todayTarget =
+        alarm(0, 0, false, Collections.emptySet(), 15, 0).withTargetDate("2026-06-07");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-06-07T15:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(todayTarget, now, UTC),
+        "today targetDate before alarm time triggers today");
+    AlarmDeliveryTestSupport.assertEquals(
+        0L,
+        calculator.calculateNextTriggerAtMs(todayTarget, Instant.parse("2026-06-07T15:00:00Z"), UTC),
+        "today targetDate at or after alarm time expires");
+    AlarmDeliveryTestSupport.assertFalse(
+        calculator.hasFutureOccurrence(todayTarget, Instant.parse("2026-06-07T15:00:00Z"), UTC),
+        "elapsed today targetDate has no future occurrence");
+
+    StoredAlarm pastTarget =
+        alarm(0, 0, false, Collections.emptySet(), 9, 0).withTargetDate("2026-06-06");
+    AlarmDeliveryTestSupport.assertEquals(
+        0L,
+        calculator.calculateNextTriggerAtMs(pastTarget, now, UTC),
+        "past targetDate returns 0");
+    AlarmDeliveryTestSupport.assertFalse(
+        calculator.isScheduledOnDate(pastTarget, LocalDate.of(2026, 6, 6), now, UTC),
+        "past targetDate is not scheduled");
+    AlarmDeliveryTestSupport.assertFalse(
+        calculator.hasFutureOccurrence(pastTarget, now, UTC),
+        "past targetDate has no future occurrence");
+
+    StoredAlarm skippedTarget =
+        alarm(0, 0, false, Set.of("2026-06-15"), 9, 0).withTargetDate("2026-06-15");
+    AlarmDeliveryTestSupport.assertEquals(
+        0L,
+        calculator.calculateNextTriggerAtMs(skippedTarget, now, UTC),
+        "skipped targetDate does not roll over");
+    AlarmDeliveryTestSupport.assertFalse(
+        calculator.hasFutureOccurrence(skippedTarget, now, UTC),
+        "skipped targetDate exhausts future occurrences");
+    AlarmDeliveryTestSupport.assertTrue(
+        calculator.isScheduledOnDate(skippedTarget, LocalDate.of(2026, 6, 15), now, UTC),
+        "isScheduledOnDate ignores skippedDates for targetDate");
+
+    StoredAlarm malformedTarget =
+        alarm(0, 0, false, Collections.emptySet(), 9, 0).withTargetDate("2026-02-30");
+    AlarmDeliveryTestSupport.assertEquals(
+        0L,
+        calculator.calculateNextTriggerAtMs(malformedTarget, now, UTC),
+        "malformed targetDate returns 0 safely");
+    AlarmDeliveryTestSupport.assertFalse(
+        calculator.hasFutureOccurrence(malformedTarget, now, UTC),
+        "malformed targetDate has no future occurrence");
+
+    ZoneId newYork = ZoneId.of("America/New_York");
+    StoredAlarm dstGapTarget =
+        alarm(0, 0, false, Collections.emptySet(), 2, 30).withTargetDate("2026-03-08");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-03-08T07:30:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(dstGapTarget, Instant.parse("2026-03-08T05:00:00Z"), newYork),
+        "targetDate shifts DST gap forward deterministically");
+    StoredAlarm dstOverlapTarget =
+        alarm(0, 0, false, Collections.emptySet(), 1, 30).withTargetDate("2026-11-01");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-11-01T05:30:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(dstOverlapTarget, Instant.parse("2026-11-01T04:00:00Z"), newYork),
+        "targetDate chooses earlier DST overlap offset deterministically");
+  }
+
+  private static void appliesStatutoryRestDaysForWeekendsHolidaysMakeupWorkdaysAndSkips() {
+    FakeHolidayCalendar holidayCalendar = new FakeHolidayCalendar();
+    holidayCalendar.addWorkday(LocalDate.of(2026, 6, 8));  // Monday workday
+    holidayCalendar.addWorkday(LocalDate.of(2026, 6, 9));  // Tuesday workday
+    // Wednesday 2026-06-10 is a statutory holiday (not in workdays)
+    holidayCalendar.addWorkday(LocalDate.of(2026, 6, 11)); // Thursday workday
+    holidayCalendar.addWorkday(LocalDate.of(2026, 6, 12)); // Friday workday
+    holidayCalendar.addWorkday(LocalDate.of(2026, 6, 13)); // Saturday make-up workday
+    // Sunday 2026-06-14 is a rest day
+    NextOccurrenceCalculator calculator = new DefaultNextOccurrenceCalculator(holidayCalendar);
+
+    StoredAlarm restDays = alarm(3, 0, false, Collections.emptySet(), 8, 0);
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-06-10T08:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(restDays, Instant.parse("2026-06-08T07:00:00Z"), UTC),
+        "statutory rest days rings on mid-week statutory holiday");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-06-14T08:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(restDays, Instant.parse("2026-06-12T12:00:00Z"), UTC),
+        "statutory rest days skips make-up Saturday workday and rings on Sunday");
+
+    StoredAlarm skippedHoliday = alarm(3, 0, false, Set.of("2026-06-10"), 8, 0);
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-06-14T08:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(skippedHoliday, Instant.parse("2026-06-08T07:00:00Z"), UTC),
+        "skipping statutory holiday advances to the next rest day");
+
+    StoredAlarm disabledRestDays = skippedHoliday.withEnabled(false);
+    Instant now = Instant.parse("2026-06-08T07:00:00Z");
+    AlarmDeliveryTestSupport.assertTrue(
+        calculator.isScheduledOnDate(disabledRestDays, LocalDate.of(2026, 6, 10), now, UTC),
+        "isScheduledOnDate returns true on statutory holiday even when disabled and skipped");
+    AlarmDeliveryTestSupport.assertFalse(
+        calculator.isScheduledOnDate(disabledRestDays, LocalDate.of(2026, 6, 13), now, UTC),
+        "isScheduledOnDate returns false on make-up Saturday workday");
+    AlarmDeliveryTestSupport.assertTrue(
+        calculator.isScheduledOnDate(disabledRestDays, LocalDate.of(2026, 6, 14), now, UTC),
+        "isScheduledOnDate returns true on rest-day Sunday");
+    AlarmDeliveryTestSupport.assertTrue(
+        calculator.hasFutureOccurrence(disabledRestDays, now, UTC),
+        "disabled rest-day alarm reports future occurrence");
+  }
+
+  private static void resolvesCustomIntervalRecurrenceAcrossRolloversLeapYearsDstAndSkips() {
+    NextOccurrenceCalculator calculator = new DefaultNextOccurrenceCalculator(new FakeHolidayCalendar());
+
+    // N=2 with past anchorDate: 2026-06-01 + 6 = 2026-06-07 (time elapsed) -> next is 2026-06-09.
+    StoredAlarm everyTwoDays =
+        alarm(4, 0, false, Collections.emptySet(), 9, 0).withIntervalSchedule(2, "2026-06-01");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-06-09T09:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(everyTwoDays, Instant.parse("2026-06-07T10:00:00Z"), UTC),
+        "N=2 interval advances to next even day from past anchor");
+
+    // N=3 with future anchorDate: does not trigger before anchorDate.
+    StoredAlarm futureAnchor =
+        alarm(4, 0, false, Collections.emptySet(), 9, 0).withIntervalSchedule(3, "2026-06-20");
+    Instant nowJune7 = Instant.parse("2026-06-07T10:00:00Z");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-06-20T09:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(futureAnchor, nowJune7, UTC),
+        "future anchorDate starts ringing on anchorDate");
+    AlarmDeliveryTestSupport.assertFalse(
+        calculator.isScheduledOnDate(futureAnchor, LocalDate.of(2026, 6, 17), nowJune7, UTC),
+        "dates before anchorDate are not scheduled even if congruent mod N");
+    AlarmDeliveryTestSupport.assertTrue(
+        calculator.isScheduledOnDate(futureAnchor, LocalDate.of(2026, 6, 20), nowJune7, UTC),
+        "anchorDate itself is scheduled");
+    AlarmDeliveryTestSupport.assertTrue(
+        calculator.isScheduledOnDate(futureAnchor, LocalDate.of(2026, 6, 23), nowJune7, UTC),
+        "anchorDate + N is scheduled");
+    AlarmDeliveryTestSupport.assertFalse(
+        calculator.isScheduledOnDate(futureAnchor, LocalDate.of(2026, 6, 22), nowJune7, UTC),
+        "non-multiple after anchorDate is not scheduled");
+
+    // N=365 boundary within MAX_SEARCH_DAYS (370).
+    StoredAlarm annual =
+        alarm(4, 0, false, Collections.emptySet(), 9, 0).withIntervalSchedule(365, "2026-06-08");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2027-06-08T09:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(annual, Instant.parse("2026-06-08T10:00:00Z"), UTC),
+        "N=365 interval resolves 365 days ahead within search horizon");
+
+    // Leap year rollover (2028 has Feb 29).
+    StoredAlarm leapTwo =
+        alarm(4, 0, false, Collections.emptySet(), 9, 0).withIntervalSchedule(2, "2028-02-27");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2028-02-29T09:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(leapTwo, Instant.parse("2028-02-27T10:00:00Z"), UTC),
+        "N=2 from 2028-02-27 lands on leap day 2028-02-29");
+    StoredAlarm leapThree =
+        alarm(4, 0, false, Collections.emptySet(), 9, 0).withIntervalSchedule(3, "2028-02-27");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2028-03-01T09:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(leapThree, Instant.parse("2028-02-27T10:00:00Z"), UTC),
+        "N=3 from 2028-02-27 rolls across leap day to 2028-03-01");
+
+    // Skipped interval occurrence advances to anchor + N.
+    StoredAlarm skippedAnchor =
+        alarm(4, 0, false, Set.of("2026-06-07"), 9, 0).withIntervalSchedule(2, "2026-06-07");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-06-09T09:00:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(skippedAnchor, Instant.parse("2026-06-07T08:00:00Z"), UTC),
+        "skipping an interval date advances to the following interval occurrence");
+    AlarmDeliveryTestSupport.assertTrue(
+        calculator.hasFutureOccurrence(skippedAnchor.withEnabled(false), Instant.parse("2026-06-07T08:00:00Z"), UTC),
+        "disabled skipped interval alarm still has future occurrences");
+
+    // DST gap on custom interval.
+    ZoneId newYork = ZoneId.of("America/New_York");
+    StoredAlarm dstInterval =
+        alarm(4, 0, false, Collections.emptySet(), 2, 30).withIntervalSchedule(2, "2026-03-06");
+    AlarmDeliveryTestSupport.assertEquals(
+        Instant.parse("2026-03-08T07:30:00Z").toEpochMilli(),
+        calculator.calculateNextTriggerAtMs(dstInterval, Instant.parse("2026-03-07T12:00:00Z"), newYork),
+        "custom interval handles DST gap deterministically");
+
+    // Invalid interval or anchor returns 0 safely.
+    StoredAlarm missingAnchor = alarm(4, 0, false, Collections.emptySet(), 9, 0).withIntervalSchedule(3, "");
+    StoredAlarm malformedAnchor =
+        alarm(4, 0, false, Collections.emptySet(), 9, 0).withIntervalSchedule(3, "bad-date");
+    StoredAlarm zeroInterval =
+        alarm(4, 0, false, Collections.emptySet(), 9, 0).withIntervalSchedule(0, "2026-06-07");
+    AlarmDeliveryTestSupport.assertEquals(
+        0L, calculator.calculateNextTriggerAtMs(missingAnchor, nowJune7, UTC), "missing anchor returns 0");
+    AlarmDeliveryTestSupport.assertEquals(
+        0L, calculator.calculateNextTriggerAtMs(malformedAnchor, nowJune7, UTC), "malformed anchor returns 0");
+    AlarmDeliveryTestSupport.assertEquals(
+        0L, calculator.calculateNextTriggerAtMs(zeroInterval, nowJune7, UTC), "zero interval returns 0");
+    AlarmDeliveryTestSupport.assertFalse(
+        calculator.hasFutureOccurrence(missingAnchor, nowJune7, UTC), "missing anchor has no future occurrence");
   }
 
   private static StoredAlarm alarm(
