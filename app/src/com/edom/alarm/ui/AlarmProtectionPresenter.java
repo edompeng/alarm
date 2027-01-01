@@ -126,9 +126,11 @@ public final class AlarmProtectionPresenter {
                 .setTitle(R.string.missed_rings_title)
                 .setMessage(message.toString())
                 .setPositiveButton(R.string.confirm, (d, which) -> {
+                    List<String> outcomeIds = new ArrayList<>(outcomes.size());
                     for (MissedAlarmOutcome outcome : outcomes) {
-                        store.acknowledgeMissedOutcome(outcome.outcomeId);
+                        outcomeIds.add(outcome.outcomeId);
                     }
+                    store.acknowledgeMissedOutcomes(outcomeIds);
                 })
                 .setCancelable(false)
                 .show();
