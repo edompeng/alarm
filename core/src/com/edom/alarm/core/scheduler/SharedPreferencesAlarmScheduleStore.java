@@ -7,7 +7,9 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -411,6 +413,26 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
 
     @Override
     public void acknowledgeMissedOutcome(String outcomeId) {
+        if (outcomeId == null) {
+            return;
+        }
+        acknowledgeMissedOutcomes(Collections.singletonList(outcomeId));
+    }
+
+    @Override
+    public void acknowledgeMissedOutcomes(Collection<String> outcomeIds) {
+        if (outcomeIds == null || outcomeIds.isEmpty()) {
+            return;
+        }
+        Set<String> targetIds = new HashSet<>(outcomeIds.size());
+        for (String outcomeId : outcomeIds) {
+            if (outcomeId != null) {
+                targetIds.add(outcomeId);
+            }
+        }
+        if (targetIds.isEmpty()) {
+            return;
+        }
         synchronized (PREFERENCES_LOCK) {
             JSONArray current = readJsonArray(MISSED_OUTCOMES_KEY);
             JSONArray retained = new JSONArray();
@@ -418,7 +440,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             for (int i = 0; i < current.length(); i++) {
                 try {
                     JSONObject outcome = current.getJSONObject(i);
-                    if (Objects.equals(outcome.optString("outcome_id", ""), outcomeId)) {
+                    if (targetIds.contains(outcome.optString("outcome_id", ""))) {
                         removed = true;
                     } else {
                         retained.put(outcome);
