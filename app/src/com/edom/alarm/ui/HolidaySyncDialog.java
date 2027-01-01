@@ -40,6 +40,9 @@ final class HolidaySyncDialog extends AlarmDialog {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.dialog_holiday_sync);
+        applyDialogTitle(
+                mActivity.getString(R.string.holiday_sync_title),
+                findViewById(R.id.tv_holiday_sync_title));
 
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(mActivity);
 

@@ -1,5 +1,7 @@
 package com.edom.alarm.core.scheduler;
 
+import com.edom.alarm.core.audio.AlarmAudioCrescendo;
+import com.edom.alarm.core.audio.HapticWaveformFactory;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -73,6 +75,10 @@ public final class AlarmDeliveryModels {
         public final String ringtoneUri;
         public final String ringtoneTitle;
         public final boolean vibrateEnabled;
+        public final int crescendoSeconds;
+        public final int targetVolumePercent;
+        public final String vibrationPattern;
+        public final int vibrationIntensity;
         public final Set<String> skippedDates;
         public final long nextTriggerAtMs;
         public final long occurrenceGeneration;
@@ -109,7 +115,7 @@ public final class AlarmDeliveryModels {
                 String sourceJson) {
             this(id, hour, minute, enabled, repeatMode, daysBitmask, label, quickNap, ringtoneUri,
                     ringtoneTitle, vibrateEnabled, skippedDates, nextTriggerAtMs, occurrenceGeneration,
-                    occurrenceId, lastClaimedOccurrenceId, missedState, sourceJson, 0, "", 0, "");
+                    occurrenceId, lastClaimedOccurrenceId, missedState, sourceJson, "", 0, "");
         }
 
         public StoredAlarm(
@@ -135,18 +141,22 @@ public final class AlarmDeliveryModels {
                 int intervalDays,
                 String anchorDate) {
             this(id, hour, minute, enabled, repeatMode, daysBitmask, label, quickNap, ringtoneUri,
-                    ringtoneTitle, vibrateEnabled, skippedDates, nextTriggerAtMs, occurrenceGeneration,
-                    occurrenceId, lastClaimedOccurrenceId, missedState, sourceJson, 0,
-                    targetDate, intervalDays, anchorDate);
+                    ringtoneTitle, vibrateEnabled, AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
+                    HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
+                    HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY, skippedDates,
+                    nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
+                    missedState, sourceJson, 0, targetDate, intervalDays, anchorDate);
         }
 
         private StoredAlarm(
                 long id, int hour, int minute, boolean enabled, int repeatMode, int daysBitmask,
                 String label, boolean quickNap, String ringtoneUri, String ringtoneTitle,
-                boolean vibrateEnabled, Set<String> skippedDates, long nextTriggerAtMs,
-                long occurrenceGeneration, String occurrenceId, String lastClaimedOccurrenceId,
-                MissedState missedState, String sourceJson, int snoozeCount,
-                String targetDate, int intervalDays, String anchorDate) {
+                boolean vibrateEnabled, int crescendoSeconds, int targetVolumePercent,
+                String vibrationPattern, int vibrationIntensity, Set<String> skippedDates,
+                long nextTriggerAtMs, long occurrenceGeneration, String occurrenceId,
+                String lastClaimedOccurrenceId, MissedState missedState, String sourceJson,
+                int snoozeCount, String targetDate, int intervalDays, String anchorDate) {
             if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
                 throw new IllegalArgumentException("Invalid alarm time");
             }
@@ -168,6 +178,10 @@ public final class AlarmDeliveryModels {
             this.ringtoneUri = ringtoneUri;
             this.ringtoneTitle = ringtoneTitle == null ? "Default Alarm Sound" : ringtoneTitle;
             this.vibrateEnabled = vibrateEnabled;
+            this.crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(crescendoSeconds);
+            this.targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent);
+            this.vibrationPattern = HapticWaveformFactory.normalizePatternName(vibrationPattern);
+            this.vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(vibrationIntensity);
             this.skippedDates = Collections.unmodifiableSet(
                     new LinkedHashSet<>(skippedDates == null ? Collections.emptySet() : skippedDates));
             this.nextTriggerAtMs = nextTriggerAtMs;
@@ -198,30 +212,47 @@ public final class AlarmDeliveryModels {
 
         public StoredAlarm withSnoozeCount(int count) {
             return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
-                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates,
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
+                    targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
                     missedState, sourceJson, count, targetDate, intervalDays, anchorDate);
         }
 
         public StoredAlarm withSkippedDates(Set<String> dates) {
             return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
-                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, dates,
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
+                    targetVolumePercent, vibrationPattern, vibrationIntensity, dates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
                     missedState, sourceJson, snoozeCount, targetDate, intervalDays, anchorDate);
         }
 
         public StoredAlarm withTargetDate(String nextTargetDate) {
             return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
-                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates,
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
+                    targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
                     missedState, sourceJson, snoozeCount, nextTargetDate, intervalDays, anchorDate);
         }
 
         public StoredAlarm withIntervalSchedule(int nextIntervalDays, String nextAnchorDate) {
             return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
-                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates,
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
+                    targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
                     missedState, sourceJson, snoozeCount, targetDate, nextIntervalDays, nextAnchorDate);
+        }
+
+        public StoredAlarm withAudioHaptics(
+                int nextCrescendoSeconds,
+                int nextTargetVolumePercent,
+                String nextVibrationPattern,
+                int nextVibrationIntensity) {
+            return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, nextCrescendoSeconds,
+                    nextTargetVolumePercent, nextVibrationPattern, nextVibrationIntensity,
+                    skippedDates, nextTriggerAtMs, occurrenceGeneration, occurrenceId,
+                    lastClaimedOccurrenceId, missedState, sourceJson, snoozeCount, targetDate,
+                    intervalDays, anchorDate);
         }
 
         public StoredAlarm withEnabled(boolean value) {
@@ -252,9 +283,10 @@ public final class AlarmDeliveryModels {
                 String nextClaimed,
                 MissedState nextMissed) {
             return new StoredAlarm(id, hour, minute, nextEnabled, repeatMode, daysBitmask, label,
-                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates, nextTrigger,
-                    nextGeneration, nextOccurrence, nextClaimed, nextMissed, sourceJson, snoozeCount,
-                    targetDate, intervalDays, anchorDate);
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
+                    targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
+                    nextTrigger, nextGeneration, nextOccurrence, nextClaimed, nextMissed,
+                    sourceJson, snoozeCount, targetDate, intervalDays, anchorDate);
         }
     }
 

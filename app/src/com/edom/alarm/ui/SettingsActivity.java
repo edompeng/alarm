@@ -29,11 +29,14 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 import com.edom.alarm.ui.SettingsSnoozeBinding.BackupOperationGuard;
 import com.edom.alarm.ui.SettingsSnoozeBinding.OptionList;
 import com.edom.alarm.ui.SettingsSnoozeBinding.SpinnerSelectionGuard;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -116,6 +119,7 @@ public final class SettingsActivity extends Activity {
     private View mBtnImportJson;
 
     private HolidaySyncDialog mHolidaySyncDialog;
+    private AlertDialog mBackupDialog;
     private String mInitialLanguage;
     private boolean mAdvanceChanged;
     private boolean mBackupRestored;
@@ -136,7 +140,6 @@ public final class SettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        LocalizationManager.updateActivityLocale(this);
         setContentView(R.layout.activity_settings);
 
         mApplication = AlarmApplication.from(this);
@@ -173,8 +176,13 @@ public final class SettingsActivity extends Activity {
         mRbLangZh = findViewById(R.id.rb_lang_zh);
         mRbLangEn = findViewById(R.id.rb_lang_en);
         TextView tvVersion = findViewById(R.id.tv_settings_version);
-        tvVersion.setText(AppVersionUtils.getFormattedVersion(this));
-        findViewById(R.id.row_version_updates).setOnClickListener(v -> AppUpdateActivity.open(this));
+        String version = AppVersionUtils.getFormattedVersion(this);
+        tvVersion.setText(version);
+        View rowVersionUpdates = findViewById(R.id.row_version_updates);
+        rowVersionUpdates.setContentDescription(getString(R.string.settings_version_entry, version));
+        rowVersionUpdates.setOnClickListener(v -> AppUpdateActivity.open(this));
+        AccessibilityHelper.applyButtonRole(
+                rowVersionUpdates, getString(R.string.action_open_updates));
 
         // Advanced controls
         findViewById(R.id.row_holiday_sync).setOnClickListener(v -> openHolidaySyncDialog(null));
@@ -229,6 +237,7 @@ public final class SettingsActivity extends Activity {
                 dialog.dismiss();
             }
         }
+        dismissBackupDialog();
         super.onDestroy();
     }
 
@@ -524,19 +533,26 @@ public final class SettingsActivity extends Activity {
         Context appContext = getApplicationContext();
         BACKUP_IO_EXECUTOR.execute(() -> {
             BackupDocument document = null;
+            List<StoredAlarm> existingSnapshot = Collections.emptyList();
             int errorMessageRes = 0;
             try {
                 document = AlarmBackupStorage.readAndValidate(appContext, sourceUri);
+                existingSnapshot = mApplication.alarmStore().loadAll();
             } catch (BackupFormatException invalid) {
-                errorMessageRes = invalid.reason == BackupFormatException.Reason.UNSUPPORTED_VERSION
-                        ? R.string.backup_import_unsupported_version
-                        : R.string.backup_import_invalid_json;
+                if (invalid.reason == BackupFormatException.Reason.UNSUPPORTED_VERSION) {
+                    errorMessageRes = R.string.backup_import_unsupported_version;
+                } else if (invalid.reason == BackupFormatException.Reason.PAYLOAD_TOO_LARGE) {
+                    errorMessageRes = R.string.backup_import_too_large;
+                } else {
+                    errorMessageRes = R.string.backup_import_invalid_json;
+                }
             } catch (Exception failed) {
                 errorMessageRes = R.string.backup_import_read_failed;
             } finally {
                 BACKUP_GUARD.release();
             }
             final BackupDocument parsedDocument = document;
+            final List<StoredAlarm> snapshot = existingSnapshot;
             final int errorRes = errorMessageRes;
             mMainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) {
@@ -547,24 +563,40 @@ public final class SettingsActivity extends Activity {
                     showImportError(errorRes);
                     return;
                 }
-                promptImportMode(parsedDocument);
+                if (!snapshot.isEmpty()) {
+                    promptImportMode(parsedDocument, snapshot, false);
+                } else {
+                    applyBackupImport(parsedDocument, ImportMode.REPLACE, snapshot);
+                }
             });
         });
     }
 
-    private void promptImportMode(BackupDocument document) {
-        new AlertDialog.Builder(this)
+    private void promptImportMode(
+            BackupDocument document,
+            List<StoredAlarm> expectedExisting,
+            boolean concurrentChangeDetected) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        dismissBackupDialog();
+        int messageRes = concurrentChangeDetected
+                ? R.string.backup_import_conflict_message
+                : R.string.backup_import_mode_message;
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.backup_import_mode_title)
-                .setMessage(getString(R.string.backup_import_mode_message, document.alarms.size()))
+                .setMessage(getString(messageRes, document.alarms.size()))
                 .setPositiveButton(R.string.backup_import_merge,
-                        (dialog, which) -> applyBackupImport(document, ImportMode.MERGE))
+                        (d, which) -> applyBackupImport(document, ImportMode.MERGE, expectedExisting))
                 .setNegativeButton(R.string.backup_import_replace,
-                        (dialog, which) -> applyBackupImport(document, ImportMode.REPLACE))
+                        (d, which) -> applyBackupImport(document, ImportMode.REPLACE, expectedExisting))
                 .setNeutralButton(R.string.cancel, null)
-                .show();
+                .create();
+        showBackupDialog(dialog);
     }
 
-    private void applyBackupImport(BackupDocument document, ImportMode mode) {
+    private void applyBackupImport(
+            BackupDocument document, ImportMode mode, List<StoredAlarm> expectedExisting) {
         if (!BACKUP_GUARD.tryAcquire()) {
             return;
         }
@@ -578,10 +610,13 @@ public final class SettingsActivity extends Activity {
                         mApplication.alarmStore(),
                         mApplication.registrationGateway(),
                         document,
-                        mode);
-                mApplication.reconciler().reconcile(ReconcileReason.BACKUP_RESTORED);
-                mApplication.ringtoneUriPermissionManager()
-                        .pruneUnreferencedPermissions(mApplication.alarmStore().loadAll());
+                        mode,
+                        expectedExisting);
+                if (!importResult.conflictDetected) {
+                    mApplication.reconciler().reconcile(ReconcileReason.BACKUP_RESTORED);
+                    mApplication.ringtoneUriPermissionManager()
+                            .pruneUnreferencedPermissions(mApplication.alarmStore().loadAll());
+                }
             } catch (RuntimeException failed) {
                 importResult = null;
             } finally {
@@ -597,6 +632,10 @@ public final class SettingsActivity extends Activity {
                     showImportError(R.string.backup_import_read_failed);
                     return;
                 }
+                if (result.conflictDetected) {
+                    promptImportMode(document, result.latestExistingAlarms, true);
+                    return;
+                }
                 if (result.holidayUrlChanged) {
                     HolidaySyncManager.checkAndSyncAuto(
                             this,
@@ -606,9 +645,12 @@ public final class SettingsActivity extends Activity {
                 mBackupRestored = true;
                 mAdvanceChanged = true;
                 updateResultIntent();
-                Toast.makeText(this,
-                        getString(R.string.backup_import_success, result.importedAlarmCount),
-                        Toast.LENGTH_LONG).show();
+                String message = getString(R.string.backup_import_success, result.importedAlarmCount);
+                if (result.ringtoneFallbackCount > 0) {
+                    message = message + "\n" + getString(
+                            R.string.backup_import_ringtone_fallback, result.ringtoneFallbackCount);
+                }
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show();
                 if (result.languageChanged) {
                     recreate();
                     return;
@@ -629,11 +671,36 @@ public final class SettingsActivity extends Activity {
     }
 
     private void showImportError(int messageRes) {
-        new AlertDialog.Builder(this)
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        dismissBackupDialog();
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.backup_import_failed_title)
                 .setMessage(messageRes)
                 .setPositiveButton(R.string.confirm, null)
-                .show();
+                .create();
+        showBackupDialog(dialog);
+    }
+
+    private void showBackupDialog(AlertDialog dialog) {
+        mBackupDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (mBackupDialog == d) {
+                mBackupDialog = null;
+            }
+        });
+        dialog.show();
+    }
+
+    private void dismissBackupDialog() {
+        if (mBackupDialog != null) {
+            AlertDialog dialog = mBackupDialog;
+            mBackupDialog = null;
+            if (dialog.isShowing()) {
+                dialog.dismiss();
+            }
+        }
     }
 
     private void attachSpinnerUserInteractionTracker(
