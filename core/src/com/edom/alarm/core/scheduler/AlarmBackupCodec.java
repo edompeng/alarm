@@ -35,12 +35,12 @@ public final class AlarmBackupCodec {
     public static final String LANG_ZH = "zh";
     public static final String LANG_EN = "en";
     public static final int NAP_PRESET_COUNT = 4;
-    public static final String SILENT_RINGTONE_URI = "silent";
+    public static final String SILENT_RINGTONE_URI = AlarmRingtoneMode.SILENT_RINGTONE_URI;
 
     private AlarmBackupCodec() {}
 
     public static boolean isSilentRingtone(String ringtoneUri) {
-        return SILENT_RINGTONE_URI.equals(ringtoneUri);
+        return AlarmRingtoneMode.isSilent(ringtoneUri);
     }
 
     public enum ImportMode {

@@ -28,6 +28,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
 import com.edom.alarm.core.scheduler.NapDuration;
+import com.edom.alarm.core.scheduler.RingtoneUriPermissionManager;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 
@@ -104,6 +105,8 @@ public class MainActivity extends Activity {
 
     private Button mActiveAlarm;
     private final Runnable mRingChanged = this::refreshActiveAlarm;
+    private final HolidaySyncManager.OnHolidayRulesUpdatedListener mHolidayRulesListener =
+            this::onHolidayRulesUpdated;
     private Button mBtnNap1;
     private Button mBtnNap2;
     private Button mBtnNap3;
@@ -230,7 +233,8 @@ public class MainActivity extends Activity {
         if (savedInstanceState != null && savedInstanceState.containsKey(STATE_ACTIVE_DIALOG)) {
             restoreActiveDialog(savedInstanceState.getBundle(STATE_ACTIVE_DIALOG));
         }
-        HolidaySyncManager.checkAndSyncAuto(this, this::onHolidayRulesUpdated);
+        HolidaySyncManager.addRulesUpdatedListener(mHolidayRulesListener);
+        HolidaySyncManager.checkAndSyncAuto(this, mHolidayRulesListener);
     }
 
     private void showTrackedDialog(
@@ -292,7 +296,7 @@ public class MainActivity extends Activity {
                     rescheduleAllAdvanceNotifications();
                 }
             }
-        }, this::onHolidayRulesUpdated, new SettingsDialog.OnBackupActionListener() {
+        }, mHolidayRulesListener, new SettingsDialog.OnBackupActionListener() {
             @Override
             public void onExportBackup() {
                 startExportBackup();
@@ -455,7 +459,9 @@ public class MainActivity extends Activity {
                 && data != null && mActiveDialog instanceof AlarmEditDialog && mActiveDialog.isShowing()) {
             ((AlarmEditDialog) mActiveDialog).applyRingtone(
                     data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_URI),
-                    data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_TITLE));
+                    data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_TITLE),
+                    data.getBooleanExtra(
+                            RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT, false));
         } else if (requestCode == REQUEST_CODE_EXPORT_BACKUP && resultCode == RESULT_OK
                 && data != null && data.getData() != null) {
             handleExportBackupResult(data.getData());
@@ -593,6 +599,8 @@ public class MainActivity extends Activity {
                 if (!importResult.conflictDetected) {
                     reconcileReport = mApplication.reconciler()
                             .reconcile(ReconcileReason.BACKUP_RESTORED);
+                    mApplication.ringtoneUriPermissionManager()
+                            .pruneUnreferencedPermissions(mAlarmStore.loadAll());
                 }
             } catch (RuntimeException failed) {
                 mCountdownHandler.post(() -> {
@@ -614,7 +622,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (result.holidayUrlChanged) {
-                    HolidaySyncManager.checkAndSyncAuto(this, this::onHolidayRulesUpdated);
+                    HolidaySyncManager.checkAndSyncAuto(this, mHolidayRulesListener);
                 }
                 String message = getString(R.string.backup_import_success, result.importedAlarmCount);
                 if (result.ringtoneFallbackCount > 0) {
@@ -644,6 +652,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        HolidaySyncManager.removeRulesUpdatedListener(mHolidayRulesListener);
         if (mActiveDialog != null) {
             Dialog dialog = mActiveDialog;
             clearActiveDialog();
@@ -806,11 +815,31 @@ public class MainActivity extends Activity {
         Toast.makeText(this, getString(R.string.toast_nap_scheduled, when), Toast.LENGTH_SHORT).show();
     }
 
+    private enum SaveAlarmOutcome {
+        SAVED,
+        SAVED_UNREGISTERED,
+        STALE,
+        PERMISSION_DENIED,
+        SAVE_FAILED
+    }
+
     private final AlarmEditDialog.OnAlarmSavedListener mSavedListener = new AlarmEditDialog.OnAlarmSavedListener() {
         @Override
-        public void onAlarmSaved(AlarmListAdapter.AlarmItemModel item) {
-            if (!saveAlarm(item)) {
-                return;
+        public boolean onAlarmSaved(
+                AlarmListAdapter.AlarmItemModel item, boolean requiresPersistableGrant) {
+            SaveAlarmOutcome outcome = saveAlarmWithRingtone(item, requiresPersistableGrant);
+            if (outcome == SaveAlarmOutcome.PERMISSION_DENIED) {
+                Toast.makeText(MainActivity.this, R.string.ringtone_permission_error,
+                        Toast.LENGTH_LONG).show();
+                return false;
+            }
+            if (outcome == SaveAlarmOutcome.SAVE_FAILED) {
+                Toast.makeText(MainActivity.this, R.string.ring_command_retry,
+                        Toast.LENGTH_LONG).show();
+                return false;
+            }
+            if (outcome != SaveAlarmOutcome.SAVED) {
+                return true;
             }
 
             // Report the schedule that was actually persisted (holidays, repeat mode,
@@ -827,6 +856,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(MainActivity.this, R.string.toast_save_success, Toast.LENGTH_SHORT)
                         .show();
             }
+            return true;
         }
 
         @Override
@@ -891,6 +921,8 @@ public class MainActivity extends Activity {
     private void removeAlarm(long id) {
         mAlarmStore.delete(id);
         reconcileAlarmAndPresent(id);
+        mApplication.ringtoneUriPermissionManager()
+                .pruneUnreferencedPermissions(mAlarmStore.loadAll());
     }
 
     private boolean isCurrent(AlarmListAdapter.AlarmItemModel item) {
@@ -910,15 +942,35 @@ public class MainActivity extends Activity {
     }
 
     private boolean saveAlarm(AlarmListAdapter.AlarmItemModel item) {
+        return saveAlarmWithRingtone(item, false) == SaveAlarmOutcome.SAVED;
+    }
+
+    private SaveAlarmOutcome saveAlarmWithRingtone(
+            AlarmListAdapter.AlarmItemModel item, boolean requiresPersistableGrant) {
         if (!isCurrent(item)) {
-            return false;
+            return SaveAlarmOutcome.STALE;
         }
         StoredAlarm updated = item.toStoredAlarm();
-        mAlarmStore.save(updated);
+        RingtoneUriPermissionManager.SaveStatus status =
+                mApplication.ringtoneUriPermissionManager().commitAlarmRingtoneSave(
+                        updated.ringtoneUri,
+                        requiresPersistableGrant,
+                        () -> {
+                            mAlarmStore.save(updated);
+                            return true;
+                        },
+                        mAlarmStore::loadAll);
+        if (status == RingtoneUriPermissionManager.SaveStatus.PERMISSION_DENIED) {
+            return SaveAlarmOutcome.PERMISSION_DENIED;
+        }
+        if (status == RingtoneUriPermissionManager.SaveStatus.SAVE_FAILED) {
+            return SaveAlarmOutcome.SAVE_FAILED;
+        }
         if (updated.enabled && updated.occurrenceId.isEmpty()) {
             cancelAlarmInSystem(updated.id);
         }
-        return confirmRegistration(updated, reconcileAlarmAndPresent(updated.id));
+        boolean registered = confirmRegistration(updated, reconcileAlarmAndPresent(updated.id));
+        return registered ? SaveAlarmOutcome.SAVED : SaveAlarmOutcome.SAVED_UNREGISTERED;
     }
 
     private boolean confirmRegistration(StoredAlarm alarm, ReconcileReport report) {
@@ -1000,6 +1052,8 @@ public class MainActivity extends Activity {
 
     private ReconcileReport reconcileAndPresent() {
         ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_RESUME);
+        mApplication.ringtoneUriPermissionManager()
+                .pruneUnreferencedPermissions(mAlarmStore.loadAll());
         loadAlarms();
         mProtectionPresenter.present(report);
         return report;

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Unit test verifying statutory holiday configuration generation, schema conformance,
 file integrity of core/src/assets/holidays_2026.json, and alignment with HolidaySyncManager.
@@ -6,7 +5,6 @@ file integrity of core/src/assets/holidays_2026.json, and alignment with Holiday
 
 import json
 import os
-import re
 import sys
 import unittest
 
@@ -14,7 +12,6 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, REPO_ROOT)
 
 from scripts.generate_holiday_config import (
-    OFFICIAL_CALENDAR_DATA,
     generate_baseline,
     generate_year_config,
     validate_config,
