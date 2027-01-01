@@ -24,6 +24,7 @@ jobs:
   init-version:
     name: Initialize Release Version
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.gen-ver.outputs.version }}
       version_tag: ${{ steps.gen-ver.outputs.version_tag }}
@@ -51,6 +52,7 @@ jobs:
     name: Android (Build, Test & Package)
     needs: [init-version]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       APP_VERSION_NAME: ${{ needs.init-version.outputs.version }}
       APP_VERSION_CODE: ${{ needs.init-version.outputs.version_code }}
@@ -185,6 +187,7 @@ jobs:
     name: Sign & Package Android Release
     needs: [init-version, build-android-and-linux]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: github.event_name != 'pull_request'
     environment: production-release
     env:
@@ -309,6 +312,7 @@ jobs:
     name: Publish Android Release
     needs: [init-version, sign-and-package-release]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: github.event_name != 'pull_request'
     permissions:
       contents: write
