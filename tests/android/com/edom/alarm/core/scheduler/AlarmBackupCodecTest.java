@@ -51,6 +51,7 @@ public final class AlarmBackupCodecTest {
         legacyBackupWithoutRecurrenceFieldsRemainsCompatible();
         legacyBackupWithoutSnoozeOverridesOrRingTimeoutRemainsCompatible();
         invalidVolumeAndMathSettingsFallBackToDefaults();
+        volumeKeyActionBackupRoundTripAndFallback();
         stripsTransientDeliveryFieldsOnExportAndImport();
         excludesQuickNapAlarmsOnExportAndImport();
         mergeAndReplaceModesWithRingtoneFallback();
@@ -787,7 +788,7 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(
                 RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
                 decoded.settings.volumeKeyAction,
-                "missing volumeKeyAction defaults to snooze");
+                "missing volumeKeyAction defaults to RingingKeyPolicy.DEFAULT_VOLUME_ACTION");
         AlarmDeliveryTestSupport.assertEquals(
                 MathChallenge.DEFAULT_ENABLED,
                 decoded.settings.mathChallengeEnabled,
@@ -827,6 +828,77 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(
                 Integer.valueOf(2), snakeDecoded.alarms.get(0).snoozeMaxCount,
                 "snake_case snooze_max_count decoded");
+    }
+
+    private static void volumeKeyActionBackupRoundTripAndFallback() throws Exception {
+        for (String action : new String[] {
+            RingingKeyPolicy.VOLUME_ACTION_SNOOZE,
+            RingingKeyPolicy.VOLUME_ACTION_DISMISS,
+            RingingKeyPolicy.VOLUME_ACTION_VOLUME,
+            RingingKeyPolicy.VOLUME_ACTION_NONE
+        }) {
+            BackupSettings settings = new BackupSettings(
+                    AlarmBackupCodec.LANG_EN,
+                    true,
+                    30,
+                    10,
+                    3,
+                    15,
+                    false,
+                    action,
+                    true,
+                    "",
+                    AlarmBackupCodec.defaultNapPresets(),
+                    Collections.emptySet(),
+                    Collections.emptySet());
+            String json = AlarmBackupCodec.encode(new BackupDocument(
+                    AlarmBackupCodec.SCHEMA_VERSION,
+                    1700000000000L,
+                    settings,
+                    Collections.emptyList()));
+            BackupDocument decoded = AlarmBackupCodec.decode(json);
+            AlarmDeliveryTestSupport.assertEquals(
+                    action,
+                    decoded.settings.volumeKeyAction,
+                    "volumeKeyAction round-trips cleanly: " + action);
+            AlarmDeliveryTestSupport.assertEquals(
+                    15,
+                    decoded.settings.ringTimeoutMinutes,
+                    "ringTimeoutMinutes is preserved alongside volumeKeyAction");
+        }
+
+        String invalidJson = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"app\": \"com.edom.alarm\",\n"
+                + "  \"settings\": {\"volumeKeyAction\": \"invalid_action\"},\n"
+                + "  \"alarms\": []\n"
+                + "}";
+        AlarmDeliveryTestSupport.assertEquals(
+                RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                AlarmBackupCodec.decode(invalidJson).settings.volumeKeyAction,
+                "invalid volumeKeyAction falls back to default snooze");
+
+        String numericTypeJson = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"app\": \"com.edom.alarm\",\n"
+                + "  \"settings\": {\"volumeKeyAction\": 123},\n"
+                + "  \"alarms\": []\n"
+                + "}";
+        AlarmDeliveryTestSupport.assertEquals(
+                RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                AlarmBackupCodec.decode(numericTypeJson).settings.volumeKeyAction,
+                "wrong-type volumeKeyAction falls back to default snooze");
+
+        String snakeCaseVolumeJson = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"app\": \"com.edom.alarm\",\n"
+                + "  \"settings\": {\"volume_key_action\": \"volume\"},\n"
+                + "  \"alarms\": []\n"
+                + "}";
+        AlarmDeliveryTestSupport.assertEquals(
+                RingingKeyPolicy.VOLUME_ACTION_VOLUME,
+                AlarmBackupCodec.decode(snakeCaseVolumeJson).settings.volumeKeyAction,
+                "snake_case volume_key_action alias is decoded");
     }
 
     private static void legacyBackupWithoutRecurrenceFieldsRemainsCompatible() throws Exception {

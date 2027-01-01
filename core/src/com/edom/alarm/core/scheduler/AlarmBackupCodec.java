@@ -319,6 +319,39 @@ public final class AlarmBackupCodec {
                 int advanceNotificationMinutes,
                 int snoozeIntervalMinutes,
                 int snoozeMaxCount,
+                int ringTimeoutMinutes,
+                boolean powerButtonDismissEnabled,
+                String volumeKeyAction,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    ringTimeoutMinutes,
+                    powerButtonDismissEnabled,
+                    volumeKeyAction,
+                    MathChallenge.DEFAULT_ENABLED,
+                    MathChallenge.DEFAULT_DIFFICULTY,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates,
+                    CrescendoPolicy.DEFAULT_SECONDS);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
                 boolean powerButtonDismissEnabled,
                 String volumeKeyAction,
                 boolean mathChallengeEnabled,
@@ -996,7 +1029,10 @@ public final class AlarmBackupCodec {
                     ? requireBoolean(map.get("powerButtonDismissEnabled"),
                             "settings.powerButtonDismissEnabled")
                     : true;
-            String volumeKeyAction = decodeVolumeKeyAction(map.get("volumeKeyAction"));
+            Object rawVolumeKeyAction = map.containsKey("volumeKeyAction")
+                    ? map.get("volumeKeyAction")
+                    : map.get(RingingKeyPolicy.KEY_VOLUME_ACTION);
+            String volumeKeyAction = decodeVolumeKeyAction(rawVolumeKeyAction);
             boolean mathChallengeEnabled =
                     decodeMathChallengeEnabled(map.get("mathChallengeEnabled"));
             int mathChallengeDifficulty =
@@ -1238,7 +1274,6 @@ public final class AlarmBackupCodec {
         }
         return MathChallenge.DEFAULT_DIFFICULTY;
     }
-
     private static String validateLanguage(String value) {
         if (LANG_SYSTEM.equals(value) || LANG_ZH.equals(value) || LANG_EN.equals(value)) {
             return value;

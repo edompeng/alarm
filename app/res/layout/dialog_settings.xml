@@ -312,7 +312,6 @@
                     android:text="@string/math_difficulty_medium" />
             </RadioGroup>
         </LinearLayout>
-
         <!-- Alarm Lifecycle: Delete Expired Alarms -->
         <LinearLayout
             android:layout_width="match_parent"

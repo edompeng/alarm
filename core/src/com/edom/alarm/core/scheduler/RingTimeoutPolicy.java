@@ -37,7 +37,11 @@ public final class RingTimeoutPolicy {
                 ? base : base.createDeviceProtectedStorageContext();
         SharedPreferences preferences = deContext.getSharedPreferences(
                 DirectBootStoragePolicy.PREFERENCES_NAME, Context.MODE_PRIVATE);
-        return clampMinutes(preferences.getInt(KEY_MINUTES, DEFAULT_MINUTES));
+        try {
+            return clampMinutes(preferences.getInt(KEY_MINUTES, DEFAULT_MINUTES));
+        } catch (ClassCastException ignored) {
+            return DEFAULT_MINUTES;
+        }
     }
 
     /** Reads the configured ring timeout in milliseconds from device-protected alarm preferences. */

@@ -9,7 +9,8 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
 public final class RingingKeyPolicyTest {
 
     public static void main(String[] args) {
-        System.exit(AlarmDeliveryTestSupport.runSuite("RingingKeyPolicyTest", RingingKeyPolicyTest::run));
+        System.exit(AlarmDeliveryTestSupport.runSuite(
+                "RingingKeyPolicyTest", RingingKeyPolicyTest::run));
     }
 
     private static void run() {
@@ -27,6 +28,9 @@ public final class RingingKeyPolicyTest {
                 RingingKeyPolicy.VolumeAction.fromPreference(null),
                 "null preference falls back to SNOOZE");
         assertEquals(RingingKeyPolicy.VolumeAction.SNOOZE,
+                RingingKeyPolicy.VolumeAction.fromPreference(""),
+                "empty preference falls back to SNOOZE");
+        assertEquals(RingingKeyPolicy.VolumeAction.SNOOZE,
                 RingingKeyPolicy.VolumeAction.fromPreference("unknown"),
                 "unknown preference falls back to SNOOZE");
         assertEquals(RingingKeyPolicy.VolumeAction.SNOOZE,
@@ -35,6 +39,12 @@ public final class RingingKeyPolicyTest {
         assertEquals(RingingKeyPolicy.VolumeAction.DISMISS,
                 RingingKeyPolicy.VolumeAction.fromPreference("dismiss"),
                 "dismiss preference parses to DISMISS");
+        assertEquals(RingingKeyPolicy.VolumeAction.VOLUME,
+                RingingKeyPolicy.VolumeAction.fromPreference("volume"),
+                "volume preference parses to VOLUME");
+        assertEquals(RingingKeyPolicy.VolumeAction.VOLUME,
+                RingingKeyPolicy.VolumeAction.fromPreference("  VOLUME  "),
+                "volume preference trims and normalizes case");
         assertEquals(RingingKeyPolicy.VolumeAction.NONE,
                 RingingKeyPolicy.VolumeAction.fromPreference("none"),
                 "none preference parses to NONE");
@@ -56,7 +66,17 @@ public final class RingingKeyPolicyTest {
                 "volume dismiss stops directly when math challenge is off");
         assertEquals(RingingKeyPolicy.ActionOutcome.OPEN_CHALLENGE,
                 RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.DISMISS, true, true),
-                "volume dismiss opens math challenge when enabled");
+                "volume dismiss opens math challenge instead of bypassing it");
+
+        assertEquals(RingingKeyPolicy.ActionOutcome.ADJUST_VOLUME,
+                RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.VOLUME, true, false),
+                "volume control adjusts alarm volume when challenge is off");
+        assertEquals(RingingKeyPolicy.ActionOutcome.ADJUST_VOLUME,
+                RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.VOLUME, true, true),
+                "volume control only adjusts volume and never bypasses math challenge");
+        assertEquals(RingingKeyPolicy.ActionOutcome.ADJUST_VOLUME,
+                RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.VOLUME, false, true),
+                "volume control still adjusts volume when snooze is exhausted and challenge is on");
 
         assertEquals(RingingKeyPolicy.ActionOutcome.NO_OP,
                 RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.NONE, true, false),
@@ -73,6 +93,8 @@ public final class RingingKeyPolicyTest {
                 "DISMISS_DIRECT outcome consumes volume key");
         assertTrue(RingingKeyPolicy.shouldConsumeVolumeKey(RingingKeyPolicy.ActionOutcome.OPEN_CHALLENGE),
                 "OPEN_CHALLENGE outcome consumes volume key");
+        assertFalse(RingingKeyPolicy.shouldConsumeVolumeKey(RingingKeyPolicy.ActionOutcome.ADJUST_VOLUME),
+                "ADJUST_VOLUME outcome passes volume key through to system alarm volume control");
         assertFalse(RingingKeyPolicy.shouldConsumeVolumeKey(RingingKeyPolicy.ActionOutcome.NO_OP),
                 "NO_OP outcome passes volume key through to system alarm volume control");
         assertFalse(RingingKeyPolicy.shouldConsumeVolumeKey(null),
@@ -84,6 +106,11 @@ public final class RingingKeyPolicyTest {
                 RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.SNOOZE, false, false);
         assertFalse(RingingKeyPolicy.shouldConsumeVolumeKey(snoozeExhausted),
                 "exhausted snooze passes volume key through to system alarm volume");
+
+        RingingKeyPolicy.ActionOutcome volumeControl =
+                RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.VOLUME, true, true);
+        assertFalse(RingingKeyPolicy.shouldConsumeVolumeKey(volumeControl),
+                "VOLUME action passes volume key through without bypassing challenge");
 
         RingingKeyPolicy.ActionOutcome noneAction =
                 RingingKeyPolicy.resolveVolumeKey(RingingKeyPolicy.VolumeAction.NONE, true, true);

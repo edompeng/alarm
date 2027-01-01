@@ -23,6 +23,7 @@
     <string name="volume_key_action_summary">Choose what pressing a volume key does while an alarm rings</string>
     <string name="volume_action_snooze">Snooze</string>
     <string name="volume_action_dismiss">Dismiss</string>
+    <string name="volume_action_volume">Control volume</string>
     <string name="volume_action_none">Do nothing</string>
     <string name="math_challenge_title">Math Challenge</string>
     <string name="math_challenge_summary">Solve one arithmetic problem before dismissing an alarm</string>
@@ -264,6 +265,7 @@
     <string name="volume_snooze">Press a volume key to snooze</string>
     <string name="volume_dismiss">Press a volume key to dismiss</string>
     <string name="volume_dismiss_challenge">Press a volume key to open math challenge</string>
+    <string name="volume_control_hint">Use volume keys to adjust alarm volume</string>
     <string name="dismiss_power_hint">Press the power button to dismiss</string>
     <string name="dismiss_power_challenge_hint">Press the power button to open math challenge</string>
     <string name="math_challenge_prompt">Solve to dismiss alarm</string>

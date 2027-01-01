@@ -242,10 +242,7 @@ public final class RingingActivity extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
             SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
-            RingingKeyPolicy.VolumeAction volumeAction =
-                    RingingKeyPolicy.VolumeAction.fromPreference(prefs.getString(
-                            SettingsDialog.KEY_VOLUME_KEY_ACTION,
-                            SettingsDialog.DEFAULT_VOLUME_KEY_ACTION));
+            RingingKeyPolicy.VolumeAction volumeAction = readVolumeKeyAction(prefs);
             RingingKeyPolicy.ActionOutcome outcome = RingingKeyPolicy.resolveVolumeKey(
                     volumeAction, canSnooze, isMathChallengeEnabled(prefs));
             if (!RingingKeyPolicy.shouldConsumeVolumeKey(outcome)) {
@@ -309,11 +306,7 @@ public final class RingingActivity extends Activity {
 
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
         boolean mathChallengeEnabled = isMathChallengeEnabled(prefs);
-        RingingKeyPolicy.VolumeAction volumeAction = RingingKeyPolicy.VolumeAction.fromPreference(
-                prefs.getString(
-                        SettingsDialog.KEY_VOLUME_KEY_ACTION,
-                        SettingsDialog.DEFAULT_VOLUME_KEY_ACTION));
-
+        RingingKeyPolicy.VolumeAction volumeAction = readVolumeKeyAction(prefs);
         String hint = "";
         if (AlarmApplication.from(this).audioGate().isAudioFailed(alarmId, occurrenceId)) {
             hint = getString(R.string.alarm_audio_fallback_hint);
@@ -326,12 +319,34 @@ public final class RingingActivity extends Activity {
         } else if (volumeAction == RingingKeyPolicy.VolumeAction.DISMISS) {
             hint = appendHintLine(hint, getString(mathChallengeEnabled
                     ? R.string.volume_dismiss_challenge : R.string.volume_dismiss));
+        } else if (volumeAction == RingingKeyPolicy.VolumeAction.VOLUME) {
+            hint = appendHintLine(hint, getString(R.string.volume_control_hint));
         }
         if (prefs.getBoolean(SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
             hint = appendHintLine(hint, getString(mathChallengeEnabled
                     ? R.string.dismiss_power_challenge_hint : R.string.dismiss_power_hint));
         }
         ((TextView) findViewById(R.id.tv_ring_hint)).setText(hint);
+    }
+
+    private static RingingKeyPolicy.VolumeAction readVolumeKeyAction(SharedPreferences prefs) {
+        try {
+            return RingingKeyPolicy.VolumeAction.fromPreference(prefs.getString(
+                    SettingsDialog.KEY_VOLUME_KEY_ACTION,
+                    SettingsDialog.DEFAULT_VOLUME_KEY_ACTION));
+        } catch (ClassCastException ignored) {
+            return RingingKeyPolicy.VolumeAction.SNOOZE;
+        }
+    }
+
+    private static boolean isMathChallengeEnabled(SharedPreferences prefs) {
+        try {
+            return prefs.getBoolean(
+                    SettingsDialog.KEY_MATH_CHALLENGE_ENABLED,
+                    SettingsDialog.DEFAULT_MATH_CHALLENGE_ENABLED);
+        } catch (ClassCastException ignored) {
+            return SettingsDialog.DEFAULT_MATH_CHALLENGE_ENABLED;
+        }
     }
 
     private static String appendHintLine(String existing, String line) {
@@ -343,12 +358,6 @@ public final class RingingActivity extends Activity {
 
     private boolean isMathChallengeEnabled() {
         return isMathChallengeEnabled(DirectBootStorage.alarmPreferences(this));
-    }
-
-    private static boolean isMathChallengeEnabled(SharedPreferences prefs) {
-        return prefs.getBoolean(
-                SettingsDialog.KEY_MATH_CHALLENGE_ENABLED,
-                SettingsDialog.DEFAULT_MATH_CHALLENGE_ENABLED);
     }
 
     private void handleDismissRequest() {
@@ -442,7 +451,6 @@ public final class RingingActivity extends Activity {
             imm.hideSoftInputFromWindow(etMathAnswer.getWindowToken(), 0);
         }
     }
-
     private void setCommandPending(boolean pending) {
         commandPending = pending;
         if (swipeBar != null) {

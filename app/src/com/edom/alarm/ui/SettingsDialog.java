@@ -209,15 +209,17 @@ public class SettingsDialog extends AlarmDialog {
         mSwPowerDismiss = findViewById(R.id.sw_power_button_dismiss);
         mSwPowerDismiss.setChecked(prefs.getBoolean(KEY_POWER_DISMISS, DEFAULT_POWER_DISMISS));
 
-        // Ringing behaviour: volume key action (Snooze, Dismiss, Do nothing)
+        // Ringing behaviour: volume key action (Snooze, Dismiss, Control volume, Do nothing)
         RingingKeyPolicy.VolumeAction[] volumeActions = {
                 RingingKeyPolicy.VolumeAction.SNOOZE,
                 RingingKeyPolicy.VolumeAction.DISMISS,
+                RingingKeyPolicy.VolumeAction.VOLUME,
                 RingingKeyPolicy.VolumeAction.NONE
         };
         String[] volumeLabels = {
                 mActivity.getString(R.string.volume_action_snooze),
                 mActivity.getString(R.string.volume_action_dismiss),
+                mActivity.getString(R.string.volume_action_volume),
                 mActivity.getString(R.string.volume_action_none)
         };
         mSpVolumeKeyAction = findViewById(R.id.sp_volume_key_action);
@@ -225,8 +227,14 @@ public class SettingsDialog extends AlarmDialog {
                 mActivity, android.R.layout.simple_spinner_item, volumeLabels);
         volumeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         mSpVolumeKeyAction.setAdapter(volumeAdapter);
-        RingingKeyPolicy.VolumeAction savedVolumeAction = RingingKeyPolicy.VolumeAction.fromPreference(
-                prefs.getString(KEY_VOLUME_KEY_ACTION, DEFAULT_VOLUME_KEY_ACTION));
+        String rawVolumeAction;
+        try {
+            rawVolumeAction = prefs.getString(KEY_VOLUME_KEY_ACTION, DEFAULT_VOLUME_KEY_ACTION);
+        } catch (ClassCastException ignored) {
+            rawVolumeAction = DEFAULT_VOLUME_KEY_ACTION;
+        }
+        RingingKeyPolicy.VolumeAction savedVolumeAction =
+                RingingKeyPolicy.VolumeAction.fromPreference(rawVolumeAction);
         int volumeIndex = 0;
         for (int i = 0; i < volumeActions.length; i++) {
             if (volumeActions[i] == savedVolumeAction) {
@@ -253,7 +261,6 @@ public class SettingsDialog extends AlarmDialog {
         } else {
             ((RadioButton) findViewById(R.id.rb_math_easy)).setChecked(true);
         }
-
         // Alarm lifecycle: delete alarms that can never ring again
         mSwDeleteExpired = findViewById(R.id.sw_delete_expired_alarms);
         mSwDeleteExpired.setChecked(
@@ -284,8 +291,7 @@ public class SettingsDialog extends AlarmDialog {
                 prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES));
         populateSnooze(mSpSnoozeLimit, limits, false,
                 prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT));
-        populateRingTimeout(RingTimeoutPolicy.clampMinutes(
-                prefs.getInt(RingTimeoutPolicy.KEY_MINUTES, RingTimeoutPolicy.DEFAULT_MINUTES)));
+        populateRingTimeout(RingTimeoutPolicy.minutes(mActivity));
         mSwAdvance.setOnCheckedChangeListener((view, checked) ->
                 mRgAdvanceTime.setVisibility(checked ? View.VISIBLE : View.GONE));
         mRgAdvanceTime.setVisibility(advEnabled ? View.VISIBLE : View.GONE);

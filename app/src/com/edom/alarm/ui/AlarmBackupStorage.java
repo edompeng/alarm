@@ -333,15 +333,19 @@ final class AlarmBackupStorage {
         if (snoozeLimit < -1) {
             snoozeLimit = SnoozePolicy.DEFAULT_LIMIT;
         }
-        int ringTimeoutMinutes = RingTimeoutPolicy.clampMinutes(
-                prefs.getInt(RingTimeoutPolicy.KEY_MINUTES, RingTimeoutPolicy.DEFAULT_MINUTES));
+        int ringTimeoutMinutes = RingTimeoutPolicy.minutes(context);
         boolean powerDismiss = prefs.getBoolean(
                 SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS);
-        String volumeKeyAction = RingingKeyPolicy.VolumeAction.fromPreference(
-                        prefs.getString(
-                                SettingsDialog.KEY_VOLUME_KEY_ACTION,
-                                SettingsDialog.DEFAULT_VOLUME_KEY_ACTION))
-                .toPreference();
+        String rawVolumeAction;
+        try {
+            rawVolumeAction = prefs.getString(
+                    SettingsDialog.KEY_VOLUME_KEY_ACTION,
+                    SettingsDialog.DEFAULT_VOLUME_KEY_ACTION);
+        } catch (ClassCastException ignored) {
+            rawVolumeAction = SettingsDialog.DEFAULT_VOLUME_KEY_ACTION;
+        }
+        String volumeKeyAction =
+                RingingKeyPolicy.VolumeAction.fromPreference(rawVolumeAction).toPreference();
         boolean mathChallengeEnabled = prefs.getBoolean(
                 SettingsDialog.KEY_MATH_CHALLENGE_ENABLED,
                 SettingsDialog.DEFAULT_MATH_CHALLENGE_ENABLED);
