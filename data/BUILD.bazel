@@ -4,7 +4,24 @@ package(default_visibility = ["//visibility:public"])
 
 cc_library(
     name = "alarm_data",
-    srcs = glob(["src/**/*.cc"]),
-    hdrs = glob(["src/**/*.h"]),
+    srcs = [
+        "src/db/alarm_database_helper.cc",
+        "src/model/alarm_entity.cc",
+        "src/repository/alarm_repository_impl.cc",
+        "src/repository/holiday_repository_impl.cc",
+    ],
+    hdrs = [
+        "src/db/alarm_database_helper.h",
+        "src/model/alarm_entity.h",
+        "src/model/holiday_entity.h",
+        "src/repository/alarm_repository_impl.h",
+        "src/repository/holiday_repository_impl.h",
+        "src/repository/i_alarm_repository.h",
+        "src/repository/i_holiday_repository.h",
+    ],
+    copts = [
+        "-Wall",
+        "-Wextra",
+    ],
     linkopts = ["-lsqlite3"],
 )

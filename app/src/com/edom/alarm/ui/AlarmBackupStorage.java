@@ -27,9 +27,12 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Android Storage Access Framework and SharedPreferences bridge for manual JSON backup and restore.
@@ -116,15 +119,49 @@ final class AlarmBackupStorage {
             AlarmRegistrationGateway gateway,
             BackupDocument document,
             ImportMode mode) {
+        // Perform external ringtone I/O before entering the store's critical section.
+        Map<String, Boolean> ringtoneAvailability = new HashMap<>();
+        for (StoredAlarm alarm : document.alarms) {
+            String uriStr = alarm.ringtoneUri;
+            if (!ringtoneAvailability.containsKey(uriStr)) {
+                ringtoneAvailability.put(uriStr, isRingtoneAvailable(context, uriStr));
+            }
+        }
+        Predicate<String> inMemoryRingtoneCheck =
+                uriStr -> Boolean.TRUE.equals(ringtoneAvailability.get(uriStr));
+
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        List<StoredAlarm> existing = store.loadAll();
         String defaultTitle = context.getString(R.string.default_alarm_sound);
-        List<StoredAlarm> merged = AlarmBackupCodec.mergeAlarms(
-                existing,
-                document.alarms,
-                mode,
-                uriStr -> isRingtoneAvailable(context, uriStr),
-                defaultTitle);
+        List<StoredAlarm> existing;
+        List<StoredAlarm> merged;
+        if (store instanceof SharedPreferencesAlarmScheduleStore) {
+            SharedPreferencesAlarmScheduleStore.AtomicImportCommit commit =
+                    ((SharedPreferencesAlarmScheduleStore) store).replaceAllAtomically(
+                            current -> AlarmBackupCodec.mergeAlarms(
+                                    current,
+                                    document.alarms,
+                                    mode,
+                                    inMemoryRingtoneCheck,
+                                    defaultTitle));
+            existing = commit.previousAlarms;
+            merged = commit.committedAlarms;
+        } else {
+            existing = store.loadAll();
+            merged = AlarmBackupCodec.mergeAlarms(
+                    existing,
+                    document.alarms,
+                    mode,
+                    inMemoryRingtoneCheck,
+                    defaultTitle);
+            if (mode == ImportMode.REPLACE) {
+                for (StoredAlarm old : existing) {
+                    store.delete(old.id);
+                }
+            }
+            for (StoredAlarm alarm : merged) {
+                store.save(alarm);
+            }
+        }
 
         if (mode == ImportMode.REPLACE) {
             Set<Long> retainedIds = new HashSet<>();
@@ -136,19 +173,6 @@ final class AlarmBackupStorage {
                     gateway.cancel(old.id);
                     gateway.cancelAdvanceNotification(old.id);
                 }
-            }
-        }
-
-        if (store instanceof SharedPreferencesAlarmScheduleStore) {
-            ((SharedPreferencesAlarmScheduleStore) store).replaceAll(merged);
-        } else {
-            if (mode == ImportMode.REPLACE) {
-                for (StoredAlarm old : existing) {
-                    store.delete(old.id);
-                }
-            }
-            for (StoredAlarm alarm : merged) {
-                store.save(alarm);
             }
         }
 

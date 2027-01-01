@@ -1,0 +1,235 @@
+package com.edom.alarm.ui;
+
+import com.edom.alarm.core.scheduler.SnoozePolicy;
+import com.edom.alarm.ui.SettingsSnoozeBinding.BackupOperationGuard;
+import com.edom.alarm.ui.SettingsSnoozeBinding.OptionList;
+import com.edom.alarm.ui.SettingsSnoozeBinding.SpinnerSelectionGuard;
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Unit tests for SettingsActivity snooze spinner custom-value preservation,
+ * open/rotate/leave non-mutation guarantees, user-only persistence, and backup concurrency guard.
+ */
+public final class SettingsSnoozeBindingTest {
+    public static void main(String[] args) {
+        preservesCustomIntervalAndLimitValues();
+        invalidValuesDisplayDefaultsWithoutMutatingStoredPrefs();
+        openRotateLeaveDoesNotModifyOriginalCustomValues();
+        postLayoutCallbackAfterBindingClearedDoesNotOverwrite();
+        explicitUserSelectionPersistsAndUpdatesBoundPosition();
+        backupOperationGuardPreventsConcurrentRuns();
+        System.out.println("SettingsSnoozeBindingTest passed");
+    }
+
+    private static void preservesCustomIntervalAndLimitValues() {
+        OptionList interval7 = SettingsSnoozeBinding.buildIntervalOptions(7);
+        assertTrue(interval7.includesCustomValue, "7 minutes should be marked as custom");
+        assertEqual(7, interval7.selectedValue(), "7 minutes should remain selected");
+        assertArrayEqual(
+                new int[]{1, 5, 7, 10, 15, 20, 30, 60},
+                interval7.values,
+                "7 minutes should be inserted in ascending order");
+        assertEqual(2, interval7.selectedIndex, "7 minutes index");
+
+        OptionList limit4 = SettingsSnoozeBinding.buildLimitOptions(4);
+        assertTrue(limit4.includesCustomValue, "4 times should be marked as custom");
+        assertEqual(4, limit4.selectedValue(), "4 times should remain selected");
+        assertArrayEqual(
+                new int[]{0, 1, 2, 3, 4, 5, -1},
+                limit4.values,
+                "4 times should be inserted in ascending order before unlimited (-1)");
+        assertEqual(4, limit4.selectedIndex, "4 times index");
+
+        OptionList limit10 = SettingsSnoozeBinding.buildLimitOptions(10);
+        assertTrue(limit10.includesCustomValue, "10 times should be marked as custom");
+        assertArrayEqual(
+                new int[]{0, 1, 2, 3, 5, 10, -1},
+                limit10.values,
+                "10 times should appear before unlimited (-1)");
+        assertEqual(5, limit10.selectedIndex, "10 times index");
+
+        OptionList presetInterval = SettingsSnoozeBinding.buildIntervalOptions(15);
+        assertFalse(presetInterval.includesCustomValue, "preset 15m is not custom");
+        assertEqual(15, presetInterval.selectedValue(), "preset 15m selected");
+
+        OptionList presetUnlimited = SettingsSnoozeBinding.buildLimitOptions(-1);
+        assertFalse(presetUnlimited.includesCustomValue, "preset unlimited is not custom");
+        assertEqual(-1, presetUnlimited.selectedValue(), "preset unlimited selected");
+    }
+
+    private static void invalidValuesDisplayDefaultsWithoutMutatingStoredPrefs() {
+        AtomicInteger storedMinutes = new AtomicInteger(0);
+        AtomicInteger storedLimit = new AtomicInteger(-5);
+        AtomicInteger writes = new AtomicInteger(0);
+
+        OptionList intervalOptions = SettingsSnoozeBinding.buildIntervalOptions(storedMinutes.get());
+        OptionList limitOptions = SettingsSnoozeBinding.buildLimitOptions(storedLimit.get());
+
+        assertEqual(SnoozePolicy.DEFAULT_MINUTES, intervalOptions.selectedValue(), "invalid interval displays default");
+        assertEqual(SnoozePolicy.DEFAULT_LIMIT, limitOptions.selectedValue(), "invalid limit displays default");
+
+        SpinnerSelectionGuard minutesGuard = new SpinnerSelectionGuard();
+        SpinnerSelectionGuard limitGuard = new SpinnerSelectionGuard();
+        minutesGuard.bind(intervalOptions);
+        limitGuard.bind(limitOptions);
+
+        // Post-layout callbacks arrive AFTER mBindingViews has been cleared (false).
+        if (minutesGuard.onItemSelected(intervalOptions.selectedIndex, false) != null) {
+            writes.incrementAndGet();
+        }
+        if (limitGuard.onItemSelected(limitOptions.selectedIndex, false) != null) {
+            writes.incrementAndGet();
+        }
+        // Even a spurious callback to position 0 without user interaction must not write.
+        if (minutesGuard.onItemSelected(0, false) != null) {
+            writes.incrementAndGet();
+        }
+        if (limitGuard.onItemSelected(0, false) != null) {
+            writes.incrementAndGet();
+        }
+
+        assertEqual(0, writes.get(), "opening/leaving with invalid values must not write prefs");
+        assertEqual(0, storedMinutes.get(), "original invalid minutes untouched");
+        assertEqual(-5, storedLimit.get(), "original invalid limit untouched");
+    }
+
+    private static void openRotateLeaveDoesNotModifyOriginalCustomValues() {
+        AtomicInteger prefMinutes = new AtomicInteger(7);
+        AtomicInteger prefLimit = new AtomicInteger(4);
+        AtomicInteger writeCount = new AtomicInteger(0);
+
+        // 1. Open SettingsActivity
+        SpinnerSelectionGuard minutesGuard = new SpinnerSelectionGuard();
+        SpinnerSelectionGuard limitGuard = new SpinnerSelectionGuard();
+        OptionList minOpts1 = SettingsSnoozeBinding.buildIntervalOptions(prefMinutes.get());
+        OptionList limOpts1 = SettingsSnoozeBinding.buildLimitOptions(prefLimit.get());
+        minutesGuard.bind(minOpts1);
+        limitGuard.bind(limOpts1);
+
+        // Post-layout callbacks fire after mBindingViews == false.
+        simulateCallback(minutesGuard, minOpts1.selectedIndex, false, prefMinutes, writeCount);
+        simulateCallback(limitGuard, limOpts1.selectedIndex, false, prefLimit, writeCount);
+
+        // 2. Rotate / recreate SettingsActivity
+        SpinnerSelectionGuard rotatedMinutesGuard = new SpinnerSelectionGuard();
+        SpinnerSelectionGuard rotatedLimitGuard = new SpinnerSelectionGuard();
+        OptionList minOpts2 = SettingsSnoozeBinding.buildIntervalOptions(prefMinutes.get());
+        OptionList limOpts2 = SettingsSnoozeBinding.buildLimitOptions(prefLimit.get());
+        rotatedMinutesGuard.bind(minOpts2);
+        rotatedLimitGuard.bind(limOpts2);
+
+        // Simulated binding callback + post-layout callback + framework restore callback.
+        simulateCallback(rotatedMinutesGuard, 0, true, prefMinutes, writeCount);
+        simulateCallback(rotatedMinutesGuard, minOpts2.selectedIndex, false, prefMinutes, writeCount);
+        simulateCallback(rotatedMinutesGuard, 0, false, prefMinutes, writeCount);
+        simulateCallback(rotatedLimitGuard, 0, true, prefLimit, writeCount);
+        simulateCallback(rotatedLimitGuard, limOpts2.selectedIndex, false, prefLimit, writeCount);
+        simulateCallback(rotatedLimitGuard, 0, false, prefLimit, writeCount);
+
+        // 3. Leave SettingsActivity without selecting anything
+        assertEqual(0, writeCount.get(), "open/rotate/leave must produce zero pref writes");
+        assertEqual(7, prefMinutes.get(), "custom 7 minutes must remain intact");
+        assertEqual(4, prefLimit.get(), "custom 4 times must remain intact");
+    }
+
+    private static void postLayoutCallbackAfterBindingClearedDoesNotOverwrite() {
+        OptionList opts = SettingsSnoozeBinding.buildIntervalOptions(7);
+        SpinnerSelectionGuard guard = new SpinnerSelectionGuard();
+        guard.bind(opts);
+
+        // Even if mBindingViews is already false when layout finishes:
+        assertTrue(
+                guard.onItemSelected(opts.selectedIndex, false) == null,
+                "post-layout callback at bound index must not persist");
+        assertTrue(
+                guard.onItemSelected(0, false) == null,
+                "non-user callback at different index must not persist");
+    }
+
+    private static void explicitUserSelectionPersistsAndUpdatesBoundPosition() {
+        AtomicInteger prefMinutes = new AtomicInteger(7);
+        AtomicInteger writeCount = new AtomicInteger(0);
+
+        OptionList opts = SettingsSnoozeBinding.buildIntervalOptions(prefMinutes.get());
+        SpinnerSelectionGuard guard = new SpinnerSelectionGuard();
+        guard.bind(opts);
+
+        // User opens spinner and picks the same item (7 min, index 2) -> no write.
+        guard.onUserInteraction();
+        simulateCallback(guard, 2, false, prefMinutes, writeCount);
+        assertEqual(0, writeCount.get(), "re-selecting bound item should not write");
+
+        // User opens spinner and picks 15 min (index 4) -> persists 15.
+        guard.onUserInteraction();
+        simulateCallback(guard, 4, false, prefMinutes, writeCount);
+        assertEqual(1, writeCount.get(), "explicit user selection should write once");
+        assertEqual(15, prefMinutes.get(), "selected 15 minutes should be persisted");
+        assertEqual(4, guard.boundPosition(), "bound position should advance to 4");
+
+        // Subsequent non-user callback must not overwrite 15.
+        simulateCallback(guard, 0, false, prefMinutes, writeCount);
+        assertEqual(1, writeCount.get(), "spurious callback after user selection must be ignored");
+        assertEqual(15, prefMinutes.get(), "value remains 15");
+
+        // User opens spinner again and switches back to custom 7 min (index 2) -> persists 7.
+        guard.onUserInteraction();
+        simulateCallback(guard, 2, false, prefMinutes, writeCount);
+        assertEqual(2, writeCount.get(), "switching back to custom value should write");
+        assertEqual(7, prefMinutes.get(), "custom 7 minutes should be restored");
+    }
+
+    private static void backupOperationGuardPreventsConcurrentRuns() {
+        BackupOperationGuard guard = new BackupOperationGuard();
+        assertFalse(guard.isInFlight(), "initially idle");
+        assertTrue(guard.tryAcquire(), "first acquire succeeds");
+        assertTrue(guard.isInFlight(), "in flight after acquire");
+        assertFalse(guard.tryAcquire(), "concurrent second acquire rejected");
+        guard.release();
+        assertFalse(guard.isInFlight(), "idle after release");
+        assertTrue(guard.tryAcquire(), "subsequent acquire succeeds after release");
+        guard.release();
+    }
+
+    private static void simulateCallback(
+            SpinnerSelectionGuard guard,
+            int position,
+            boolean isBindingViews,
+            AtomicInteger pref,
+            AtomicInteger writeCount) {
+        Integer selected = guard.onItemSelected(position, isBindingViews);
+        if (selected != null && selected != pref.get()) {
+            pref.set(selected);
+            writeCount.incrementAndGet();
+        }
+    }
+
+    private static void assertEqual(int expected, int actual, String message) {
+        if (expected != actual) {
+            throw new AssertionError(message + ": expected=" + expected + ", actual=" + actual);
+        }
+    }
+
+    private static void assertArrayEqual(int[] expected, int[] actual, String message) {
+        if (!Arrays.equals(expected, actual)) {
+            throw new AssertionError(
+                    message
+                            + ": expected="
+                            + Arrays.toString(expected)
+                            + ", actual="
+                            + Arrays.toString(actual));
+        }
+    }
+
+    private static void assertTrue(boolean condition, String message) {
+        if (!condition) {
+            throw new AssertionError(message);
+        }
+    }
+
+    private static void assertFalse(boolean condition, String message) {
+        if (condition) {
+            throw new AssertionError(message);
+        }
+    }
+}

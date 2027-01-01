@@ -8,7 +8,9 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -117,6 +119,46 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                     .commit()) {
                 throw new IllegalStateException("Unable to durably write restored alarm state");
             }
+        }
+    }
+
+    /**
+     * Result of an atomic read-merge-replace backup import transaction.
+     */
+    public static final class AtomicImportCommit {
+        public final List<StoredAlarm> previousAlarms;
+        public final List<StoredAlarm> committedAlarms;
+
+        AtomicImportCommit(List<StoredAlarm> previousAlarms, List<StoredAlarm> committedAlarms) {
+            this.previousAlarms = Collections.unmodifiableList(new ArrayList<>(previousAlarms));
+            this.committedAlarms = Collections.unmodifiableList(new ArrayList<>(committedAlarms));
+        }
+    }
+
+    /**
+     * Reads current alarms, computes the merged list, and commits both alarms and cleared missed
+     * outcomes atomically under {@code PREFERENCES_LOCK} so background alarm delivery or edits
+     * cannot interleave with manual backup import.
+     */
+    public AtomicImportCommit replaceAllAtomically(
+            java.util.function.Function<List<StoredAlarm>, List<StoredAlarm>> merger) {
+        Objects.requireNonNull(merger, "merger");
+        synchronized (PREFERENCES_LOCK) {
+            AlarmDocument document = readAlarmDocument();
+            persistUpgradeIfNeeded(document);
+            List<StoredAlarm> previous = new ArrayList<>(document.alarms);
+            List<StoredAlarm> merged = Objects.requireNonNull(merger.apply(previous), "merged");
+            JSONArray encoded = new JSONArray();
+            for (StoredAlarm alarm : merged) {
+                encoded.put(encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null));
+            }
+            if (!preferences.edit()
+                    .putString(ALARMS_KEY, encoded.toString())
+                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
+                    .commit()) {
+                throw new IllegalStateException("Unable to durably write restored alarm state");
+            }
+            return new AtomicImportCommit(previous, merged);
         }
     }
 
@@ -451,6 +493,26 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
 
     @Override
     public void acknowledgeMissedOutcome(String outcomeId) {
+        if (outcomeId == null) {
+            return;
+        }
+        acknowledgeMissedOutcomes(Collections.singletonList(outcomeId));
+    }
+
+    @Override
+    public void acknowledgeMissedOutcomes(Collection<String> outcomeIds) {
+        if (outcomeIds == null || outcomeIds.isEmpty()) {
+            return;
+        }
+        Set<String> targetIds = new HashSet<>(outcomeIds.size());
+        for (String outcomeId : outcomeIds) {
+            if (outcomeId != null) {
+                targetIds.add(outcomeId);
+            }
+        }
+        if (targetIds.isEmpty()) {
+            return;
+        }
         synchronized (PREFERENCES_LOCK) {
             JSONArray current = readJsonArray(MISSED_OUTCOMES_KEY);
             JSONArray retained = new JSONArray();
@@ -458,7 +520,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             for (int i = 0; i < current.length(); i++) {
                 try {
                     JSONObject outcome = current.getJSONObject(i);
-                    if (Objects.equals(outcome.optString("outcome_id", ""), outcomeId)) {
+                    if (targetIds.contains(outcome.optString("outcome_id", ""))) {
                         removed = true;
                     } else {
                         retained.put(outcome);

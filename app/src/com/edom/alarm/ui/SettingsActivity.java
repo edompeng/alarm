@@ -8,7 +8,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.RadioButton;
@@ -26,6 +31,11 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
+import com.edom.alarm.ui.SettingsSnoozeBinding.BackupOperationGuard;
+import com.edom.alarm.ui.SettingsSnoozeBinding.OptionList;
+import com.edom.alarm.ui.SettingsSnoozeBinding.SpinnerSelectionGuard;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Full-screen categorized settings screen with immediate auto-save.
@@ -53,6 +63,15 @@ public final class SettingsActivity extends Activity {
     public static final String UNIT_MINUTES = "MINUTES";
     public static final String UNIT_HOURS = "HOURS";
 
+    static final String[] NAP_SLOT_VAL_KEYS = {
+            KEY_NAP_SLOT_1_VAL, KEY_NAP_SLOT_2_VAL, KEY_NAP_SLOT_3_VAL, KEY_NAP_SLOT_4_VAL
+    };
+    static final String[] NAP_SLOT_UNIT_KEYS = {
+            KEY_NAP_SLOT_1_UNIT, KEY_NAP_SLOT_2_UNIT, KEY_NAP_SLOT_3_UNIT, KEY_NAP_SLOT_4_UNIT
+    };
+    static final int[] NAP_SLOT_DEFAULTS = {15, 30, 45, 60};
+    static final int NAP_SLOT_COUNT = NAP_SLOT_DEFAULTS.length;
+
     public static final String EXTRA_LANGUAGE_CHANGED = "com.edom.alarm.EXTRA_LANGUAGE_CHANGED";
     public static final String EXTRA_ADVANCE_CHANGED = "com.edom.alarm.EXTRA_ADVANCE_CHANGED";
     public static final String EXTRA_BACKUP_RESTORED = "com.edom.alarm.EXTRA_BACKUP_RESTORED";
@@ -66,8 +85,17 @@ public final class SettingsActivity extends Activity {
     private static final String STATE_HOLIDAY_DIALOG_OPEN = "holiday_dialog_open";
     private static final String STATE_HOLIDAY_DIALOG_DRAFT = "holiday_dialog_draft";
 
-    private static final int[] SNOOZE_INTERVALS = {1, 5, 10, 15, 20, 30, 60};
-    private static final int[] SNOOZE_LIMITS = {0, 1, 2, 3, 5, -1};
+    private static final ExecutorService BACKUP_IO_EXECUTOR =
+            Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "alarm-backup-io");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private static final BackupOperationGuard BACKUP_GUARD = new BackupOperationGuard();
+
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private final SpinnerSelectionGuard mSnoozeMinutesGuard = new SpinnerSelectionGuard();
+    private final SpinnerSelectionGuard mSnoozeLimitGuard = new SpinnerSelectionGuard();
 
     private AlarmApplication mApplication;
     private AlarmAudioGate mAudioGate;
@@ -84,6 +112,8 @@ public final class SettingsActivity extends Activity {
     private RadioButton mRbLangSystem;
     private RadioButton mRbLangZh;
     private RadioButton mRbLangEn;
+    private View mBtnExportJson;
+    private View mBtnImportJson;
 
     private HolidaySyncDialog mHolidaySyncDialog;
     private String mInitialLanguage;
@@ -132,6 +162,8 @@ public final class SettingsActivity extends Activity {
         mRgAdvanceTime = findViewById(R.id.rg_advance_time);
         mSpSnoozeMinutes = findViewById(R.id.sp_snooze_minutes);
         mSpSnoozeLimit = findViewById(R.id.sp_snooze_limit);
+        mSpSnoozeMinutes.setSaveEnabled(false);
+        mSpSnoozeLimit.setSaveEnabled(false);
         mSwPowerDismiss = findViewById(R.id.sw_power_button_dismiss);
         mSwDeleteExpired = findViewById(R.id.sw_delete_expired_alarms);
 
@@ -146,8 +178,11 @@ public final class SettingsActivity extends Activity {
 
         // Advanced controls
         findViewById(R.id.row_holiday_sync).setOnClickListener(v -> openHolidaySyncDialog(null));
-        findViewById(R.id.btn_export_json).setOnClickListener(v -> startExportBackup());
-        findViewById(R.id.btn_import_json).setOnClickListener(v -> startImportBackup());
+        mBtnExportJson = findViewById(R.id.btn_export_json);
+        mBtnImportJson = findViewById(R.id.btn_import_json);
+        mBtnExportJson.setOnClickListener(v -> startExportBackup());
+        mBtnImportJson.setOnClickListener(v -> startImportBackup());
+        updateBackupButtonsEnabled();
         findViewById(R.id.row_alarm_reliability)
                 .setOnClickListener(v -> AlarmReliabilityActivity.open(this));
         bindConditionalOemOptimization();
@@ -166,6 +201,17 @@ public final class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         mAudioGate.observe(mRenderAlarm);
+        updateBackupButtonsEnabled();
+    }
+
+    @Override
+    protected void onRestoreInstanceState(Bundle savedInstanceState) {
+        mBindingViews = true;
+        try {
+            super.onRestoreInstanceState(savedInstanceState);
+        } finally {
+            mBindingViews = false;
+        }
     }
 
     @Override
@@ -228,10 +274,18 @@ public final class SettingsActivity extends Activity {
                 mRgAdvanceTime.check(R.id.rb_adv_30);
             }
 
-            populateSnooze(mSpSnoozeMinutes, SNOOZE_INTERVALS, true,
-                    mPrefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES));
-            populateSnooze(mSpSnoozeLimit, SNOOZE_LIMITS, false,
-                    mPrefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT));
+            populateSnooze(
+                    mSpSnoozeMinutes,
+                    mSnoozeMinutesGuard,
+                    SettingsSnoozeBinding.buildIntervalOptions(
+                            mPrefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES)),
+                    true);
+            populateSnooze(
+                    mSpSnoozeLimit,
+                    mSnoozeLimitGuard,
+                    SettingsSnoozeBinding.buildLimitOptions(
+                            mPrefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT)),
+                    false);
 
             mSwPowerDismiss.setChecked(
                     mPrefs.getBoolean(KEY_POWER_DISMISS, DEFAULT_POWER_DISMISS));
@@ -280,14 +334,13 @@ public final class SettingsActivity extends Activity {
             }
         });
 
+        attachSpinnerUserInteractionTracker(mSpSnoozeMinutes, mSnoozeMinutesGuard);
         mSpSnoozeMinutes.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (mBindingViews || position < 0 || position >= SNOOZE_INTERVALS.length) {
-                    return;
-                }
-                int selected = SNOOZE_INTERVALS[position];
-                if (selected != mPrefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES)) {
+                Integer selected = mSnoozeMinutesGuard.onItemSelected(position, mBindingViews);
+                if (selected != null
+                        && selected != mPrefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES)) {
                     mPrefs.edit().putInt(SnoozePolicy.KEY_MINUTES, selected).apply();
                 }
             }
@@ -297,14 +350,13 @@ public final class SettingsActivity extends Activity {
             }
         });
 
+        attachSpinnerUserInteractionTracker(mSpSnoozeLimit, mSnoozeLimitGuard);
         mSpSnoozeLimit.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (mBindingViews || position < 0 || position >= SNOOZE_LIMITS.length) {
-                    return;
-                }
-                int selected = SNOOZE_LIMITS[position];
-                if (selected != mPrefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT)) {
+                Integer selected = mSnoozeLimitGuard.onItemSelected(position, mBindingViews);
+                if (selected != null
+                        && selected != mPrefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT)) {
                     mPrefs.edit().putInt(SnoozePolicy.KEY_LIMIT, selected).apply();
                 }
             }
@@ -403,6 +455,9 @@ public final class SettingsActivity extends Activity {
     }
 
     private void startExportBackup() {
+        if (BACKUP_GUARD.isInFlight()) {
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/json");
@@ -415,6 +470,9 @@ public final class SettingsActivity extends Activity {
     }
 
     private void startImportBackup() {
+        if (BACKUP_GUARD.isInFlight()) {
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -428,30 +486,70 @@ public final class SettingsActivity extends Activity {
     }
 
     private void handleExportBackupResult(Uri destinationUri) {
-        try {
-            String json = AlarmBackupStorage.exportJson(this, mApplication.alarmStore());
-            AlarmBackupStorage.writeUtf8(this, destinationUri, json);
-            Toast.makeText(this, R.string.backup_export_success, Toast.LENGTH_SHORT).show();
-        } catch (Exception failed) {
-            Toast.makeText(this, R.string.backup_export_failed, Toast.LENGTH_LONG).show();
+        if (!BACKUP_GUARD.tryAcquire()) {
+            return;
         }
+        updateBackupButtonsEnabled();
+        Context appContext = getApplicationContext();
+        BACKUP_IO_EXECUTOR.execute(() -> {
+            boolean success = false;
+            try {
+                String json = AlarmBackupStorage.exportJson(appContext, mApplication.alarmStore());
+                AlarmBackupStorage.writeUtf8(appContext, destinationUri, json);
+                success = true;
+            } catch (Exception ignored) {
+                success = false;
+            } finally {
+                BACKUP_GUARD.release();
+            }
+            final boolean exported = success;
+            mMainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                updateBackupButtonsEnabled();
+                Toast.makeText(
+                        this,
+                        exported ? R.string.backup_export_success : R.string.backup_export_failed,
+                        exported ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+            });
+        });
     }
 
     private void handleImportBackupResult(Uri sourceUri) {
-        BackupDocument document;
-        try {
-            document = AlarmBackupStorage.readAndValidate(this, sourceUri);
-        } catch (BackupFormatException invalid) {
-            int messageRes = invalid.reason == BackupFormatException.Reason.UNSUPPORTED_VERSION
-                    ? R.string.backup_import_unsupported_version
-                    : R.string.backup_import_invalid_json;
-            showImportError(messageRes);
-            return;
-        } catch (Exception failed) {
-            showImportError(R.string.backup_import_read_failed);
+        if (!BACKUP_GUARD.tryAcquire()) {
             return;
         }
-        promptImportMode(document);
+        updateBackupButtonsEnabled();
+        Context appContext = getApplicationContext();
+        BACKUP_IO_EXECUTOR.execute(() -> {
+            BackupDocument document = null;
+            int errorMessageRes = 0;
+            try {
+                document = AlarmBackupStorage.readAndValidate(appContext, sourceUri);
+            } catch (BackupFormatException invalid) {
+                errorMessageRes = invalid.reason == BackupFormatException.Reason.UNSUPPORTED_VERSION
+                        ? R.string.backup_import_unsupported_version
+                        : R.string.backup_import_invalid_json;
+            } catch (Exception failed) {
+                errorMessageRes = R.string.backup_import_read_failed;
+            } finally {
+                BACKUP_GUARD.release();
+            }
+            final BackupDocument parsedDocument = document;
+            final int errorRes = errorMessageRes;
+            mMainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                updateBackupButtonsEnabled();
+                if (parsedDocument == null) {
+                    showImportError(errorRes);
+                    return;
+                }
+                promptImportMode(parsedDocument);
+            });
+        });
     }
 
     private void promptImportMode(BackupDocument document) {
@@ -467,35 +565,66 @@ public final class SettingsActivity extends Activity {
     }
 
     private void applyBackupImport(BackupDocument document, ImportMode mode) {
-        try {
-            AlarmBackupStorage.ImportResult result = AlarmBackupStorage.applyImport(
-                    this,
-                    mApplication.alarmStore(),
-                    mApplication.registrationGateway(),
-                    document,
-                    mode);
-            mApplication.reconciler().reconcile(ReconcileReason.BACKUP_RESTORED);
-            mApplication.ringtoneUriPermissionManager()
-                    .pruneUnreferencedPermissions(mApplication.alarmStore().loadAll());
-            if (result.holidayUrlChanged) {
-                HolidaySyncManager.checkAndSyncAuto(
-                        this,
-                        () -> mApplication.reconciler()
-                                .reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED));
+        if (!BACKUP_GUARD.tryAcquire()) {
+            return;
+        }
+        updateBackupButtonsEnabled();
+        Context appContext = getApplicationContext();
+        BACKUP_IO_EXECUTOR.execute(() -> {
+            AlarmBackupStorage.ImportResult importResult = null;
+            try {
+                importResult = AlarmBackupStorage.applyImport(
+                        appContext,
+                        mApplication.alarmStore(),
+                        mApplication.registrationGateway(),
+                        document,
+                        mode);
+                mApplication.reconciler().reconcile(ReconcileReason.BACKUP_RESTORED);
+                mApplication.ringtoneUriPermissionManager()
+                        .pruneUnreferencedPermissions(mApplication.alarmStore().loadAll());
+            } catch (RuntimeException failed) {
+                importResult = null;
+            } finally {
+                BACKUP_GUARD.release();
             }
-            mBackupRestored = true;
-            mAdvanceChanged = true;
-            updateResultIntent();
-            Toast.makeText(this,
-                    getString(R.string.backup_import_success, result.importedAlarmCount),
-                    Toast.LENGTH_LONG).show();
-            if (result.languageChanged) {
-                recreate();
-                return;
-            }
-            bindPreferences();
-        } catch (RuntimeException failed) {
-            showImportError(R.string.backup_import_read_failed);
+            final AlarmBackupStorage.ImportResult result = importResult;
+            mMainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                updateBackupButtonsEnabled();
+                if (result == null) {
+                    showImportError(R.string.backup_import_read_failed);
+                    return;
+                }
+                if (result.holidayUrlChanged) {
+                    HolidaySyncManager.checkAndSyncAuto(
+                            this,
+                            () -> mApplication.reconciler()
+                                    .reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED));
+                }
+                mBackupRestored = true;
+                mAdvanceChanged = true;
+                updateResultIntent();
+                Toast.makeText(this,
+                        getString(R.string.backup_import_success, result.importedAlarmCount),
+                        Toast.LENGTH_LONG).show();
+                if (result.languageChanged) {
+                    recreate();
+                    return;
+                }
+                bindPreferences();
+            });
+        });
+    }
+
+    private void updateBackupButtonsEnabled() {
+        boolean enabled = !BACKUP_GUARD.isInFlight();
+        if (mBtnExportJson != null) {
+            mBtnExportJson.setEnabled(enabled);
+        }
+        if (mBtnImportJson != null) {
+            mBtnImportJson.setEnabled(enabled);
         }
     }
 
@@ -507,17 +636,45 @@ public final class SettingsActivity extends Activity {
                 .show();
     }
 
-    private void populateSnooze(Spinner spinner, int[] values, boolean minutes, int selected) {
+    private void attachSpinnerUserInteractionTracker(
+            Spinner spinner, SpinnerSelectionGuard guard) {
+        spinner.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                guard.onUserInteraction();
+            }
+            return false;
+        });
+        spinner.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN
+                    && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                            || keyCode == KeyEvent.KEYCODE_ENTER
+                            || keyCode == KeyEvent.KEYCODE_SPACE
+                            || keyCode == KeyEvent.KEYCODE_DPAD_UP
+                            || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                guard.onUserInteraction();
+            }
+            return false;
+        });
+        spinner.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public boolean performAccessibilityAction(View host, int action, Bundle args) {
+                if (action == AccessibilityNodeInfo.ACTION_CLICK) {
+                    guard.onUserInteraction();
+                }
+                return super.performAccessibilityAction(host, action, args);
+            }
+        });
+    }
+
+    private void populateSnooze(
+            Spinner spinner,
+            SpinnerSelectionGuard guard,
+            OptionList options,
+            boolean minutes) {
+        int[] values = options.values;
         String[] labels = new String[values.length];
-        int index = 0;
-        boolean found = false;
-        int fallback = minutes ? SnoozePolicy.DEFAULT_MINUTES : SnoozePolicy.DEFAULT_LIMIT;
         for (int i = 0; i < values.length; i++) {
             int value = values[i];
-            if (value == selected || (!found && value == fallback)) {
-                index = i;
-                found = value == selected;
-            }
             if (minutes) {
                 labels[i] = getString(R.string.snooze_mins, value);
             } else if (value <= 1) {
@@ -527,10 +684,11 @@ public final class SettingsActivity extends Activity {
                 labels[i] = getString(R.string.snooze_times, value);
             }
         }
+        guard.bind(options);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 this, android.R.layout.simple_spinner_item, labels);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
-        spinner.setSelection(index, false);
+        spinner.setSelection(options.selectedIndex, false);
     }
 }
