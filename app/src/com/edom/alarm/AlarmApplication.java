@@ -13,11 +13,13 @@ import com.edom.alarm.core.scheduler.AlarmScheduleReconciler;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import com.edom.alarm.core.scheduler.AlarmSystemScheduler;
 import com.edom.alarm.core.scheduler.AlarmTriggerReceiver;
+import com.edom.alarm.core.scheduler.AndroidRingtoneUriPermissionGateway;
 import com.edom.alarm.core.scheduler.DefaultNextOccurrenceCalculator;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.DirectBootStoragePolicy;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
 import com.edom.alarm.core.scheduler.NextOccurrenceCalculator;
+import com.edom.alarm.core.scheduler.RingtoneUriPermissionManager;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 import com.edom.alarm.ui.AppUpdates;
 import com.edom.alarm.ui.HolidaySyncManager;
@@ -36,10 +38,13 @@ public final class AlarmApplication extends Application {
     private AlarmSystemScheduler registrationGateway;
     private AlarmScheduleReconciler reconciler;
     private AlarmTriggerReceiver.ServiceHandoff serviceHandoff;
+    private RingtoneUriPermissionManager ringtoneUriPermissionManager;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        ringtoneUriPermissionManager = new RingtoneUriPermissionManager(
+                new AndroidRingtoneUriPermissionGateway(this));
         DirectBootStorage.initializeApplication(this, () -> {
             Context storageContext = DirectBootStorage.deviceProtectedContext(this);
             AlarmRingingService.ensureChannel(storageContext);
@@ -156,6 +161,10 @@ public final class AlarmApplication extends Application {
 
     public AlarmTriggerReceiver.ServiceHandoff serviceHandoff() {
         return serviceHandoff;
+    }
+
+    public RingtoneUriPermissionManager ringtoneUriPermissionManager() {
+        return ringtoneUriPermissionManager;
     }
 
     private Intent createRingingIntent(StoredAlarm alarm) {

@@ -73,6 +73,54 @@ public final class AlarmScheduleStoreContractTest {
                 "acknowledgement is idempotent");
 
         batchedMissedTransitionsPreserveDeduplicationUnknownKeysAndOrdering();
+        silentAndCustomRingtoneUrisSurviveRoundTrip();
+    }
+
+    private static void silentAndCustomRingtoneUrisSurviveRoundTrip() {
+        MemoryPersistence persistence = new MemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+
+        StoredAlarm silentAlarm = new StoredAlarm(
+                20L, 7, 0, true, 0, 0, "Silent Wake", false,
+                AlarmRingtoneMode.SILENT_RINGTONE_URI, "Silent", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
+        String customUri = "content://com.android.externalstorage.documents/document/primary%3AMusic%2Fwake.mp3";
+        StoredAlarm customAlarm = new StoredAlarm(
+                21L, 7, 15, true, 0, 0, "Custom Wake", false,
+                customUri, "wake.mp3", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
+        StoredAlarm defaultAlarm = new StoredAlarm(
+                22L, 7, 30, true, 0, 0, "Default Wake", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
+
+        store.save(silentAlarm);
+        store.save(customAlarm);
+        store.save(defaultAlarm);
+
+        StoredAlarm loadedSilent = store.findById(20L);
+        AlarmDeliveryTestSupport.assertEquals(
+                AlarmRingtoneMode.SILENT_RINGTONE_URI, loadedSilent.ringtoneUri,
+                "silent ringtone sentinel survives persistence round-trip");
+        AlarmDeliveryTestSupport.assertEquals(
+                "Silent", loadedSilent.ringtoneTitle,
+                "silent ringtone title survives persistence round-trip");
+        AlarmDeliveryTestSupport.assertTrue(
+                loadedSilent.vibrateEnabled,
+                "vibrate-only flag survives persistence round-trip for silent alarm");
+
+        StoredAlarm loadedCustom = store.findById(21L);
+        AlarmDeliveryTestSupport.assertEquals(
+                customUri, loadedCustom.ringtoneUri,
+                "custom content:// ringtone URI survives persistence round-trip");
+        AlarmDeliveryTestSupport.assertEquals(
+                "wake.mp3", loadedCustom.ringtoneTitle,
+                "custom ringtone display name survives persistence round-trip");
+
+        StoredAlarm loadedDefault = store.findById(22L);
+        AlarmDeliveryTestSupport.assertEquals(
+                null, loadedDefault.ringtoneUri,
+                "null ringtone URI remains null for backward-compatible system default");
     }
 
     private static void batchedMissedTransitionsPreserveDeduplicationUnknownKeysAndOrdering() {

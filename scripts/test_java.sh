@@ -88,6 +88,8 @@ POLICY_SOURCES=(
   "core/src/com/edom/alarm/core/scheduler/DefaultNextOccurrenceCalculator.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmScheduleReconciler.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmBackupCodec.java"
+  "core/src/com/edom/alarm/core/scheduler/AlarmRingtoneMode.java"
+  "core/src/com/edom/alarm/core/scheduler/RingtoneUriPermissionManager.java"
 )
 
 JAVA_SOURCES=()

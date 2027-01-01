@@ -13,6 +13,7 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupSettings;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.NapPreset;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
 import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
@@ -188,7 +189,8 @@ final class AlarmBackupStorage {
     }
 
     static boolean isRingtoneAvailable(Context context, String uriString) {
-        if (uriString == null || uriString.trim().isEmpty()) {
+        if (uriString == null || uriString.trim().isEmpty()
+                || AlarmRingtoneMode.isSilent(uriString)) {
             return true;
         }
         Uri defaultUri = Settings.System.DEFAULT_ALARM_ALERT_URI;
