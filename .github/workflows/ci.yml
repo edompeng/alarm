@@ -7,6 +7,12 @@ on:
   pull_request:
     branches: [ master, main ]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Sign and publish a production GitHub Release (only honored on master, main, or v* tags)'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -202,7 +208,9 @@ jobs:
     needs: [init-version, build-android-and-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: github.event_name != 'pull_request'
+    if: >-
+      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))
     environment: production-release
     env:
       APP_VERSION_NAME: ${{ needs.init-version.outputs.version }}
@@ -321,7 +329,10 @@ jobs:
     needs: [init-version, lint, sign-and-package-release]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: github.event_name != 'pull_request'
+    if: >-
+      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true))
+    environment: production-release
     permissions:
       contents: write
       id-token: write
