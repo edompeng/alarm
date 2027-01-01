@@ -4,10 +4,25 @@ import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertEqual
 import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertFalse;
 import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertTrue;
 
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
+import com.edom.alarm.core.scheduler.DefaultNextOccurrenceCalculator;
 import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.CellState;
 import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.CellStatus;
+import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.DayBadge;
+import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.MonthMetadata;
+import java.text.SimpleDateFormat;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
 
 public final class VacationCalendarAccessibilityTest {
@@ -182,5 +197,176 @@ public final class VacationCalendarAccessibilityTest {
                         "已清除 1 个跳过日期",
                         "已清除 %1$d 个跳过日期"),
                 "Chinese clear many announcement");
+
+        // 6. Cached formatter reuse and prebuilt-formatter overloads
+        DateTimeFormatter cachedEn = VacationCalendarAccessibilityHelper.fullDateFormatter(Locale.ENGLISH);
+        DateTimeFormatter cachedEnSecond = VacationCalendarAccessibilityHelper.fullDateFormatter(Locale.ENGLISH);
+        assertTrue(cachedEn == cachedEnSecond, "fullDateFormatter should reuse cached English instance");
+
+        DateTimeFormatter cachedZh =
+                VacationCalendarAccessibilityHelper.fullDateFormatter(Locale.SIMPLIFIED_CHINESE);
+        DateTimeFormatter cachedZhSecond =
+                VacationCalendarAccessibilityHelper.fullDateFormatter(Locale.SIMPLIFIED_CHINESE);
+        assertTrue(cachedZh == cachedZhSecond, "fullDateFormatter should reuse cached Chinese instance");
+
+        DateTimeFormatter baselineEn = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
+                .withLocale(Locale.ENGLISH);
+        DateTimeFormatter baselineZh = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
+                .withLocale(Locale.SIMPLIFIED_CHINESE);
+        for (int day = 1; day <= 31; day++) {
+            LocalDate date = LocalDate.of(2027, 1, day);
+            String expectedEn = date.format(baselineEn);
+            String expectedZh = date.format(baselineZh);
+            assertEquals(expectedEn,
+                    VacationCalendarAccessibilityHelper.formatAccessibleDate(date, Locale.ENGLISH),
+                    "Cached English date formatting must match baseline for " + date);
+            assertEquals(expectedEn,
+                    VacationCalendarAccessibilityHelper.formatAccessibleDate(date, cachedEn),
+                    "Prebuilt English formatter overload must match baseline for " + date);
+            assertEquals(expectedZh,
+                    VacationCalendarAccessibilityHelper.formatAccessibleDate(date, Locale.SIMPLIFIED_CHINESE),
+                    "Cached Chinese date formatting must match baseline for " + date);
+            assertEquals(expectedZh,
+                    VacationCalendarAccessibilityHelper.formatAccessibleDate(date, cachedZh),
+                    "Prebuilt Chinese formatter overload must match baseline for " + date);
+            assertEquals(
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.ENGLISH, day == 15, "Today"),
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.ENGLISH, cachedEn, day == 15, "Today"),
+                    "Prebuilt English cell description overload must match baseline for " + date);
+            assertEquals(
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.SIMPLIFIED_CHINESE, day == 15, "今天"),
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.SIMPLIFIED_CHINESE, cachedZh, day == 15, "今天"),
+                    "Prebuilt Chinese cell description overload must match baseline for " + date);
+            assertEquals(
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.SIMPLIFIED_CHINESE, day == 15, "今天", "调休补班"),
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.SIMPLIFIED_CHINESE, cachedZh, day == 15, "今天", "调休补班"),
+                    "Prebuilt Chinese cell description with dayTypeLabel must match baseline for " + date);
+        }
+
+        // 7. Month header formatting matches SimpleDateFormat baseline across locales
+        int[][] sampleMonths = {
+                {2026, 2}, // 28-day month
+                {2028, 2}, // 29-day leap-year month
+                {2026, 4}, // 30-day month
+                {2027, 1}  // 31-day month
+        };
+        for (int[] ym : sampleMonths) {
+            int year = ym[0];
+            int month = ym[1];
+            Calendar cal = Calendar.getInstance();
+            cal.clear();
+            cal.set(year, month - 1, 1);
+
+            String expectedEnHeader = new SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(cal.getTime());
+            String expectedZhHeader = new SimpleDateFormat("yyyy年M月", Locale.SIMPLIFIED_CHINESE)
+                    .format(cal.getTime());
+            assertEquals(expectedEnHeader,
+                    VacationCalendarAccessibilityHelper.formatMonthHeader(year, month, Locale.ENGLISH),
+                    "English month header must match SimpleDateFormat for " + year + "-" + month);
+            assertEquals(expectedZhHeader,
+                    VacationCalendarAccessibilityHelper.formatMonthHeader(year, month, Locale.SIMPLIFIED_CHINESE),
+                    "Chinese month header must match SimpleDateFormat for " + year + "-" + month);
+
+            // 8. MonthMetadata matches Calendar-based offset, day count, dates, and item IDs
+            int expectedOffset = (cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY + 7) % 7;
+            int expectedDays = cal.getActualMaximum(Calendar.DAY_OF_MONTH);
+            MonthMetadata metadata = VacationCalendarAccessibilityHelper.buildMonthMetadata(year, month);
+            assertEquals(year, metadata.year, "metadata year");
+            assertEquals(month, metadata.month, "metadata month");
+            assertEquals(expectedOffset, metadata.firstDayOffset, "firstDayOffset for " + year + "-" + month);
+            assertEquals(expectedDays, metadata.daysInMonth, "daysInMonth for " + year + "-" + month);
+            assertEquals(expectedOffset + expectedDays, metadata.cellCount(),
+                    "cellCount for " + year + "-" + month);
+            assertEquals(expectedDays, metadata.dates.length, "dates length for " + year + "-" + month);
+
+            for (int pos = 0; pos < metadata.cellCount(); pos++) {
+                if (pos < expectedOffset) {
+                    assertTrue(metadata.isBlankPosition(pos), "position " + pos + " should be blank");
+                    assertTrue(metadata.dateForPosition(pos) == null, "blank date should be null");
+                    assertEquals(-1L - pos, metadata.itemIdForPosition(pos),
+                            "blank item ID at position " + pos);
+                } else {
+                    int expectedDay = pos - expectedOffset + 1;
+                    LocalDate expectedDate = LocalDate.of(year, month, expectedDay);
+                    long expectedItemId = year * 10000L + month * 100L + expectedDay;
+                    assertFalse(metadata.isBlankPosition(pos), "position " + pos + " should not be blank");
+                    assertEquals(expectedDay, metadata.dayForPosition(pos), "dayForPosition at " + pos);
+                    assertEquals(expectedDate, metadata.dateForPosition(pos), "dateForPosition at " + pos);
+                    assertEquals(expectedDate, metadata.dates[expectedDay - 1], "dates[] entry");
+                    assertEquals(expectedItemId, metadata.itemIdForPosition(pos),
+                            "itemIdForPosition at " + pos);
+                }
+            }
+        }
+
+        // 9. Compensatory workdays (调休) and statutory holidays across month switches
+        HolidayRules rules = new HolidayRules(
+                new HashSet<>(Arrays.asList("2026-05-01", "2026-10-01")),
+                new HashSet<>(Arrays.asList("2026-05-09", "2026-09-20", "2026-10-10")));
+
+        // April 2026 (no holidays/workdays) -> May 2026 (holiday + 调休) -> September 2026 (调休) -> October 2026 (holiday + 调休)
+        MonthMetadata april2026 = VacationCalendarAccessibilityHelper.buildMonthMetadata(2026, 4);
+        DayBadge[] aprilBadges = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                april2026, true, rules::isStatutoryHoliday, rules::isCompensatoryWorkday);
+        for (int i = 0; i < april2026.daysInMonth; i++) {
+            assertEquals(DayBadge.NONE, aprilBadges[i],
+                    "April 2026 day " + (i + 1) + " should have no statutory badge");
+        }
+
+        MonthMetadata may2026 = VacationCalendarAccessibilityHelper.buildMonthMetadata(2026, 5);
+        DayBadge[] mayBadges = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                may2026, true, rules::isStatutoryHoliday, rules::isCompensatoryWorkday);
+        assertEquals(DayBadge.STATUTORY_HOLIDAY, mayBadges[0], "2026-05-01 should be STATUTORY_HOLIDAY");
+        assertEquals(DayBadge.COMPENSATORY_WORKDAY, mayBadges[8], "2026-05-09 (Saturday 调休) should be COMPENSATORY_WORKDAY");
+        assertEquals(DayBadge.NONE, mayBadges[10], "2026-05-11 normal Monday should be NONE");
+
+        // Non-statutory alarm mode suppresses all badges on the same month
+        DayBadge[] mayNonStatutory = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                may2026, false, rules::isStatutoryHoliday, rules::isCompensatoryWorkday);
+        assertEquals(DayBadge.NONE, mayNonStatutory[0], "Non-statutory mode hides holiday badge");
+        assertEquals(DayBadge.NONE, mayNonStatutory[8], "Non-statutory mode hides compensatory workday badge");
+
+        MonthMetadata sept2026 = VacationCalendarAccessibilityHelper.buildMonthMetadata(2026, 9);
+        DayBadge[] septBadges = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                sept2026, true, rules::isStatutoryHoliday, rules::isCompensatoryWorkday);
+        assertEquals(DayBadge.COMPENSATORY_WORKDAY, septBadges[19],
+                "2026-09-20 (Sunday 调休) should be COMPENSATORY_WORKDAY after month switch");
+
+        MonthMetadata oct2026 = VacationCalendarAccessibilityHelper.buildMonthMetadata(2026, 10);
+        DayBadge[] octBadges = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                oct2026, true, rules::isStatutoryHoliday, rules::isCompensatoryWorkday);
+        assertEquals(DayBadge.STATUTORY_HOLIDAY, octBadges[0],
+                "2026-10-01 should be STATUTORY_HOLIDAY after month switch");
+        assertEquals(DayBadge.COMPENSATORY_WORKDAY, octBadges[9],
+                "2026-10-10 (Saturday 调休) should be COMPENSATORY_WORKDAY after month switch");
+
+        // Verify scheduling editability aligns with badges for both Statutory Workdays (mode 2) and Statutory Rest Days (mode 3)
+        DefaultNextOccurrenceCalculator calculator = new DefaultNextOccurrenceCalculator(rules::isWorkday);
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        Instant beforeMay = LocalDate.of(2026, 4, 1).atStartOfDay(zone).toInstant();
+
+        StoredAlarm workdayAlarm = new StoredAlarm(
+                1L, 8, 0, true, AlarmDeliveryModels.REPEAT_STATUTORY_WORKDAYS, 0,
+                "Work", false, null, "", true, Collections.emptySet(),
+                0L, 0L, "", "", MissedState.NONE, "", "", 0, "");
+        assertFalse(calculator.isScheduledOnDate(workdayAlarm, LocalDate.of(2026, 5, 1), beforeMay, zone),
+                "Workday alarm does not ring on statutory holiday 2026-05-01");
+        assertTrue(calculator.isScheduledOnDate(workdayAlarm, LocalDate.of(2026, 5, 9), beforeMay, zone),
+                "Workday alarm rings on Saturday compensatory workday 2026-05-09");
+
+        StoredAlarm restDayAlarm = new StoredAlarm(
+                2L, 9, 0, true, AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS, 0,
+                "Rest", false, null, "", true, Collections.emptySet(),
+                0L, 0L, "", "", MissedState.NONE, "", "", 0, "");
+        assertTrue(calculator.isScheduledOnDate(restDayAlarm, LocalDate.of(2026, 5, 1), beforeMay, zone),
+                "Rest-day alarm rings on statutory holiday 2026-05-01");
+        assertFalse(calculator.isScheduledOnDate(restDayAlarm, LocalDate.of(2026, 5, 9), beforeMay, zone),
+                "Rest-day alarm does not ring on Saturday compensatory workday 2026-05-09");
     }
 }

@@ -145,7 +145,6 @@
         android:background="@color/outline" />
 
     <LinearLayout
-        android:id="@+id/layout_calendar_legend"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"

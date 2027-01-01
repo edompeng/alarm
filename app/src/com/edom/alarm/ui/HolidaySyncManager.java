@@ -324,14 +324,6 @@ public class HolidaySyncManager {
         return rules(context).isWorkday(date);
     }
 
-    public static boolean isStatutoryHoliday(Context context, LocalDate date) {
-        return rules(context).isStatutoryHoliday(date);
-    }
-
-    public static boolean isCompensatoryWorkday(Context context, LocalDate date) {
-        return rules(context).isCompensatoryWorkday(date);
-    }
-
     public static SyncSnapshot getSyncSnapshot(Context context) {
         final Context appContext = resolveAppContext(context);
         return COORDINATOR.snapshot(storageFor(appContext), baselineLoaderFor(appContext));
