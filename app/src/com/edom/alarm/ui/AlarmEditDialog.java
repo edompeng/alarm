@@ -87,6 +87,8 @@ public class AlarmEditDialog extends AlarmDialog {
     private Button mBtnClearOnceDate;
     private LinearLayout mLayoutCustomDays;
     private ToggleButton[] mDayButtons;
+    private ToggleButton mBtnMon;
+    private TextView mStatusBanner;
     private LinearLayout mLayoutCustomInterval;
     private EditText mEtIntervalDays;
     private TextView mTvAnchorDate;
@@ -212,9 +214,11 @@ public class AlarmEditDialog extends AlarmDialog {
                 (buttonView, isChecked) -> updateVibrationControlsEnabled(isChecked));
 
         mPreview = findViewById(R.id.tv_schedule_preview);
+        mStatusBanner = findViewById(R.id.tv_status_banner);
+        mBtnMon = findViewById(R.id.tb_mon);
         // Persisted bit zero is Sunday, independent of the Monday-first visual order.
         mDayButtons = new ToggleButton[] {
-                findViewById(R.id.tb_sun), findViewById(R.id.tb_mon), findViewById(R.id.tb_tue),
+                findViewById(R.id.tb_sun), mBtnMon, findViewById(R.id.tb_tue),
                 findViewById(R.id.tb_wed), findViewById(R.id.tb_thu), findViewById(R.id.tb_fri),
                 findViewById(R.id.tb_sat)
         };
@@ -313,16 +317,19 @@ public class AlarmEditDialog extends AlarmDialog {
 
         mBtnPickOnceDate.setOnClickListener(v -> showDatePicker(mSelectedTargetDate, true, picked -> {
             mSelectedTargetDate = picked;
+            AccessibilityFeedback.clearBanner(mStatusBanner);
             updateDateLabels();
             updatePreview();
         }));
         mBtnClearOnceDate.setOnClickListener(v -> {
             mSelectedTargetDate = "";
+            AccessibilityFeedback.clearBanner(mStatusBanner);
             updateDateLabels();
             updatePreview();
         });
         mBtnPickAnchorDate.setOnClickListener(v -> showDatePicker(mSelectedAnchorDate, false, picked -> {
             mSelectedAnchorDate = picked;
+            AccessibilityFeedback.clearBanner(mStatusBanner);
             updateDateLabels();
             updatePreview();
         }));
@@ -337,6 +344,8 @@ public class AlarmEditDialog extends AlarmDialog {
             @Override
             public void afterTextChanged(Editable s) {
                 if (isShowing()) {
+                    mEtIntervalDays.setError(null);
+                    AccessibilityFeedback.clearBanner(mStatusBanner);
                     updatePreview();
                 }
             }
@@ -357,6 +366,8 @@ public class AlarmEditDialog extends AlarmDialog {
 
         mRgRepeat.setOnCheckedChangeListener((group, checkedId) -> {
             updateRepeatSectionVisibility(checkedId);
+            mEtIntervalDays.setError(null);
+            AccessibilityFeedback.clearBanner(mStatusBanner);
             updatePreview();
         });
         findViewById(R.id.btn_repeat_weekdays).setOnClickListener(v -> setDaysBitmask(0x3E));
@@ -364,6 +375,9 @@ public class AlarmEditDialog extends AlarmDialog {
         findViewById(R.id.btn_repeat_daily).setOnClickListener(v -> setDaysBitmask(0x7F));
         for (ToggleButton day : mDayButtons) {
             day.setOnCheckedChangeListener((button, checked) -> {
+                if (checked) {
+                    AccessibilityFeedback.clearBanner(mStatusBanner);
+                }
                 if (!mApplyingPreset) updatePreview();
             });
         }
@@ -451,8 +465,7 @@ public class AlarmEditDialog extends AlarmDialog {
         if (draft == null) {
             int errorRes = mValidationErrorRes != 0
                     ? mValidationErrorRes : R.string.choose_repeat_days;
-            android.widget.Toast.makeText(getContext(), errorRes,
-                    android.widget.Toast.LENGTH_SHORT).show();
+            showError(errorRes);
             return;
         }
         if (!AlarmSkipUiPolicy.supportsSkipControls(draft.repeatMode, draft.isQuickNap)) {
@@ -800,6 +813,10 @@ public class AlarmEditDialog extends AlarmDialog {
         return item;
     }
 
+    void showError(int messageRes) {
+        AccessibilityFeedback.showBannerError(mStatusBanner, messageRes);
+    }
+
     private int parseIntervalDays() {
         String raw = mEtIntervalDays.getText() == null ? "" : mEtIntervalDays.getText().toString().trim();
         if (raw.isEmpty()) {
@@ -813,15 +830,29 @@ public class AlarmEditDialog extends AlarmDialog {
     }
 
     private void saveAlarm() {
+        if (mRgRepeat.getCheckedRadioButtonId() == R.id.rb_repeat_custom && getDaysBitmask() == 0) {
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.choose_repeat_days);
+            AccessibilityFeedback.focusForValidationError(mBtnMon);
+            return;
+        }
         mTpTime.clearFocus();
         AlarmListAdapter.AlarmItemModel item = readDraft();
         if (item == null) {
             int errorRes = mValidationErrorRes != 0
                     ? mValidationErrorRes : R.string.choose_repeat_days;
-            android.widget.Toast.makeText(getContext(), errorRes,
-                    android.widget.Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showBannerError(mStatusBanner, errorRes);
+            if (errorRes == R.string.choose_interval_days) {
+                AccessibilityFeedback.showFieldError(
+                        mEtIntervalDays, getContext().getString(errorRes));
+            } else if (errorRes == R.string.choose_future_date) {
+                AccessibilityFeedback.focusForValidationError(mBtnPickOnceDate);
+            } else {
+                AccessibilityFeedback.focusForValidationError(mBtnMon);
+            }
             return;
         }
+        mEtIntervalDays.setError(null);
+        AccessibilityFeedback.clearBanner(mStatusBanner);
         if (mListener != null && !mListener.onAlarmSaved(item, mPendingLocalRingtoneGrant)) {
             return;
         }

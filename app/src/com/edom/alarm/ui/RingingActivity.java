@@ -6,13 +6,13 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
 import android.os.SystemClock;
-import android.widget.Toast;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.widget.TextView;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingingService;
@@ -29,6 +29,7 @@ public final class RingingActivity extends Activity {
     private boolean canSnooze;
     private boolean commandPending;
     private RingingSwipeBar swipeBar;
+    private TextView statusBanner;
     private final Runnable audioStateChanged = this::renderAlarmDetails;
     private final SharedPreferences.OnSharedPreferenceChangeListener alarmChanges = (prefs, key) -> {
         if (SharedPreferencesAlarmScheduleStore.ALARMS_KEY.equals(key)) {
@@ -95,6 +96,7 @@ public final class RingingActivity extends Activity {
                             | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         }
         swipeBar = findViewById(R.id.ringing_swipe_bar);
+        statusBanner = findViewById(R.id.tv_status_banner);
         swipeBar.setOnSwipeActionListener(new RingingSwipeBar.OnSwipeActionListener() {
             @Override
             public void onSnooze() {
@@ -115,6 +117,7 @@ public final class RingingActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         setCommandPending(false);
+        AccessibilityFeedback.clearBanner(statusBanner);
         // A second alarm can reuse this singleInstance activity; re-bind so the
         // dismiss/snooze commands always carry the active occurrence.
         if (!bindRingingIntent(intent)) {
@@ -158,11 +161,19 @@ public final class RingingActivity extends Activity {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            if (!canSnooze) {
+            SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
+            RingingKeyPolicy.VolumeAction volumeAction = readVolumeKeyAction(prefs);
+            RingingKeyPolicy.ActionOutcome outcome = RingingKeyPolicy.resolveVolumeKey(
+                    volumeAction, canSnooze, isMathChallengeEnabled(prefs));
+            if (!RingingKeyPolicy.shouldConsumeVolumeKey(outcome)) {
                 return super.onKeyDown(keyCode, event);
             }
             if (event.getRepeatCount() == 0) {
-                sendCommand(AlarmRingingService.ACTION_SNOOZE);
+                if (outcome == RingingKeyPolicy.ActionOutcome.SNOOZE) {
+                    sendCommand(AlarmRingingService.ACTION_SNOOZE);
+                } else if (outcome == RingingKeyPolicy.ActionOutcome.DISMISS_DIRECT) {
+                    sendCommand(AlarmRingingService.ACTION_DISMISS);
+                }
             }
             return true;
         }
@@ -202,20 +213,53 @@ public final class RingingActivity extends Activity {
         }
         ((TextView) findViewById(R.id.tv_ring_swipe_hint)).setText(
                 canSnooze ? R.string.ring_swipe_hint_both : R.string.ring_swipe_hint_dismiss_only);
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
+        RingingKeyPolicy.VolumeAction volumeAction = readVolumeKeyAction(prefs);
         String hint = "";
         if (AlarmApplication.from(this).audioGate().isAudioFailed(alarmId, occurrenceId)) {
             hint = getString(R.string.alarm_audio_fallback_hint);
         }
-        String snoozeHint = canSnooze ? getString(R.string.volume_snooze)
-                : policy.limit > 0 ? getString(R.string.snooze_exhausted) : "";
-        if (!snoozeHint.isEmpty()) {
-            hint += (hint.isEmpty() ? "" : "\n") + snoozeHint;
+        if (!canSnooze && policy.limit > 0) {
+            hint = appendHintLine(hint, getString(R.string.snooze_exhausted));
         }
-        if (DirectBootStorage.alarmPreferences(this)
-                .getBoolean(SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
-            hint += (hint.isEmpty() ? "" : "\n") + getString(R.string.dismiss_power_hint);
+        if (volumeAction == RingingKeyPolicy.VolumeAction.SNOOZE && canSnooze) {
+            hint = appendHintLine(hint, getString(R.string.volume_snooze));
+        } else if (volumeAction == RingingKeyPolicy.VolumeAction.DISMISS) {
+            hint = appendHintLine(hint, getString(R.string.volume_dismiss));
+        } else if (volumeAction == RingingKeyPolicy.VolumeAction.VOLUME) {
+            hint = appendHintLine(hint, getString(R.string.volume_control_hint));
+        }
+        if (prefs.getBoolean(SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
+            hint = appendHintLine(hint, getString(R.string.dismiss_power_hint));
         }
         ((TextView) findViewById(R.id.tv_ring_hint)).setText(hint);
+    }
+
+    private static RingingKeyPolicy.VolumeAction readVolumeKeyAction(SharedPreferences prefs) {
+        try {
+            return RingingKeyPolicy.VolumeAction.fromPreference(prefs.getString(
+                    SettingsDialog.KEY_VOLUME_KEY_ACTION,
+                    SettingsDialog.DEFAULT_VOLUME_KEY_ACTION));
+        } catch (ClassCastException ignored) {
+            return RingingKeyPolicy.VolumeAction.SNOOZE;
+        }
+    }
+
+    private static boolean isMathChallengeEnabled(SharedPreferences prefs) {
+        try {
+            return prefs.getBoolean(
+                    RingingKeyPolicy.KEY_MATH_CHALLENGE_ENABLED,
+                    RingingKeyPolicy.DEFAULT_MATH_CHALLENGE_ENABLED);
+        } catch (ClassCastException ignored) {
+            return RingingKeyPolicy.DEFAULT_MATH_CHALLENGE_ENABLED;
+        }
+    }
+
+    private static String appendHintLine(String existing, String line) {
+        if (line == null || line.isEmpty()) {
+            return existing;
+        }
+        return existing.isEmpty() ? line : existing + "\n" + line;
     }
 
     private void setCommandPending(boolean pending) {
@@ -240,6 +284,7 @@ public final class RingingActivity extends Activity {
                 .putExtra(AlarmRingingService.EXTRA_OCCURRENCE_ID, occurrenceId);
         try {
             // The claim listener closes this screen only after the command succeeds.
+            AccessibilityFeedback.clearBanner(statusBanner);
             startService(command);
             String submitted = occurrenceId;
             getWindow().getDecorView().postDelayed(() -> {
@@ -250,7 +295,7 @@ public final class RingingActivity extends Activity {
             }, 1_000L);
         } catch (IllegalStateException failure) {
             setCommandPending(false);
-            Toast.makeText(this, R.string.ring_command_retry, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showBannerError(statusBanner, R.string.ring_command_retry);
         }
     }
 }

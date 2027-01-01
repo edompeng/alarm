@@ -14,9 +14,9 @@ import android.widget.RadioGroup;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
@@ -46,6 +46,8 @@ public class SettingsDialog extends AlarmDialog {
     public static final String KEY_ADVANCE_MINUTES = "advance_notif_minutes";
     public static final String KEY_POWER_DISMISS = "power_button_dismiss_enabled";
     public static final boolean DEFAULT_POWER_DISMISS = RingingSwipeGuard.DEFAULT_POWER_DISMISS;
+    public static final String KEY_VOLUME_KEY_ACTION = RingingKeyPolicy.KEY_VOLUME_ACTION;
+    public static final String DEFAULT_VOLUME_KEY_ACTION = RingingKeyPolicy.DEFAULT_VOLUME_ACTION;
     public static final String KEY_DELETE_EXPIRED_ALARMS = "delete_expired_alarms_enabled";
     public static final boolean DEFAULT_DELETE_EXPIRED_ALARMS = true;
 
@@ -74,6 +76,7 @@ public class SettingsDialog extends AlarmDialog {
     private static final String STATE_ADVANCE_ENABLED = "advance_enabled";
     private static final String STATE_ADVANCE_TIME_ID = "advance_time_id";
     private static final String STATE_POWER_DISMISS = "power_dismiss";
+    private static final String STATE_VOLUME_KEY_POS = "volume_key_pos";
     private static final String STATE_DELETE_EXPIRED = "delete_expired";
     private static final String STATE_SNOOZE_MINUTES_POS = "snooze_minutes_pos";
     private static final String STATE_SNOOZE_LIMIT_POS = "snooze_limit_pos";
@@ -115,6 +118,7 @@ public class SettingsDialog extends AlarmDialog {
     private RadioGroup mRgLanguage;
     private Switch mSwAdvance;
     private Switch mSwPowerDismiss;
+    private Spinner mSpVolumeKeyAction;
     private Switch mSwDeleteExpired;
     private View mLayoutAdvanceWindow;
     private RadioGroup mRgAdvanceTime;
@@ -129,6 +133,8 @@ public class SettingsDialog extends AlarmDialog {
     private Button mBtnSyncHolidaysNow;
     private Button mBtnExportJson;
     private Button mBtnImportJson;
+    private TextView mStatusBanner;
+    private boolean mWasSyncing;
     private AlarmConfirmDialog mSyncErrorDialog;
     private String mSyncErrorMessage;
 
@@ -194,6 +200,41 @@ public class SettingsDialog extends AlarmDialog {
         mSwPowerDismiss = findViewById(R.id.sw_power_button_dismiss);
         mSwPowerDismiss.setChecked(prefs.getBoolean(KEY_POWER_DISMISS, DEFAULT_POWER_DISMISS));
 
+        // Ringing behaviour: volume key action (Snooze, Dismiss, Control volume, Do nothing)
+        RingingKeyPolicy.VolumeAction[] volumeActions = {
+                RingingKeyPolicy.VolumeAction.SNOOZE,
+                RingingKeyPolicy.VolumeAction.DISMISS,
+                RingingKeyPolicy.VolumeAction.VOLUME,
+                RingingKeyPolicy.VolumeAction.NONE
+        };
+        String[] volumeLabels = {
+                mActivity.getString(R.string.volume_action_snooze),
+                mActivity.getString(R.string.volume_action_dismiss),
+                mActivity.getString(R.string.volume_action_volume),
+                mActivity.getString(R.string.volume_action_none)
+        };
+        mSpVolumeKeyAction = findViewById(R.id.sp_volume_key_action);
+        ArrayAdapter<String> volumeAdapter = new ArrayAdapter<>(
+                mActivity, android.R.layout.simple_spinner_item, volumeLabels);
+        volumeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mSpVolumeKeyAction.setAdapter(volumeAdapter);
+        String rawVolumeAction;
+        try {
+            rawVolumeAction = prefs.getString(KEY_VOLUME_KEY_ACTION, DEFAULT_VOLUME_KEY_ACTION);
+        } catch (ClassCastException ignored) {
+            rawVolumeAction = DEFAULT_VOLUME_KEY_ACTION;
+        }
+        RingingKeyPolicy.VolumeAction savedVolumeAction =
+                RingingKeyPolicy.VolumeAction.fromPreference(rawVolumeAction);
+        int volumeIndex = 0;
+        for (int i = 0; i < volumeActions.length; i++) {
+            if (volumeActions[i] == savedVolumeAction) {
+                volumeIndex = i;
+                break;
+            }
+        }
+        mSpVolumeKeyAction.setSelection(volumeIndex);
+
         // Alarm lifecycle: delete alarms that can never ring again
         mSwDeleteExpired = findViewById(R.id.sw_delete_expired_alarms);
         mSwDeleteExpired.setChecked(
@@ -225,8 +266,7 @@ public class SettingsDialog extends AlarmDialog {
                 prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES));
         populateSnooze(mSpSnoozeLimit, limits, false,
                 prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT));
-        populateRingTimeout(RingTimeoutPolicy.clampMinutes(
-                prefs.getInt(RingTimeoutPolicy.KEY_MINUTES, RingTimeoutPolicy.DEFAULT_MINUTES)));
+        populateRingTimeout(RingTimeoutPolicy.minutes(mActivity));
         mSwAdvance.setOnCheckedChangeListener((view, checked) ->
                 mLayoutAdvanceWindow.setVisibility(checked ? View.VISIBLE : View.GONE));
         mLayoutAdvanceWindow.setVisibility(advEnabled ? View.VISIBLE : View.GONE);
@@ -269,23 +309,33 @@ public class SettingsDialog extends AlarmDialog {
         mEtHolidaySyncUrl = findViewById(R.id.et_holiday_sync_url);
         Button btnResetSyncUrl = findViewById(R.id.btn_reset_sync_url);
         mBtnSyncHolidaysNow = findViewById(R.id.btn_sync_holidays_now);
+        mStatusBanner = findViewById(R.id.tv_status_banner);
 
         mEtHolidaySyncUrl.setText(HolidaySyncManager.getSyncUrl(prefs));
 
-        btnResetSyncUrl.setOnClickListener(v -> mEtHolidaySyncUrl.setText(HolidaySyncManager.DEFAULT_SYNC_URL));
+        btnResetSyncUrl.setOnClickListener(v -> {
+            mEtHolidaySyncUrl.setText(HolidaySyncManager.DEFAULT_SYNC_URL);
+            mEtHolidaySyncUrl.setError(null);
+            AccessibilityFeedback.clearBanner(mStatusBanner);
+        });
 
         mBtnSyncHolidaysNow.setOnClickListener(v -> {
             String url = mEtHolidaySyncUrl.getText().toString().trim();
             if (url.isEmpty()) {
-                Toast.makeText(mActivity, R.string.toast_sync_url_empty, Toast.LENGTH_SHORT).show();
+                String emptyError = mActivity.getString(R.string.toast_sync_url_empty);
+                AccessibilityFeedback.showFieldError(mEtHolidaySyncUrl, emptyError);
+                AccessibilityFeedback.showBannerError(mStatusBanner, emptyError);
                 return;
             }
 
             if (!HolidayRules.validSubscription(url)) {
-                mEtHolidaySyncUrl.setError(mActivity.getString(R.string.sync_https_required));
+                String httpsError = mActivity.getString(R.string.sync_https_required);
+                AccessibilityFeedback.showFieldError(mEtHolidaySyncUrl, httpsError);
+                AccessibilityFeedback.showBannerError(mStatusBanner, httpsError);
                 return;
             }
             mEtHolidaySyncUrl.setError(null);
+            AccessibilityFeedback.showBannerStatus(mStatusBanner, R.string.sync_in_progress);
             mSyncState.startSync(url);
         });
 
@@ -367,11 +417,19 @@ public class SettingsDialog extends AlarmDialog {
             }
 
             if (!HolidayRules.validSubscription(syncUrlToSave)) {
-                mEtHolidaySyncUrl.setError(mActivity.getString(R.string.sync_https_required));
-                mEtHolidaySyncUrl.requestFocus();
+                String httpsError = mActivity.getString(R.string.sync_https_required);
+                AccessibilityFeedback.showFieldError(mEtHolidaySyncUrl, httpsError);
+                AccessibilityFeedback.showBannerError(mStatusBanner, httpsError);
                 return;
             }
+            mEtHolidaySyncUrl.setError(null);
             boolean langChanged = !selectedLang.equals(currentLang);
+
+            int selectedVolumePos = mSpVolumeKeyAction.getSelectedItemPosition();
+            RingingKeyPolicy.VolumeAction selectedVolumeAction =
+                    selectedVolumePos >= 0 && selectedVolumePos < volumeActions.length
+                            ? volumeActions[selectedVolumePos]
+                            : RingingKeyPolicy.VolumeAction.SNOOZE;
 
             SharedPreferences.Editor editor = prefs.edit()
                     .putBoolean(KEY_ADVANCE_ENABLED, mSwAdvance.isChecked())
@@ -382,6 +440,7 @@ public class SettingsDialog extends AlarmDialog {
                     .putInt(SnoozePolicy.KEY_LIMIT, limits[mSpSnoozeLimit.getSelectedItemPosition()])
                     .putInt(RingTimeoutPolicy.KEY_MINUTES, selectedRingTimeoutMinutes())
                     .putBoolean(KEY_POWER_DISMISS, mSwPowerDismiss.isChecked())
+                    .putString(KEY_VOLUME_KEY_ACTION, selectedVolumeAction.toPreference())
                     .putBoolean(KEY_DELETE_EXPIRED_ALARMS, mSwDeleteExpired.isChecked());
             for (int i = 0; i < NAP_SLOT_COUNT; i++) {
                 editor.putInt(NAP_SLOT_VAL_KEYS[i], slotValues[i])
@@ -396,7 +455,6 @@ public class SettingsDialog extends AlarmDialog {
                 LocalizationManager.setLanguage(mActivity, selectedLang);
             }
 
-            Toast.makeText(mActivity, R.string.toast_save_success, Toast.LENGTH_SHORT).show();
             dismiss();
 
             if (mListener != null) {
@@ -440,6 +498,9 @@ public class SettingsDialog extends AlarmDialog {
         }
         if (mSwPowerDismiss != null) {
             state.putBoolean(STATE_POWER_DISMISS, mSwPowerDismiss.isChecked());
+        }
+        if (mSpVolumeKeyAction != null) {
+            state.putInt(STATE_VOLUME_KEY_POS, mSpVolumeKeyAction.getSelectedItemPosition());
         }
         if (mSwDeleteExpired != null) {
             state.putBoolean(STATE_DELETE_EXPIRED, mSwDeleteExpired.isChecked());
@@ -493,6 +554,7 @@ public class SettingsDialog extends AlarmDialog {
         if (mSwPowerDismiss != null && state.containsKey(STATE_POWER_DISMISS)) {
             mSwPowerDismiss.setChecked(state.getBoolean(STATE_POWER_DISMISS, DEFAULT_POWER_DISMISS));
         }
+        restoreSpinnerSelection(mSpVolumeKeyAction, state, STATE_VOLUME_KEY_POS);
         if (mSwDeleteExpired != null && state.containsKey(STATE_DELETE_EXPIRED)) {
             mSwDeleteExpired.setChecked(
                     state.getBoolean(STATE_DELETE_EXPIRED, DEFAULT_DELETE_EXPIRED_ALARMS));
@@ -530,11 +592,23 @@ public class SettingsDialog extends AlarmDialog {
         mBtnSyncHolidaysNow.setEnabled(!syncing);
         mBtnSyncHolidaysNow.setText(mActivity.getString(
                 syncing ? R.string.sync_in_progress : R.string.sync_now));
-        if (syncing || !isShowing() || mActivity.isFinishing() || mActivity.isDestroyed()) {
+        if (syncing) {
+            if (!mWasSyncing) {
+                AccessibilityFeedback.showBannerStatus(mStatusBanner, R.string.sync_in_progress);
+            }
+            mWasSyncing = true;
+            return;
+        }
+        boolean finishedSync = mWasSyncing;
+        mWasSyncing = false;
+        if (!isShowing() || mActivity.isFinishing() || mActivity.isDestroyed()) {
             return;
         }
         HolidaySyncState.Outcome outcome = mSyncState.consumeOutcome();
         if (outcome == null) {
+            if (finishedSync) {
+                AccessibilityFeedback.clearBanner(mStatusBanner);
+            }
             return;
         }
         if (outcome.success) {
@@ -545,8 +619,9 @@ public class SettingsDialog extends AlarmDialog {
                     R.string.sync_success,
                     outcome.holidayCount,
                     outcome.workdayCount);
-            Toast.makeText(mActivity, successMsg, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showBannerStatus(mStatusBanner, successMsg);
         } else {
+            AccessibilityFeedback.showBannerError(mStatusBanner, R.string.sync_failed_title);
             showSyncErrorDialog(outcome.errorMessage);
         }
     }
