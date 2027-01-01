@@ -64,8 +64,6 @@
     <string name="sync_now">Sync Now</string>
     <string name="sync_in_progress">Syncing...</string>
     <string name="sync_success">Holiday rules updated (%1$d holidays, %2$d workdays)</string>
-    <string name="sync_failed_title">Update Failed</string>
-    <string name="sync_failed_msg">Failed to synchronize statutory holidays:\n%1$s\n\nExisting configuration was preserved.</string>
     <string name="oem_settings_btn">Allow Background High Power &amp; Autostart</string>
     <string name="oem_settings_samsung_btn">Allow Background Activity &amp; Never Sleep</string>
     <string name="alarm_protection_open_settings_failed">Unable to open system settings page</string>
