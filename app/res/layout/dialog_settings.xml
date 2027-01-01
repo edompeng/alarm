@@ -245,7 +245,38 @@
                 android:layout_height="wrap_content" />
         </LinearLayout>
 
-        <!-- 3. Quick Nap Presets Customization -->
+        <!-- 3. Gradual Volume Increase -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginBottom="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/crescendo_duration"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:textColor="@color/text_primary"
+                android:labelFor="@+id/sp_crescendo_default" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/gradual_volume_summary"
+                android:textSize="12sp"
+                android:textColor="@color/text_secondary"
+                android:layout_marginBottom="4dp" />
+
+            <Spinner
+                android:id="@id/sp_crescendo_default"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp" />
+        </LinearLayout>
+
+        <!-- 4. Quick Nap Presets Customization -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

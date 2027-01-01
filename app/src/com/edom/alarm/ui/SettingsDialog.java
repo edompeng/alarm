@@ -17,6 +17,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
@@ -81,6 +82,7 @@ public class SettingsDialog extends AlarmDialog {
     private static final String STATE_DELETE_EXPIRED = "delete_expired";
     private static final String STATE_SNOOZE_MINUTES_POS = "snooze_minutes_pos";
     private static final String STATE_SNOOZE_LIMIT_POS = "snooze_limit_pos";
+    private static final String STATE_CRESCENDO_POS = "crescendo_pos";
     private static final String STATE_RING_TIMEOUT_POS = "ring_timeout_pos";
     private static final String[] STATE_NAP_VAL_KEYS = {
             "nap_1_val", "nap_2_val", "nap_3_val", "nap_4_val"
@@ -113,6 +115,8 @@ public class SettingsDialog extends AlarmDialog {
     private final OnBackupActionListener mBackupActionListener;
     private final HolidaySyncState mSyncState;
     private final Runnable mSyncObserver = this::renderSyncState;
+    private final BackupTransferCoordinator mBackupCoordinator;
+    private final Runnable mBackupObserver = this::renderBackupState;
 
     private RadioGroup mRgLanguage;
     private Switch mSwAdvance;
@@ -121,6 +125,7 @@ public class SettingsDialog extends AlarmDialog {
     private RadioGroup mRgAdvanceTime;
     private Spinner mSpSnoozeMinutes;
     private Spinner mSpSnoozeLimit;
+    private Spinner mSpCrescendoDefault;
     private Spinner mSpRingTimeout;
     private final List<Integer> mRingTimeoutOptions = new ArrayList<>();
     private final EditText[] mEtSlotVals = new EditText[NAP_SLOT_COUNT];
@@ -138,6 +143,8 @@ public class SettingsDialog extends AlarmDialog {
     private EditText mEtHolidaySyncUrl;
     private boolean mCustomUrlExpanded;
     private String mInlineManualErrorMessage;
+    private Button mBtnExportJson;
+    private Button mBtnImportJson;
 
     public SettingsDialog(Activity activity, OnSettingsSavedListener listener) {
         this(activity, listener, null, null);
@@ -164,7 +171,9 @@ public class SettingsDialog extends AlarmDialog {
         mListener = listener;
         mRulesUpdatedListener = rulesUpdatedListener;
         mBackupActionListener = backupActionListener;
-        mSyncState = AlarmApplication.from(activity).holidaySync();
+        AlarmApplication application = AlarmApplication.from(activity);
+        mSyncState = application.holidaySync();
+        mBackupCoordinator = application.backupCoordinator();
     }
 
     @Override
@@ -218,6 +227,10 @@ public class SettingsDialog extends AlarmDialog {
 
         int[] intervals = {1, 5, 10, 15, 20, 30, 60};
         int[] limits = {0, 1, 2, 3, 5, -1};
+        int[] crescendoPresets = CrescendoPolicy.GLOBAL_PRESETS_SECONDS;
+        mSpCrescendoDefault = findViewById(R.id.sp_crescendo_default);
+        populateCrescendo(mSpCrescendoDefault, crescendoPresets,
+                prefs.getInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         mSpSnoozeMinutes = findViewById(R.id.sp_snooze_minutes);
         mSpSnoozeLimit = findViewById(R.id.sp_snooze_limit);
         mSpRingTimeout = findViewById(R.id.sp_ring_timeout_minutes);
@@ -298,20 +311,27 @@ public class SettingsDialog extends AlarmDialog {
         renderSyncState();
 
         // 5. Backup & restore
-        Button btnExportJson = findViewById(R.id.btn_export_json);
-        Button btnImportJson = findViewById(R.id.btn_import_json);
-        btnExportJson.setOnClickListener(v -> {
+        mBtnExportJson = findViewById(R.id.btn_export_json);
+        mBtnImportJson = findViewById(R.id.btn_import_json);
+        mBtnExportJson.setOnClickListener(v -> {
+            if (mBackupCoordinator.isInFlight()) {
+                return;
+            }
             dismiss();
             if (mBackupActionListener != null) {
                 mBackupActionListener.onExportBackup();
             }
         });
-        btnImportJson.setOnClickListener(v -> {
+        mBtnImportJson.setOnClickListener(v -> {
+            if (mBackupCoordinator.isInFlight()) {
+                return;
+            }
             dismiss();
             if (mBackupActionListener != null) {
                 mBackupActionListener.onImportBackup();
             }
         });
+        renderBackupState();
 
         // 6. Alarm Reliability & Background Keep-Alive (universal entry for all devices)
         View layoutOem = findViewById(R.id.layout_oem_settings);
@@ -379,6 +399,8 @@ public class SettingsDialog extends AlarmDialog {
             SharedPreferences.Editor editor = prefs.edit()
                     .putBoolean(KEY_ADVANCE_ENABLED, mSwAdvance.isChecked())
                     .putInt(KEY_ADVANCE_MINUTES, selectedAdvMinutes)
+                    .putInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS,
+                            crescendoPresets[mSpCrescendoDefault.getSelectedItemPosition()])
                     .putInt(SnoozePolicy.KEY_MINUTES, intervals[mSpSnoozeMinutes.getSelectedItemPosition()])
                     .putInt(SnoozePolicy.KEY_LIMIT, limits[mSpSnoozeLimit.getSelectedItemPosition()])
                     .putInt(RingTimeoutPolicy.KEY_MINUTES, selectedRingTimeoutMinutes())
@@ -410,11 +432,13 @@ public class SettingsDialog extends AlarmDialog {
     protected void onStart() {
         super.onStart();
         mSyncState.observe(mSyncObserver);
+        mBackupCoordinator.observe(mBackupObserver);
     }
 
     @Override
     protected void onStop() {
         mSyncState.remove(mSyncObserver);
+        mBackupCoordinator.remove(mBackupObserver);
         super.onStop();
     }
 
@@ -446,6 +470,9 @@ public class SettingsDialog extends AlarmDialog {
         }
         if (mSpSnoozeLimit != null) {
             state.putInt(STATE_SNOOZE_LIMIT_POS, mSpSnoozeLimit.getSelectedItemPosition());
+        }
+        if (mSpCrescendoDefault != null) {
+            state.putInt(STATE_CRESCENDO_POS, mSpCrescendoDefault.getSelectedItemPosition());
         }
         if (mSpRingTimeout != null) {
             state.putInt(STATE_RING_TIMEOUT_POS, mSpRingTimeout.getSelectedItemPosition());
@@ -494,6 +521,7 @@ public class SettingsDialog extends AlarmDialog {
         }
         restoreSpinnerSelection(mSpSnoozeMinutes, state, STATE_SNOOZE_MINUTES_POS);
         restoreSpinnerSelection(mSpSnoozeLimit, state, STATE_SNOOZE_LIMIT_POS);
+        restoreSpinnerSelection(mSpCrescendoDefault, state, STATE_CRESCENDO_POS);
         restoreSpinnerSelection(mSpRingTimeout, state, STATE_RING_TIMEOUT_POS);
         for (int i = 0; i < NAP_SLOT_COUNT; i++) {
             restoreNapSlotState(state, mEtSlotVals[i], mSpSlotUnits[i], STATE_NAP_VAL_KEYS[i], STATE_NAP_UNIT_KEYS[i]);
@@ -543,6 +571,16 @@ public class SettingsDialog extends AlarmDialog {
         if (mBtnToggleCustomSyncUrl != null) {
             String baseLabel = mActivity.getString(R.string.holiday_sync_advanced_url);
             mBtnToggleCustomSyncUrl.setText(baseLabel + (mCustomUrlExpanded ? "  ▴" : "  ▾"));
+        }
+    }
+
+    private void renderBackupState() {
+        boolean busy = mBackupCoordinator.isInFlight();
+        if (mBtnExportJson != null) {
+            mBtnExportJson.setEnabled(!busy);
+        }
+        if (mBtnImportJson != null) {
+            mBtnImportJson.setEnabled(!busy);
         }
     }
 
@@ -687,6 +725,29 @@ public class SettingsDialog extends AlarmDialog {
             } else {
                 labels[i] = mActivity.getString(R.string.snooze_times, value);
             }
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                mActivity, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setSelection(index);
+    }
+
+    private void populateCrescendo(Spinner spinner, int[] values, int selected) {
+        int normalized = CrescendoPolicy.normalizeGlobalDefault(selected);
+        String[] labels = new String[values.length];
+        int index = 0;
+        int bestDiff = Integer.MAX_VALUE;
+        for (int i = 0; i < values.length; i++) {
+            int value = values[i];
+            int diff = Math.abs(value - normalized);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                index = i;
+            }
+            labels[i] = value == CrescendoPolicy.OFF_SECONDS
+                    ? mActivity.getString(R.string.crescendo_off)
+                    : mActivity.getString(R.string.crescendo_seconds, value);
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 mActivity, android.R.layout.simple_spinner_item, labels);
