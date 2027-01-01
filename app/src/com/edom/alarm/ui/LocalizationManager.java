@@ -1,6 +1,5 @@
 package com.edom.alarm.ui;
 
-import android.app.Activity;
 import android.app.LocaleManager;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -27,13 +26,18 @@ public class LocalizationManager {
 
     public static String getLanguage(Context context) {
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        return prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM);
+        String loaded = prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM);
+        return loaded != null ? loaded : LANG_SYSTEM;
     }
 
     public static void setLanguage(Context context, String langCode) {
+        String normalized = langCode != null ? langCode : LANG_SYSTEM;
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        prefs.edit().putString(KEY_APP_LANGUAGE, langCode).apply();
+        prefs.edit().putString(KEY_APP_LANGUAGE, normalized).apply();
+        applySystemLocale(context, normalized);
+    }
 
+    static void applySystemLocale(Context context, String langCode) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             LocaleManager lm = context.getSystemService(LocaleManager.class);
             if (lm != null) {
@@ -67,6 +71,10 @@ public class LocalizationManager {
         } else if (LANG_EN.equals(lang)) {
             targetLocale = Locale.ENGLISH;
         } else {
+            LocaleList systemLocales = Resources.getSystem().getConfiguration().getLocales();
+            if (systemLocales != null && !systemLocales.isEmpty()) {
+                Locale.setDefault(systemLocales.get(0));
+            }
             return context;
         }
 
@@ -75,27 +83,5 @@ public class LocalizationManager {
         config.setLocale(targetLocale);
         config.setLocales(new LocaleList(targetLocale));
         return context.createConfigurationContext(config);
-    }
-
-    public static void updateActivityLocale(Activity activity) {
-        String lang = getLanguage(activity);
-        Locale targetLocale;
-        if (LANG_ZH.equals(lang)) {
-            targetLocale = Locale.SIMPLIFIED_CHINESE;
-        } else if (LANG_EN.equals(lang)) {
-            targetLocale = Locale.ENGLISH;
-        } else {
-            targetLocale = Resources.getSystem().getConfiguration().locale;
-            if (targetLocale == null) {
-                targetLocale = Locale.getDefault();
-            }
-        }
-
-        Locale.setDefault(targetLocale);
-        Resources res = activity.getResources();
-        Configuration config = new Configuration(res.getConfiguration());
-        config.setLocale(targetLocale);
-        config.setLocales(new LocaleList(targetLocale));
-        res.updateConfiguration(config, res.getDisplayMetrics());
     }
 }

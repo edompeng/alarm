@@ -66,7 +66,6 @@ public final class AlarmReliabilityActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        LocalizationManager.updateActivityLocale(this);
         setContentView(R.layout.activity_alarm_reliability);
 
         application = AlarmApplication.from(this);
