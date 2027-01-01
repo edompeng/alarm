@@ -1,12 +1,9 @@
 package com.edom.alarm.ui;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -73,7 +70,7 @@ public class VacationCalendarDialog extends AlarmDialog {
     private TextView mTvCalendarStatus;
     private GridView mGvCalendarDays;
     private CalendarGridAdapter mAdapter;
-    private AlertDialog mConfirmDialog;
+    private AlarmConfirmDialog mConfirmDialog;
 
     public VacationCalendarDialog(Context context, AlarmListAdapter.AlarmItemModel alarm,
                                   OnVacationDatesSavedListener listener) {
@@ -147,7 +144,7 @@ public class VacationCalendarDialog extends AlarmDialog {
         if (mConfirmDialog != null && mConfirmDialog.isShowing()) {
             return;
         }
-        AlertDialog dialog = SkipConfirmationDialog.show(getContext(), skippedDates,
+        AlarmConfirmDialog dialog = SkipConfirmationDialog.show(getContext(), skippedDates,
                 () -> {
                     notifySaved(hasFutureRingingDate());
                     dismiss();
@@ -162,7 +159,7 @@ public class VacationCalendarDialog extends AlarmDialog {
 
     private void dismissConfirmDialog() {
         if (mConfirmDialog != null) {
-            AlertDialog dialog = mConfirmDialog;
+            AlarmConfirmDialog dialog = mConfirmDialog;
             mConfirmDialog = null;
             if (dialog.isShowing()) {
                 dialog.dismiss();
@@ -422,7 +419,7 @@ public class VacationCalendarDialog extends AlarmDialog {
                 tv = new TextView(context);
                 tv.setGravity(Gravity.CENTER);
                 tv.setTextSize(15);
-                tv.setMinHeight(Math.round(42 * density));
+                tv.setMinHeight(Math.round(48 * density));
             }
 
             // Reset recycled cell state unconditionally before binding.
@@ -469,7 +466,7 @@ public class VacationCalendarDialog extends AlarmDialog {
             if (cellState.skipped) {
                 tv.setPaintFlags(tv.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
             }
-            tv.setBackground(createCellBackground(context, density, cellState));
+            tv.setBackground(createCellBackground(context, cellState));
             tv.setTextColor(cellState.ringing && cellState.today ? Color.WHITE : context.getColor(
                     cellState.ringing ? R.color.primary
                             : cellState.skipped ? R.color.danger : R.color.text_secondary));
@@ -515,28 +512,17 @@ public class VacationCalendarDialog extends AlarmDialog {
             return R.string.calendar_off;
         }
 
-        private Drawable createCellBackground(Context context, float density, CellState state) {
-            if (!state.ringing && !state.today) {
-                return null;
-            }
-            GradientDrawable shape = new GradientDrawable();
-            shape.setShape(GradientDrawable.RECTANGLE);
-            shape.setCornerRadius(10f * density);
+        private Drawable createCellBackground(Context context, CellState state) {
             if (state.today && state.ringing) {
-                shape.setColor(context.getColor(R.color.primary_button));
-                shape.setStroke(Math.max(2, Math.round(2f * density)),
-                        context.getColor(R.color.text_primary));
-            } else if (state.today) {
-                shape.setColor(Color.TRANSPARENT);
-                shape.setStroke(Math.max(2, Math.round(2f * density)),
-                        context.getColor(R.color.text_primary));
-            } else {
-                shape.setColor(context.getColor(R.color.surface_tint));
-                shape.setStroke(Math.max(1, Math.round(1.5f * density)),
-                        context.getColor(R.color.primary));
+                return context.getDrawable(R.drawable.bg_calendar_today_ringing);
             }
-            int inset = Math.max(1, Math.round(2f * density));
-            return new InsetDrawable(shape, inset, inset, inset, inset);
+            if (state.today) {
+                return context.getDrawable(R.drawable.bg_calendar_today);
+            }
+            if (state.ringing) {
+                return context.getDrawable(R.drawable.bg_calendar_ringing);
+            }
+            return null;
         }
     }
 }

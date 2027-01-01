@@ -13,9 +13,11 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.edom.alarm.R;
@@ -60,6 +62,7 @@ public final class RingtonePickerActivity extends Activity {
     private volatile String customToneTitle;
     private ArrayAdapter<Tone> adapter;
     private ListView list;
+    private ProgressBar loadingProgress;
     private Button preview;
     private Button confirm;
     private TextView status;
@@ -83,9 +86,12 @@ public final class RingtonePickerActivity extends Activity {
         setContentView(R.layout.activity_ringtone_picker);
         audioGate = AlarmApplication.from(this).audioGate();
         list = findViewById(R.id.ringtone_list);
+        loadingProgress = findViewById(R.id.ringtone_loading_progress);
         preview = findViewById(R.id.btn_preview_ringtone);
         confirm = findViewById(R.id.btn_confirm_ringtone);
         status = findViewById(R.id.ringtone_status);
+        setConfirmEnabled(false);
+        findViewById(R.id.btn_ringtone_back).setOnClickListener(v -> finish());
         selectedUri = state == null ? getIntent().getStringExtra(EXTRA_SELECTED_URI)
                 : state.getString(EXTRA_SELECTED_URI);
         customToneTitle = state == null ? null : state.getString(EXTRA_SELECTED_TITLE);
@@ -108,7 +114,8 @@ public final class RingtonePickerActivity extends Activity {
                 return;
             }
             int position = list.getCheckedItemPosition();
-            if (position < 0 || position >= tones.size() || isSilentSelected()) {
+            if (position == ListView.INVALID_POSITION || position < 0
+                    || position >= tones.size() || isSilentSelected()) {
                 return;
             }
             if (player == null) {
@@ -119,7 +126,7 @@ public final class RingtonePickerActivity extends Activity {
         });
         confirm.setOnClickListener(v -> {
             int position = list.getCheckedItemPosition();
-            if (position < 0 || position >= tones.size()) {
+            if (position == ListView.INVALID_POSITION || position < 0 || position >= tones.size()) {
                 return;
             }
             Tone tone = tones.get(position);
@@ -140,6 +147,9 @@ public final class RingtonePickerActivity extends Activity {
             finish();
         });
         list.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= tones.size()) {
+                return;
+            }
             stopPreview();
             selectedUri = tones.get(position).uri.toString();
             hint = R.string.ringtone_hint;
@@ -193,7 +203,7 @@ public final class RingtonePickerActivity extends Activity {
             list.setSelection(index);
             hint = R.string.ringtone_hint;
             updatePlayback();
-            confirm.setEnabled(true);
+            setConfirmEnabled(true);
         }
     }
 
@@ -267,8 +277,9 @@ public final class RingtonePickerActivity extends Activity {
             boolean hasOnlyDefault = tones.size() <= defaultIndex + 1;
             hint = missing ? R.string.ringtone_missing
                     : hasOnlyDefault ? R.string.ringtone_default_only : R.string.ringtone_hint;
+            loadingProgress.setVisibility(View.GONE);
             updatePlayback();
-            confirm.setEnabled(true);
+            setConfirmEnabled(!tones.isEmpty());
         });
     }
 
@@ -321,7 +332,7 @@ public final class RingtonePickerActivity extends Activity {
 
     private boolean isSilentSelected() {
         int position = list.getCheckedItemPosition();
-        return position >= 0 && position < tones.size()
+        return position != ListView.INVALID_POSITION && position >= 0 && position < tones.size()
                 && AlarmRingtoneMode.isSilent(tones.get(position).uri.toString());
     }
 
@@ -384,6 +395,11 @@ public final class RingtonePickerActivity extends Activity {
         out.putStringArrayList(STATE_PENDING_LOCAL_GRANTS, new ArrayList<>(pendingLocalGrantUris));
     }
 
+    private void setConfirmEnabled(boolean enabled) {
+        confirm.setEnabled(enabled);
+        confirm.setAlpha(enabled ? 1f : 0.45f);
+    }
+
     private void updatePlayback() {
         boolean ringing = audioGate.isRinging();
         status.setText(ringing ? R.string.ringtone_busy : hint);
@@ -391,6 +407,7 @@ public final class RingtonePickerActivity extends Activity {
         boolean canPreview = ringing || (!tones.isEmpty() && !isSilentSelected());
         preview.setEnabled(canPreview);
         preview.setAlpha(canPreview ? 1f : 0.45f);
+        confirm.setAlpha(confirm.isEnabled() ? 1f : 0.45f);
     }
 
     @Override

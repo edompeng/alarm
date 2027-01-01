@@ -2,7 +2,7 @@
 <LinearLayout android:orientation="vertical" xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:padding="16dp">
+    android:padding="20dp">
 
     <ScrollView
         android:layout_width="match_parent"
@@ -50,26 +50,26 @@
 
             <RadioButton
                 android:id="@+id/rb_lang_system"
+                style="@style/DialogRadioButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:minHeight="48dp"
                 android:text="@string/language_system" />
 
             <RadioButton
                 android:id="@+id/rb_lang_zh"
+                style="@style/DialogRadioButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:minHeight="48dp"
                 android:text="@string/language_zh" />
 
             <RadioButton
                 android:id="@+id/rb_lang_en"
+                style="@style/DialogRadioButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:minHeight="48dp"
                 android:text="@string/language_en" />
         </RadioGroup>
 
@@ -117,46 +117,56 @@
                 android:layout_height="wrap_content" />
         </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/advance_lead_time"
-            android:textSize="14sp"
-            android:textColor="@color/text_primary"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="6dp" />
-
-        <RadioGroup
-            android:id="@+id/rg_advance_time"
+        <LinearLayout
+            android:id="@+id/layout_advance_window"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
+            android:layout_marginTop="10dp"
             android:layout_marginBottom="16dp">
 
-            <RadioButton
-                android:id="@+id/rb_adv_15"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/minutes_15" />
+            <TextView
+                android:id="@+id/tv_advance_lead_time"
+                style="@style/FormLabel"
+                android:layout_width="match_parent"
+                android:text="@string/advance_lead_time"
+                android:layout_marginBottom="6dp" />
 
-            <RadioButton
-                android:id="@+id/rb_adv_30"
-                android:layout_width="wrap_content"
+            <RadioGroup
+                android:id="@+id/rg_advance_time"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/minutes_30" />
+                android:orientation="vertical">
 
-            <RadioButton
-                android:id="@+id/rb_adv_45"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/minutes_45" />
+                <RadioButton
+                    android:id="@+id/rb_adv_15"
+                    style="@style/DialogRadioButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/minutes_15" />
 
-            <RadioButton
-                android:id="@+id/rb_adv_60"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/minutes_60" />
-        </RadioGroup>
+                <RadioButton
+                    android:id="@+id/rb_adv_30"
+                    style="@style/DialogRadioButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/minutes_30" />
+
+                <RadioButton
+                    android:id="@+id/rb_adv_45"
+                    style="@style/DialogRadioButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/minutes_45" />
+
+                <RadioButton
+                    android:id="@+id/rb_adv_60"
+                    style="@style/DialogRadioButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/minutes_60" />
+            </RadioGroup>
+        </LinearLayout>
 
         <!-- Divider -->
         <View
@@ -258,8 +268,8 @@
                     android:labelFor="@+id/sp_snooze_minutes" />
                 <Spinner
                     android:id="@id/sp_snooze_minutes"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:minHeight="48dp" />
+                    style="@style/FormSpinner"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" />
             </LinearLayout>
             <LinearLayout
                 android:layout_width="0dp" android:layout_height="wrap_content"
@@ -271,8 +281,8 @@
                     android:labelFor="@+id/sp_snooze_limit" />
                 <Spinner
                     android:id="@id/sp_snooze_limit"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:minHeight="48dp" />
+                    style="@style/FormSpinner"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" />
             </LinearLayout>
         </LinearLayout>
 
@@ -295,26 +305,31 @@
 
             <TextView
                 style="@style/FormLabel"
-                android:layout_width="70dp"
+                android:layout_width="wrap_content"
+                android:minWidth="56dp"
+                android:layout_marginEnd="8dp"
                 android:text="@string/nap_slot_1"
                 android:labelFor="@+id/et_nap_slot_1_val" />
 
             <EditText
                 android:id="@id/et_nap_slot_1_val"
-                android:layout_width="80dp"
+                style="@style/FormInput"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="0.8"
+                android:minWidth="64dp"
                 android:inputType="number"
                 android:hint="@string/duration"
                 android:selectAllOnFocus="true"
-                android:minHeight="48dp"
                 android:text="15"
                 android:gravity="center" />
 
             <Spinner
                 android:id="@+id/sp_nap_slot_1_unit"
+                style="@style/FormSpinner"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
+                android:layout_weight="1.2"
                 android:layout_marginStart="8dp"
                 android:contentDescription="@string/nap_slot_1_unit_desc"
                 android:prompt="@string/nap_slot_1_unit_desc" />
@@ -330,26 +345,31 @@
 
             <TextView
                 style="@style/FormLabel"
-                android:layout_width="70dp"
+                android:layout_width="wrap_content"
+                android:minWidth="56dp"
+                android:layout_marginEnd="8dp"
                 android:text="@string/nap_slot_2"
                 android:labelFor="@+id/et_nap_slot_2_val" />
 
             <EditText
                 android:id="@id/et_nap_slot_2_val"
-                android:layout_width="80dp"
+                style="@style/FormInput"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="0.8"
+                android:minWidth="64dp"
                 android:inputType="number"
                 android:hint="@string/duration"
                 android:selectAllOnFocus="true"
-                android:minHeight="48dp"
                 android:text="30"
                 android:gravity="center" />
 
             <Spinner
                 android:id="@+id/sp_nap_slot_2_unit"
+                style="@style/FormSpinner"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
+                android:layout_weight="1.2"
                 android:layout_marginStart="8dp"
                 android:contentDescription="@string/nap_slot_2_unit_desc"
                 android:prompt="@string/nap_slot_2_unit_desc" />
@@ -365,26 +385,31 @@
 
             <TextView
                 style="@style/FormLabel"
-                android:layout_width="70dp"
+                android:layout_width="wrap_content"
+                android:minWidth="56dp"
+                android:layout_marginEnd="8dp"
                 android:text="@string/nap_slot_3"
                 android:labelFor="@+id/et_nap_slot_3_val" />
 
             <EditText
                 android:id="@id/et_nap_slot_3_val"
-                android:layout_width="80dp"
+                style="@style/FormInput"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="0.8"
+                android:minWidth="64dp"
                 android:inputType="number"
                 android:hint="@string/duration"
                 android:selectAllOnFocus="true"
-                android:minHeight="48dp"
                 android:text="45"
                 android:gravity="center" />
 
             <Spinner
                 android:id="@+id/sp_nap_slot_3_unit"
+                style="@style/FormSpinner"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
+                android:layout_weight="1.2"
                 android:layout_marginStart="8dp"
                 android:contentDescription="@string/nap_slot_3_unit_desc"
                 android:prompt="@string/nap_slot_3_unit_desc" />
@@ -400,26 +425,31 @@
 
             <TextView
                 style="@style/FormLabel"
-                android:layout_width="70dp"
+                android:layout_width="wrap_content"
+                android:minWidth="56dp"
+                android:layout_marginEnd="8dp"
                 android:text="@string/nap_slot_4"
                 android:labelFor="@+id/et_nap_slot_4_val" />
 
             <EditText
                 android:id="@id/et_nap_slot_4_val"
-                android:layout_width="80dp"
+                style="@style/FormInput"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="0.8"
+                android:minWidth="64dp"
                 android:inputType="number"
                 android:hint="@string/duration"
                 android:selectAllOnFocus="true"
-                android:minHeight="48dp"
                 android:text="60"
                 android:gravity="center" />
 
             <Spinner
                 android:id="@+id/sp_nap_slot_4_unit"
+                style="@style/FormSpinner"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
+                android:layout_weight="1.2"
                 android:layout_marginStart="8dp"
                 android:contentDescription="@string/nap_slot_4_unit_desc"
                 android:prompt="@string/nap_slot_4_unit_desc" />
@@ -454,6 +484,7 @@
 
         <EditText
             android:id="@id/et_holiday_sync_url"
+            style="@style/FormInput"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:inputType="textUri"
@@ -589,24 +620,19 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:gravity="end"
+            android:baselineAligned="false"
             android:layout_marginTop="8dp">
 
-            <Button style="@style/AlarmButton"
+            <Button
                 android:id="@+id/btn_cancel_settings"
-                android:minWidth="96dp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                style="@style/AlarmButton.DialogAction"
                 android:text="@string/cancel"
                 android:layout_marginEnd="8dp" />
 
-            <Button style="@style/AlarmButton.Primary"
+            <Button
                 android:id="@+id/btn_save_settings"
-                android:minWidth="96dp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/save"
-                android:textColor="#FFFFFF" />
+                style="@style/AlarmButton.DialogPrimary"
+                android:text="@string/save" />
         </LinearLayout>
 
 </LinearLayout>

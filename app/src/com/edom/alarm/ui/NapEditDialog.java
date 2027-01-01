@@ -53,7 +53,9 @@ public class NapEditDialog extends AlarmDialog {
                 getContext().getString(R.string.unit_minutes),
                 getContext().getString(R.string.unit_hours)
         };
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(getContext(), android.R.layout.simple_spinner_dropdown_item, units);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                getContext(), android.R.layout.simple_spinner_item, units);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         mSpUnit.setAdapter(adapter);
         mSpUnit.setSelection(SettingsDialog.UNIT_HOURS.equals(mCurrentUnit) ? 1 : 0);
 

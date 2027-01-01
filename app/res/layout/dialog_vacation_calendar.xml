@@ -3,187 +3,200 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="20dp">
 
-    <!-- Month Navigation Header -->
-    <RelativeLayout
+    <ScrollView
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="4dp">
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:scrollbars="vertical">
 
-        <Button style="@style/AlarmButton"
-            android:id="@+id/btn_prev_month"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_alignParentStart="true"
-            android:contentDescription="@string/prev_month"
-            android:padding="0dp"
-            android:textSize="14sp"
-            android:text="&lt;" />
-
-        <TextView
-            android:id="@+id/tv_month_title"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_centerInParent="true"
-            android:accessibilityHeading="true"
-            android:accessibilityLiveRegion="polite"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
 
-        <Button style="@style/AlarmButton"
-            android:id="@+id/btn_next_month"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_alignParentEnd="true"
-            android:contentDescription="@string/next_month"
-            android:padding="0dp"
-            android:textSize="14sp"
-            android:text="&gt;" />
-    </RelativeLayout>
+            <!-- Month Navigation Header -->
+            <RelativeLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp">
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/select_dates_to_skip"
-        android:textSize="12sp"
-        android:layout_marginBottom="4dp" />
+                <Button style="@style/AlarmButton"
+                    android:id="@+id/btn_prev_month"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_alignParentStart="true"
+                    android:contentDescription="@string/prev_month"
+                    android:padding="0dp"
+                    android:textSize="16sp"
+                    android:text="&lt;" />
 
-    <!-- 7-Column Day-of-Week Header (Sun - Sat) -->
-    <LinearLayout
-        android:id="@+id/layout_calendar_header"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:layout_marginBottom="4dp">
+                <TextView
+                    android:id="@+id/tv_month_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_centerInParent="true"
+                    android:accessibilityHeading="true"
+                    android:accessibilityLiveRegion="polite"
+                    android:textColor="@color/text_primary"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/sun"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:textColor="@color/text_secondary" />
+                <Button style="@style/AlarmButton"
+                    android:id="@+id/btn_next_month"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_alignParentEnd="true"
+                    android:contentDescription="@string/next_month"
+                    android:padding="0dp"
+                    android:textSize="16sp"
+                    android:text="&gt;" />
+            </RelativeLayout>
 
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/mon"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:textColor="@color/text_secondary" />
+            <TextView
+                android:id="@+id/tv_calendar_instruction"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/select_dates_to_skip"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp"
+                android:layout_marginBottom="10dp" />
 
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/tue"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:textColor="@color/text_secondary" />
+            <!-- 7-Column Day-of-Week Header (Sun - Sat) -->
+            <LinearLayout
+                android:id="@+id/layout_calendar_header"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginBottom="4dp">
 
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/wed"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:textColor="@color/text_secondary" />
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/sun"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_secondary" />
 
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/thu"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:textColor="@color/text_secondary" />
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/mon"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_secondary" />
 
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/fri"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:textColor="@color/text_secondary" />
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/tue"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_secondary" />
 
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/sat"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:textColor="@color/text_secondary" />
-    </LinearLayout>
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/wed"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_secondary" />
 
-    <!-- Calendar Grid of Days -->
-    <GridView
-        android:id="@+id/gv_calendar_days"
-        android:layout_width="match_parent"
-        android:layout_height="252dp"
-        android:numColumns="7"
-        android:stretchMode="columnWidth"
-        android:gravity="center" />
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/thu"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_secondary" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/fri"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_secondary" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/sat"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_secondary" />
+            </LinearLayout>
+
+            <!-- Self-measuring Calendar Grid of Days -->
+            <com.edom.alarm.ui.ExpandableCalendarGridView
+                android:id="@+id/gv_calendar_days"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:numColumns="7"
+                android:stretchMode="columnWidth"
+                android:verticalSpacing="2dp"
+                android:gravity="center"
+                android:scrollbars="none" />
+        </LinearLayout>
+    </ScrollView>
 
     <TextView
         android:id="@+id/tv_calendar_status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:minHeight="20dp"
-        android:paddingTop="4dp"
+        android:paddingTop="6dp"
         android:gravity="center"
         android:textSize="12sp"
         android:textColor="@color/text_secondary"
         android:accessibilityLiveRegion="polite" />
 
-    <!-- Action Buttons -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="12dp"
+        android:background="@color/outline" />
+
+    <!-- Pinned Action Buttons -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:layout_marginTop="6dp">
+        android:baselineAligned="false">
 
-        <Button style="@style/AlarmButton"
+        <Button
             android:id="@+id/btn_clear_calendar"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:paddingHorizontal="2dp"
-            android:layout_height="wrap_content"
+            style="@style/AlarmButton.DialogDanger"
             android:layout_marginEnd="8dp"
-            android:text="@string/clear_skips"
-            android:textColor="@color/danger" />
+            android:text="@string/clear_skips" />
 
-
-        <Button style="@style/AlarmButton"
+        <Button
             android:id="@+id/btn_cancel_calendar"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:paddingHorizontal="2dp"
-            android:layout_height="wrap_content"
-            android:text="@string/cancel"
-            android:layout_marginEnd="8dp" />
+            style="@style/AlarmButton.DialogAction"
+            android:layout_marginEnd="8dp"
+            android:text="@string/cancel" />
 
-        <Button style="@style/AlarmButton.Primary"
+        <Button
             android:id="@+id/btn_save_calendar"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:paddingHorizontal="2dp"
-            android:layout_height="wrap_content"
-            android:text="@string/save_skips"
-            android:textColor="#FFFFFF" />
+            style="@style/AlarmButton.DialogPrimary"
+            android:text="@string/save_skips" />
     </LinearLayout>
 
 </LinearLayout>

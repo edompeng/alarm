@@ -1,7 +1,6 @@
 package com.edom.alarm.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -86,6 +85,7 @@ public class SettingsDialog extends AlarmDialog {
     private Switch mSwAdvance;
     private Switch mSwPowerDismiss;
     private Switch mSwDeleteExpired;
+    private View mLayoutAdvanceWindow;
     private RadioGroup mRgAdvanceTime;
     private Spinner mSpSnoozeMinutes;
     private Spinner mSpSnoozeLimit;
@@ -99,7 +99,7 @@ public class SettingsDialog extends AlarmDialog {
     private Spinner mSpSlot4Unit;
     private EditText mEtHolidaySyncUrl;
     private Button mBtnSyncHolidaysNow;
-    private AlertDialog mSyncErrorDialog;
+    private AlarmConfirmDialog mSyncErrorDialog;
     private String mSyncErrorMessage;
 
     public SettingsDialog(Activity activity, OnSettingsSavedListener listener) {
@@ -166,6 +166,7 @@ public class SettingsDialog extends AlarmDialog {
         mSwDeleteExpired.setChecked(
                 prefs.getBoolean(KEY_DELETE_EXPIRED_ALARMS, DEFAULT_DELETE_EXPIRED_ALARMS));
 
+        mLayoutAdvanceWindow = findViewById(R.id.layout_advance_window);
         mRgAdvanceTime = findViewById(R.id.rg_advance_time);
         int advMinutes = prefs.getInt(KEY_ADVANCE_MINUTES, 30);
         if (advMinutes == 15) {
@@ -187,8 +188,8 @@ public class SettingsDialog extends AlarmDialog {
         populateSnooze(mSpSnoozeLimit, limits, false,
                 prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT));
         mSwAdvance.setOnCheckedChangeListener((view, checked) ->
-                mRgAdvanceTime.setVisibility(checked ? View.VISIBLE : View.GONE));
-        mRgAdvanceTime.setVisibility(advEnabled ? View.VISIBLE : View.GONE);
+                mLayoutAdvanceWindow.setVisibility(checked ? View.VISIBLE : View.GONE));
+        mLayoutAdvanceWindow.setVisibility(advEnabled ? View.VISIBLE : View.GONE);
 
         // 3. Quick Nap Preset Slots
         mEtSlot1Val = findViewById(R.id.et_nap_slot_1_val);
@@ -204,7 +205,9 @@ public class SettingsDialog extends AlarmDialog {
                 mActivity.getString(R.string.unit_minutes),
                 mActivity.getString(R.string.unit_hours)
         };
-        ArrayAdapter<String> unitAdapter = new ArrayAdapter<>(mActivity, android.R.layout.simple_spinner_dropdown_item, unitOptions);
+        ArrayAdapter<String> unitAdapter = new ArrayAdapter<>(
+                mActivity, android.R.layout.simple_spinner_item, unitOptions);
+        unitAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
 
         mSpSlot1Unit.setAdapter(unitAdapter);
         mSpSlot2Unit.setAdapter(unitAdapter);
@@ -424,8 +427,8 @@ public class SettingsDialog extends AlarmDialog {
         if (mSwAdvance != null && state.containsKey(STATE_ADVANCE_ENABLED)) {
             boolean enabled = state.getBoolean(STATE_ADVANCE_ENABLED, true);
             mSwAdvance.setChecked(enabled);
-            if (mRgAdvanceTime != null) {
-                mRgAdvanceTime.setVisibility(enabled ? View.VISIBLE : View.GONE);
+            if (mLayoutAdvanceWindow != null) {
+                mLayoutAdvanceWindow.setVisibility(enabled ? View.VISIBLE : View.GONE);
             }
         }
         if (mRgAdvanceTime != null && state.containsKey(STATE_ADVANCE_TIME_ID)) {
@@ -491,10 +494,10 @@ public class SettingsDialog extends AlarmDialog {
         }
         String safeMessage = errorMessage != null ? errorMessage : "";
         String errorBody = String.format(mActivity.getString(R.string.sync_failed_msg), safeMessage);
-        AlertDialog dialog = new AlertDialog.Builder(mActivity)
-                .setTitle(mActivity.getString(R.string.sync_failed_title))
+        AlarmConfirmDialog dialog = new AlarmConfirmDialog.Builder(mActivity)
+                .setTitle(R.string.sync_failed_title)
                 .setMessage(errorBody)
-                .setPositiveButton(mActivity.getString(R.string.confirm), null)
+                .setPositiveButton(R.string.confirm, null)
                 .show();
         mSyncErrorDialog = dialog;
         mSyncErrorMessage = safeMessage;
@@ -508,7 +511,7 @@ public class SettingsDialog extends AlarmDialog {
 
     private void dismissSyncErrorDialog() {
         if (mSyncErrorDialog != null) {
-            AlertDialog dialog = mSyncErrorDialog;
+            AlarmConfirmDialog dialog = mSyncErrorDialog;
             mSyncErrorDialog = null;
             mSyncErrorMessage = null;
             if (dialog.isShowing()) {

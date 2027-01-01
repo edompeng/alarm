@@ -89,4 +89,40 @@
         <item name="android:textSize">14sp</item>
         <item name="android:textStyle">bold</item>
     </style>
+
+    <style name="DialogRadioButton" parent="android:Widget.Material.CompoundButton.RadioButton">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="FormInput" parent="android:Widget.Material.EditText">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textColorHint">@color/text_secondary</item>
+    </style>
+
+    <style name="FormSpinner" parent="android:Widget.Material.Spinner">
+        <item name="android:minHeight">48dp</item>
+    </style>
+
+    <style name="AlarmButton.DialogAction">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:paddingHorizontal">6dp</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="AlarmButton.DialogPrimary" parent="AlarmButton.Primary">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:paddingHorizontal">6dp</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="AlarmButton.DialogDanger" parent="AlarmButton.DialogAction">
+        <item name="android:textColor">@color/danger</item>
+    </style>
 </resources>

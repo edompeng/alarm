@@ -1,7 +1,6 @@
 package com.edom.alarm.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.provider.Settings;
@@ -26,7 +25,7 @@ import java.util.List;
 public final class AlarmProtectionPresenter {
     public static final int REQUEST_CODE_POST_NOTIFICATIONS = 1001;
 
-    private AlertDialog missedDialog;
+    private AlarmConfirmDialog missedDialog;
     private final Activity activity;
     private final View warningContainer;
     private final TextView warningText;
@@ -122,10 +121,10 @@ public final class AlarmProtectionPresenter {
                     ? activity.getString(R.string.default_alarm_label) : outcome.label;
             message.append(activity.getString(resource, label));
         }
-        AlertDialog dialog = new AlertDialog.Builder(activity)
+        AlarmConfirmDialog dialog = new AlarmConfirmDialog.Builder(activity)
                 .setTitle(R.string.missed_rings_title)
                 .setMessage(message.toString())
-                .setPositiveButton(R.string.confirm, (d, which) -> {
+                .setPositiveButton(R.string.confirm, () -> {
                     for (MissedAlarmOutcome outcome : outcomes) {
                         store.acknowledgeMissedOutcome(outcome.outcomeId);
                     }
@@ -142,7 +141,7 @@ public final class AlarmProtectionPresenter {
 
     void dispose() {
         if (missedDialog != null) {
-            AlertDialog dialog = missedDialog;
+            AlarmConfirmDialog dialog = missedDialog;
             missedDialog = null;
             dialog.dismiss();
         }
