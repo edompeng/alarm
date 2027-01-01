@@ -59,8 +59,6 @@ public final class AlarmRingingService extends Service {
 
     static final String CHANNEL_ID = "channel_smart_alarm_high_priority";
     private static final String TAG = "SmartAlarm:Ringing";
-    static final long SAFETY_TIMEOUT_MS =
-            RingingPolicy.DEFAULT_SILENCE_AFTER_MINUTES * 60_000L;
     private static final long RINGING_SCREEN_GRACE_MS = 5_000L;
 
     private PowerManager.WakeLock wakeLock;
@@ -165,7 +163,6 @@ public final class AlarmRingingService extends Service {
         long trigger = intent.getLongExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS,
                 System.currentTimeMillis());
         activeTriggerAtMs = trigger;
-        RingingPolicy ringingPolicy = SharedPreferencesAlarmScheduleStore.ringingPolicy(this);
         try {
             ensureChannel(this);
             Notification notification = buildNotification(
@@ -183,7 +180,7 @@ public final class AlarmRingingService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        acquireWakeLock(ringingPolicy);
+        acquireWakeLock();
         registerPowerButtonDismiss();
         AlarmApplication.from(this).audioGate().begin(alarmId, occurrenceId, trigger);
         activeCrescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
@@ -205,7 +202,7 @@ public final class AlarmRingingService extends Service {
         if (intent.getBooleanExtra(EXTRA_VIBRATE_ENABLED, true)) {
             startVibration(false);
         }
-        scheduleSafetyTimeout(sessionToken, ringingPolicy);
+        scheduleSafetyTimeout(sessionToken);
         return START_NOT_STICKY;
     }
 
@@ -265,10 +262,7 @@ public final class AlarmRingingService extends Service {
                 .setOngoing(true)
                 .setContentIntent(fullScreen);
         if (onFallbackDismiss == null) {
-            RingingPolicy ringingPolicy = SharedPreferencesAlarmScheduleStore.ringingPolicy(context);
-            if (ringingPolicy.hasSilenceTimeout()) {
-                builder.setTimeoutAfter(ringingPolicy.silenceAfterMs());
-            }
+            builder.setTimeoutAfter(RingTimeoutPolicy.timeoutMs(context));
         } else {
             // The receiver removes a fallback only after it has finalized the claim.
             builder.setDeleteIntent(onFallbackDismiss);
@@ -321,16 +315,12 @@ public final class AlarmRingingService extends Service {
         }
     }
 
-    private void acquireWakeLock(RingingPolicy ringingPolicy) {
+    private void acquireWakeLock() {
         PowerManager manager = getSystemService(PowerManager.class);
         if (manager != null) {
             wakeLock = manager.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK, "SmartAlarm:RingingService");
-            if (ringingPolicy.hasSilenceTimeout()) {
-                wakeLock.acquire(ringingPolicy.silenceAfterMs());
-            } else {
-                wakeLock.acquire();
-            }
+            wakeLock.acquire(RingTimeoutPolicy.timeoutMs(this));
         }
     }
 
@@ -658,11 +648,7 @@ public final class AlarmRingingService extends Service {
         }
     }
 
-    private void scheduleSafetyTimeout(long sessionToken, RingingPolicy ringingPolicy) {
-        if (!ringingPolicy.hasSilenceTimeout()) {
-            timeoutAction = null;
-            return;
-        }
+    private void scheduleSafetyTimeout(long sessionToken) {
         timeoutAction = () -> {
             if (sessionToken != activeSessionToken || activeAlarmId < 0L) {
                 return;
@@ -670,7 +656,7 @@ public final class AlarmRingingService extends Service {
             completeActiveOccurrence(activeAlarmId, activeOccurrenceId);
             stopSelf();
         };
-        mainHandler.postDelayed(timeoutAction, ringingPolicy.silenceAfterMs());
+        mainHandler.postDelayed(timeoutAction, RingTimeoutPolicy.timeoutMs(this));
     }
 
     private void releaseResources() {

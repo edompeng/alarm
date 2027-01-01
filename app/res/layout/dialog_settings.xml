@@ -113,6 +113,7 @@
 
             <Switch
                 android:id="@id/sw_advance_notification"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -199,9 +200,41 @@
 
             <Switch
                 android:id="@id/sw_power_button_dismiss"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <!-- Ringing Behaviour: Volume Key Action -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginBottom="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/volume_key_action"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:textColor="@color/text_primary"
+                android:labelFor="@+id/sp_volume_key_action" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/volume_key_action_summary"
+                android:textSize="12sp"
+                android:textColor="@color/text_secondary"
+                android:layout_marginBottom="4dp" />
+
+            <Spinner
+                android:id="@id/sp_volume_key_action"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp" />
         </LinearLayout>
 
         <!-- Alarm Lifecycle: Delete Expired Alarms -->
@@ -237,22 +270,22 @@
 
             <Switch
                 android:id="@id/sw_delete_expired_alarms"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </LinearLayout>
 
-        <!-- 3. Snooze & Ringing Controls -->
+        <!-- 3. Quick Nap Presets Customization -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
+            android:layout_marginBottom="18dp"
             android:baselineAligned="false"
             android:orientation="horizontal">
             <LinearLayout
                 android:layout_width="0dp" android:layout_height="wrap_content"
-                android:layout_weight="1" android:orientation="vertical"
-                android:layout_marginEnd="8dp">
+                android:layout_weight="1" android:orientation="vertical">
                 <TextView
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:text="@string/snooze_duration" android:textStyle="bold"
@@ -265,8 +298,7 @@
             </LinearLayout>
             <LinearLayout
                 android:layout_width="0dp" android:layout_height="wrap_content"
-                android:layout_weight="1" android:orientation="vertical"
-                android:layout_marginStart="8dp">
+                android:layout_weight="1" android:orientation="vertical">
                 <TextView
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:text="@string/snooze_max" android:textStyle="bold"
@@ -279,58 +311,32 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Ring Auto-Stop Timeout -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
-            android:baselineAligned="false"
-            android:orientation="horizontal">
-            <LinearLayout
-                android:layout_width="0dp" android:layout_height="wrap_content"
-                android:layout_weight="1" android:orientation="vertical"
-                android:layout_marginEnd="8dp">
-                <TextView
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="@string/silence_after" android:textStyle="bold"
-                    android:textSize="16sp" android:textColor="@color/text_primary"
-                    android:labelFor="@+id/sp_silence_after" />
-                <Spinner
-                    android:id="@id/sp_silence_after"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:minHeight="48dp" />
-                <TextView
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="@string/silence_after_summary"
-                    android:textSize="12sp" android:textColor="@color/text_secondary" />
-            </LinearLayout>
-            <LinearLayout
-                android:layout_width="0dp" android:layout_height="wrap_content"
-                android:layout_weight="1" android:orientation="vertical"
-                android:layout_marginStart="8dp">
-                <TextView
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="@string/volume_buttons" android:textStyle="bold"
-                    android:textSize="16sp" android:textColor="@color/text_primary"
-                    android:labelFor="@+id/sp_volume_button_action" />
-                <Spinner
-                    android:id="@id/sp_volume_button_action"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:minHeight="48dp" />
-                <TextView
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="@string/volume_buttons_summary"
-                    android:textSize="12sp" android:textColor="@color/text_secondary" />
-            </LinearLayout>
+            android:layout_marginBottom="18dp"
+            android:orientation="vertical">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/ring_timeout_duration"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:textColor="@color/text_primary"
+                android:labelFor="@+id/sp_ring_timeout_minutes" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/ring_timeout_summary"
+                android:textSize="12sp"
+                android:textColor="@color/text_secondary" />
+            <Spinner
+                android:id="@id/sp_ring_timeout_minutes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp" />
         </LinearLayout>
-
-        <!-- Divider -->
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/outline"
-            android:layout_marginBottom="16dp" />
-
-        <!-- Quick Nap Presets Customization -->
 
         <TextView
             android:layout_width="match_parent"

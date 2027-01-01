@@ -18,10 +18,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
-import com.edom.alarm.core.scheduler.RingingPolicy;
-import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
+import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Dialog for application settings:
@@ -45,6 +47,8 @@ public class SettingsDialog extends AlarmDialog {
     public static final String KEY_ADVANCE_MINUTES = "advance_notif_minutes";
     public static final String KEY_POWER_DISMISS = "power_button_dismiss_enabled";
     public static final boolean DEFAULT_POWER_DISMISS = RingingSwipeGuard.DEFAULT_POWER_DISMISS;
+    public static final String KEY_VOLUME_KEY_ACTION = RingingKeyPolicy.KEY_VOLUME_ACTION;
+    public static final String DEFAULT_VOLUME_KEY_ACTION = RingingKeyPolicy.DEFAULT_VOLUME_ACTION;
     public static final String KEY_DELETE_EXPIRED_ALARMS = "delete_expired_alarms_enabled";
     public static final boolean DEFAULT_DELETE_EXPIRED_ALARMS = true;
 
@@ -73,11 +77,11 @@ public class SettingsDialog extends AlarmDialog {
     private static final String STATE_ADVANCE_ENABLED = "advance_enabled";
     private static final String STATE_ADVANCE_TIME_ID = "advance_time_id";
     private static final String STATE_POWER_DISMISS = "power_dismiss";
+    private static final String STATE_VOLUME_KEY_POS = "volume_key_pos";
     private static final String STATE_DELETE_EXPIRED = "delete_expired";
     private static final String STATE_SNOOZE_MINUTES_POS = "snooze_minutes_pos";
     private static final String STATE_SNOOZE_LIMIT_POS = "snooze_limit_pos";
-    private static final String STATE_SILENCE_AFTER_POS = "silence_after_pos";
-    private static final String STATE_VOLUME_BUTTON_ACTION_POS = "volume_button_action_pos";
+    private static final String STATE_RING_TIMEOUT_POS = "ring_timeout_pos";
     private static final String[] STATE_NAP_VAL_KEYS = {
             "nap_1_val", "nap_2_val", "nap_3_val", "nap_4_val"
     };
@@ -112,12 +116,13 @@ public class SettingsDialog extends AlarmDialog {
     private RadioGroup mRgLanguage;
     private Switch mSwAdvance;
     private Switch mSwPowerDismiss;
+    private Spinner mSpVolumeKeyAction;
     private Switch mSwDeleteExpired;
     private RadioGroup mRgAdvanceTime;
     private Spinner mSpSnoozeMinutes;
     private Spinner mSpSnoozeLimit;
-    private Spinner mSpSilenceAfter;
-    private Spinner mSpVolumeButtonAction;
+    private Spinner mSpRingTimeout;
+    private final List<Integer> mRingTimeoutOptions = new ArrayList<>();
     private final EditText[] mEtSlotVals = new EditText[NAP_SLOT_COUNT];
     private final Spinner[] mSpSlotUnits = new Spinner[NAP_SLOT_COUNT];
     private EditText mEtHolidaySyncUrl;
@@ -185,6 +190,41 @@ public class SettingsDialog extends AlarmDialog {
         mSwPowerDismiss = findViewById(R.id.sw_power_button_dismiss);
         mSwPowerDismiss.setChecked(prefs.getBoolean(KEY_POWER_DISMISS, DEFAULT_POWER_DISMISS));
 
+        // Ringing behaviour: volume key action (Snooze, Dismiss, Control volume, Do nothing)
+        RingingKeyPolicy.VolumeAction[] volumeActions = {
+                RingingKeyPolicy.VolumeAction.SNOOZE,
+                RingingKeyPolicy.VolumeAction.DISMISS,
+                RingingKeyPolicy.VolumeAction.VOLUME,
+                RingingKeyPolicy.VolumeAction.NONE
+        };
+        String[] volumeLabels = {
+                mActivity.getString(R.string.volume_action_snooze),
+                mActivity.getString(R.string.volume_action_dismiss),
+                mActivity.getString(R.string.volume_action_volume),
+                mActivity.getString(R.string.volume_action_none)
+        };
+        mSpVolumeKeyAction = findViewById(R.id.sp_volume_key_action);
+        ArrayAdapter<String> volumeAdapter = new ArrayAdapter<>(
+                mActivity, android.R.layout.simple_spinner_item, volumeLabels);
+        volumeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mSpVolumeKeyAction.setAdapter(volumeAdapter);
+        String rawVolumeAction;
+        try {
+            rawVolumeAction = prefs.getString(KEY_VOLUME_KEY_ACTION, DEFAULT_VOLUME_KEY_ACTION);
+        } catch (ClassCastException ignored) {
+            rawVolumeAction = DEFAULT_VOLUME_KEY_ACTION;
+        }
+        RingingKeyPolicy.VolumeAction savedVolumeAction =
+                RingingKeyPolicy.VolumeAction.fromPreference(rawVolumeAction);
+        int volumeIndex = 0;
+        for (int i = 0; i < volumeActions.length; i++) {
+            if (volumeActions[i] == savedVolumeAction) {
+                volumeIndex = i;
+                break;
+            }
+        }
+        mSpVolumeKeyAction.setSelection(volumeIndex);
+
         // Alarm lifecycle: delete alarms that can never ring again
         mSwDeleteExpired = findViewById(R.id.sw_delete_expired_alarms);
         mSwDeleteExpired.setChecked(
@@ -204,21 +244,14 @@ public class SettingsDialog extends AlarmDialog {
 
         int[] intervals = {1, 5, 10, 15, 20, 30, 60};
         int[] limits = {0, 1, 2, 3, 5, -1};
-        int[] silenceAfterOptions = RingingPolicy.silenceAfterOptions();
-        String[] volumeActionOptions = RingingPolicy.volumeButtonActionOptions();
-        RingingPolicy ringingPolicy = SharedPreferencesAlarmScheduleStore.ringingPolicy(mActivity);
-
         mSpSnoozeMinutes = findViewById(R.id.sp_snooze_minutes);
         mSpSnoozeLimit = findViewById(R.id.sp_snooze_limit);
-        mSpSilenceAfter = findViewById(R.id.sp_silence_after);
-        mSpVolumeButtonAction = findViewById(R.id.sp_volume_button_action);
+        mSpRingTimeout = findViewById(R.id.sp_ring_timeout_minutes);
         populateSnooze(mSpSnoozeMinutes, intervals, true,
                 prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES));
         populateSnooze(mSpSnoozeLimit, limits, false,
                 prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT));
-        populateSilenceAfter(mSpSilenceAfter, silenceAfterOptions, ringingPolicy.silenceAfterMinutes);
-        populateVolumeButtonAction(
-                mSpVolumeButtonAction, volumeActionOptions, ringingPolicy.volumeButtonAction);
+        populateRingTimeout(RingTimeoutPolicy.minutes(mActivity));
         mSwAdvance.setOnCheckedChangeListener((view, checked) ->
                 mRgAdvanceTime.setVisibility(checked ? View.VISIBLE : View.GONE));
         mRgAdvanceTime.setVisibility(advEnabled ? View.VISIBLE : View.GONE);
@@ -356,16 +389,20 @@ public class SettingsDialog extends AlarmDialog {
             }
             boolean langChanged = !selectedLang.equals(currentLang);
 
+            int selectedVolumePos = mSpVolumeKeyAction.getSelectedItemPosition();
+            RingingKeyPolicy.VolumeAction selectedVolumeAction =
+                    selectedVolumePos >= 0 && selectedVolumePos < volumeActions.length
+                            ? volumeActions[selectedVolumePos]
+                            : RingingKeyPolicy.VolumeAction.SNOOZE;
+
             SharedPreferences.Editor editor = prefs.edit()
                     .putBoolean(KEY_ADVANCE_ENABLED, mSwAdvance.isChecked())
                     .putInt(KEY_ADVANCE_MINUTES, selectedAdvMinutes)
                     .putInt(SnoozePolicy.KEY_MINUTES, intervals[mSpSnoozeMinutes.getSelectedItemPosition()])
                     .putInt(SnoozePolicy.KEY_LIMIT, limits[mSpSnoozeLimit.getSelectedItemPosition()])
-                    .putInt(RingingPolicy.KEY_SILENCE_AFTER_MINUTES,
-                            silenceAfterOptions[mSpSilenceAfter.getSelectedItemPosition()])
-                    .putString(RingingPolicy.KEY_VOLUME_BUTTON_ACTION,
-                            volumeActionOptions[mSpVolumeButtonAction.getSelectedItemPosition()])
+                    .putInt(RingTimeoutPolicy.KEY_MINUTES, selectedRingTimeoutMinutes())
                     .putBoolean(KEY_POWER_DISMISS, mSwPowerDismiss.isChecked())
+                    .putString(KEY_VOLUME_KEY_ACTION, selectedVolumeAction.toPreference())
                     .putBoolean(KEY_DELETE_EXPIRED_ALARMS, mSwDeleteExpired.isChecked());
             for (int i = 0; i < NAP_SLOT_COUNT; i++) {
                 editor.putInt(NAP_SLOT_VAL_KEYS[i], slotValues[i])
@@ -423,6 +460,9 @@ public class SettingsDialog extends AlarmDialog {
         if (mSwPowerDismiss != null) {
             state.putBoolean(STATE_POWER_DISMISS, mSwPowerDismiss.isChecked());
         }
+        if (mSpVolumeKeyAction != null) {
+            state.putInt(STATE_VOLUME_KEY_POS, mSpVolumeKeyAction.getSelectedItemPosition());
+        }
         if (mSwDeleteExpired != null) {
             state.putBoolean(STATE_DELETE_EXPIRED, mSwDeleteExpired.isChecked());
         }
@@ -432,11 +472,8 @@ public class SettingsDialog extends AlarmDialog {
         if (mSpSnoozeLimit != null) {
             state.putInt(STATE_SNOOZE_LIMIT_POS, mSpSnoozeLimit.getSelectedItemPosition());
         }
-        if (mSpSilenceAfter != null) {
-            state.putInt(STATE_SILENCE_AFTER_POS, mSpSilenceAfter.getSelectedItemPosition());
-        }
-        if (mSpVolumeButtonAction != null) {
-            state.putInt(STATE_VOLUME_BUTTON_ACTION_POS, mSpVolumeButtonAction.getSelectedItemPosition());
+        if (mSpRingTimeout != null) {
+            state.putInt(STATE_RING_TIMEOUT_POS, mSpRingTimeout.getSelectedItemPosition());
         }
         for (int i = 0; i < NAP_SLOT_COUNT; i++) {
             saveNapSlotState(state, mEtSlotVals[i], mSpSlotUnits[i], STATE_NAP_VAL_KEYS[i], STATE_NAP_UNIT_KEYS[i]);
@@ -475,14 +512,14 @@ public class SettingsDialog extends AlarmDialog {
         if (mSwPowerDismiss != null && state.containsKey(STATE_POWER_DISMISS)) {
             mSwPowerDismiss.setChecked(state.getBoolean(STATE_POWER_DISMISS, DEFAULT_POWER_DISMISS));
         }
+        restoreSpinnerSelection(mSpVolumeKeyAction, state, STATE_VOLUME_KEY_POS);
         if (mSwDeleteExpired != null && state.containsKey(STATE_DELETE_EXPIRED)) {
             mSwDeleteExpired.setChecked(
                     state.getBoolean(STATE_DELETE_EXPIRED, DEFAULT_DELETE_EXPIRED_ALARMS));
         }
         restoreSpinnerSelection(mSpSnoozeMinutes, state, STATE_SNOOZE_MINUTES_POS);
         restoreSpinnerSelection(mSpSnoozeLimit, state, STATE_SNOOZE_LIMIT_POS);
-        restoreSpinnerSelection(mSpSilenceAfter, state, STATE_SILENCE_AFTER_POS);
-        restoreSpinnerSelection(mSpVolumeButtonAction, state, STATE_VOLUME_BUTTON_ACTION_POS);
+        restoreSpinnerSelection(mSpRingTimeout, state, STATE_RING_TIMEOUT_POS);
         for (int i = 0; i < NAP_SLOT_COUNT; i++) {
             restoreNapSlotState(state, mEtSlotVals[i], mSpSlotUnits[i], STATE_NAP_VAL_KEYS[i], STATE_NAP_UNIT_KEYS[i]);
         }
@@ -513,8 +550,8 @@ public class SettingsDialog extends AlarmDialog {
             if (mRulesUpdatedListener != null) {
                 mRulesUpdatedListener.onHolidayRulesUpdated();
             }
-            String successMsg = String.format(
-                    mActivity.getString(R.string.sync_success),
+            String successMsg = mActivity.getString(
+                    R.string.sync_success,
                     outcome.holidayCount,
                     outcome.workdayCount);
             Toast.makeText(mActivity, successMsg, Toast.LENGTH_LONG).show();
@@ -529,7 +566,7 @@ public class SettingsDialog extends AlarmDialog {
             return;
         }
         String safeMessage = errorMessage != null ? errorMessage : "";
-        String errorBody = String.format(mActivity.getString(R.string.sync_failed_msg), safeMessage);
+        String errorBody = mActivity.getString(R.string.sync_failed_msg, safeMessage);
         AlertDialog dialog = new AlertDialog.Builder(mActivity)
                 .setTitle(mActivity.getString(R.string.sync_failed_title))
                 .setMessage(errorBody)
@@ -610,58 +647,37 @@ public class SettingsDialog extends AlarmDialog {
         spinner.setSelection(index);
     }
 
-    private void populateSilenceAfter(Spinner spinner, int[] values, int selected) {
-        String[] labels = new String[values.length];
+    private void populateRingTimeout(int selectedMinutes) {
+        mRingTimeoutOptions.clear();
+        List<String> labels = new ArrayList<>();
         int index = 0;
         boolean found = false;
-        for (int i = 0; i < values.length; i++) {
-            int value = values[i];
-            if (value == selected || (!found && value == RingingPolicy.DEFAULT_SILENCE_AFTER_MINUTES)) {
-                index = i;
-                found = value == selected;
+        for (int value : RingTimeoutPolicy.PRESET_MINUTES) {
+            if (value == selectedMinutes || (!found && value == RingTimeoutPolicy.DEFAULT_MINUTES)) {
+                index = mRingTimeoutOptions.size();
+                found = value == selectedMinutes;
             }
-            labels[i] = value == RingingPolicy.SILENCE_NEVER
-                    ? mActivity.getString(R.string.silence_after_never)
-                    : mActivity.getString(R.string.snooze_mins, value);
+            mRingTimeoutOptions.add(value);
+            labels.add(mActivity.getString(R.string.snooze_mins, value));
+        }
+        if (!found) {
+            index = mRingTimeoutOptions.size();
+            mRingTimeoutOptions.add(selectedMinutes);
+            labels.add(mActivity.getString(R.string.snooze_mins, selectedMinutes));
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 mActivity, android.R.layout.simple_spinner_item, labels);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);
-        spinner.setSelection(index);
+        mSpRingTimeout.setAdapter(adapter);
+        mSpRingTimeout.setSelection(index);
     }
 
-    private void populateVolumeButtonAction(Spinner spinner, String[] actions, String selected) {
-        String[] labels = new String[actions.length];
-        int index = 0;
-        boolean found = false;
-        for (int i = 0; i < actions.length; i++) {
-            String action = actions[i];
-            if (action.equals(selected)
-                    || (!found && action.equals(RingingPolicy.DEFAULT_VOLUME_BUTTON_ACTION))) {
-                index = i;
-                found = action.equals(selected);
-            }
-            labels[i] = volumeButtonActionLabel(action);
+    private int selectedRingTimeoutMinutes() {
+        if (mSpRingTimeout == null || mRingTimeoutOptions.isEmpty()) {
+            return RingTimeoutPolicy.DEFAULT_MINUTES;
         }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                mActivity, android.R.layout.simple_spinner_item, labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);
-        spinner.setSelection(index);
-    }
-
-    private String volumeButtonActionLabel(String action) {
-        switch (action) {
-            case RingingPolicy.ACTION_DISMISS:
-                return mActivity.getString(R.string.volume_button_dismiss);
-            case RingingPolicy.ACTION_VOLUME:
-                return mActivity.getString(R.string.volume_button_control_volume);
-            case RingingPolicy.ACTION_NONE:
-                return mActivity.getString(R.string.volume_button_none);
-            case RingingPolicy.ACTION_SNOOZE:
-            default:
-                return mActivity.getString(R.string.volume_button_snooze);
-        }
+        int pos = mSpRingTimeout.getSelectedItemPosition();
+        return pos >= 0 && pos < mRingTimeoutOptions.size()
+                ? mRingTimeoutOptions.get(pos) : RingTimeoutPolicy.DEFAULT_MINUTES;
     }
 }
