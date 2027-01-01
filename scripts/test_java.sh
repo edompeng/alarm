@@ -71,6 +71,7 @@ PLATFORM_JAR="$(find_platform_jar)"
 POLICY_SOURCES=(
   "core/src/com/edom/alarm/core/audio/AlarmAudioCrescendo.java"
   "core/src/com/edom/alarm/core/audio/HapticWaveformFactory.java"
+  "core/src/com/edom/alarm/core/challenge/RingingKeyPolicy.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmAudioGate.java"
   "core/src/com/edom/alarm/core/scheduler/CrescendoPolicy.java"
   "core/src/com/edom/alarm/core/scheduler/NapDuration.java"

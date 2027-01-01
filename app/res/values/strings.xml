@@ -19,6 +19,12 @@
     <string name="advance_notif_summary">Show a reminder without sound or vibration</string>
     <string name="power_button_dismiss">Dismiss with Power Button</string>
     <string name="power_button_dismiss_summary">Pressing the power button on the ringing screen stops the alarm</string>
+    <string name="volume_key_action">Volume Key Action</string>
+    <string name="volume_key_action_summary">Choose what pressing a volume key does while an alarm rings</string>
+    <string name="volume_action_snooze">Snooze</string>
+    <string name="volume_action_dismiss">Dismiss</string>
+    <string name="volume_action_volume">Control volume</string>
+    <string name="volume_action_none">Do nothing</string>
     <string name="delete_expired_alarms">Delete Expired Alarms</string>
     <string name="delete_expired_alarms_summary">Remove one-time alarms after they ring and alarms with no remaining ring dates (when off, keep them disabled)</string>
     <string name="advance_lead_time">Reminder Window</string>
@@ -243,6 +249,8 @@
     <string name="ring_swipe_a11y_both">Alarm controls. Use actions to %1$s or %2$s.</string>
     <string name="ring_swipe_a11y_dismiss_only">Alarm controls. Use actions to %1$s.</string>
     <string name="volume_snooze">Press a volume key to snooze</string>
+    <string name="volume_dismiss">Press a volume key to dismiss</string>
+    <string name="volume_control_hint">Use volume keys to adjust alarm volume</string>
     <string name="dismiss_power_hint">Press the power button to dismiss</string>
     <string name="alarm_audio_fallback_hint">Alarm sound unavailable · Using vibration alert</string>
     <string name="snooze_success">Snoozed until %1$s</string>

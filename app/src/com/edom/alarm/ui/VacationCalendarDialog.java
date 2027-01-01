@@ -18,7 +18,6 @@ import android.widget.LinearLayout;
 import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
-import android.widget.Toast;
 import android.widget.ToggleButton;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
@@ -451,7 +450,7 @@ public class VacationCalendarDialog extends AlarmDialog {
                     R.string.sync_success,
                     outcome.holidayCount,
                     outcome.workdayCount);
-            Toast.makeText(context, successMsg, Toast.LENGTH_SHORT).show();
+            AccessibilityFeedback.showInlineStatus(mTvCalendarStatus, successMsg);
             renderSyncFooter();
         } else {
             String errorMsg =
@@ -461,9 +460,7 @@ public class VacationCalendarDialog extends AlarmDialog {
                                     ? HolidaySyncManager.localizedFailureMessage(
                                             context, outcome.failurePhase, false)
                                     : context.getString(R.string.sync_error_network));
-            if (mTvCalendarStatus != null) {
-                mTvCalendarStatus.setText(errorMsg);
-            }
+            AccessibilityFeedback.showInlineError(mTvCalendarStatus, errorMsg);
         }
     }
 
