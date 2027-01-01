@@ -123,10 +123,14 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
     // A fallback, detached notification or reclaimed player has no service timer.
     // Cleanup uses elapsed time and does not wake the phone or become its next alarm.
     private static void scheduleClaimTimeout(AlarmApplication app, long id, String occurrence) {
+        RingingPolicy ringingPolicy = SharedPreferencesAlarmScheduleStore.ringingPolicy(app);
+        if (!ringingPolicy.hasSilenceTimeout()) {
+            return;
+        }
         try {
             AlarmManager manager = app.getSystemService(AlarmManager.class);
             PendingIntent timeout = claimTimeout(app, id, occurrence, PendingIntent.FLAG_UPDATE_CURRENT);
-            long deadline = SystemClock.elapsedRealtime() + AlarmRingingService.SAFETY_TIMEOUT_MS;
+            long deadline = SystemClock.elapsedRealtime() + ringingPolicy.silenceAfterMs();
             if (app.capabilityEvaluator().evaluate().exactAlarmAvailable) {
                 try {
                     manager.setExact(AlarmManager.ELAPSED_REALTIME, deadline, timeout);

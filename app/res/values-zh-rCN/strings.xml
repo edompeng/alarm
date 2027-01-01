@@ -207,6 +207,15 @@
     <string name="ring_in_days_minutes">%1$d 天 %2$d 分钟</string>
     <string name="snooze_duration">稍后提醒间隔</string>
     <string name="snooze_max">最多提醒次数</string>
+    <string name="silence_after">自动停止响铃</string>
+    <string name="silence_after_summary">超时自动停止响铃，或选择从不</string>
+    <string name="silence_after_never">从不</string>
+    <string name="volume_buttons">音量键功能</string>
+    <string name="volume_buttons_summary">稍后提醒、关闭闹钟、调节音量或无操作</string>
+    <string name="volume_button_snooze">稍后提醒</string>
+    <string name="volume_button_dismiss">关闭闹钟</string>
+    <string name="volume_button_control_volume">调节音量</string>
+    <string name="volume_button_none">无操作</string>
     <string name="snooze_off">关闭</string>
     <string name="snooze_unlimited">不限次数</string>
     <string name="snooze_mins">%1$d 分钟</string>
@@ -220,6 +229,8 @@
     <string name="ring_swipe_a11y_both">闹钟控制。使用操作以%1$s或%2$s。</string>
     <string name="ring_swipe_a11y_dismiss_only">闹钟控制。使用操作以%1$s。</string>
     <string name="volume_snooze">按音量键可稍后提醒</string>
+    <string name="volume_dismiss">按音量键可关闭闹钟</string>
+    <string name="volume_control_hint">按音量键可调节闹钟音量</string>
     <string name="dismiss_power_hint">按电源键可关闭闹钟</string>
     <string name="alarm_audio_fallback_hint">无法播放铃声 · 已切换振动提醒</string>
     <string name="snooze_success">将在 %1$s 再次响铃</string>

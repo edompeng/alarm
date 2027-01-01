@@ -207,6 +207,15 @@
     <string name="ring_in_days_minutes">%1$d d %2$d min</string>
     <string name="snooze_duration">Snooze length</string>
     <string name="snooze_max">Snooze limit</string>
+    <string name="silence_after">Silence after</string>
+    <string name="silence_after_summary">Auto-stop ringing or choose Never</string>
+    <string name="silence_after_never">Never</string>
+    <string name="volume_buttons">Volume buttons</string>
+    <string name="volume_buttons_summary">Snooze, Dismiss, Control volume, or Do nothing</string>
+    <string name="volume_button_snooze">Snooze</string>
+    <string name="volume_button_dismiss">Dismiss</string>
+    <string name="volume_button_control_volume">Control volume</string>
+    <string name="volume_button_none">Do nothing</string>
     <string name="snooze_off">Off</string>
     <string name="snooze_unlimited">Unlimited</string>
     <string name="snooze_mins">%1$d min</string>
@@ -220,6 +229,8 @@
     <string name="ring_swipe_a11y_both">Alarm controls. Use actions to %1$s or %2$s.</string>
     <string name="ring_swipe_a11y_dismiss_only">Alarm controls. Use actions to %1$s.</string>
     <string name="volume_snooze">Press a volume key to snooze</string>
+    <string name="volume_dismiss">Press a volume key to dismiss</string>
+    <string name="volume_control_hint">Press a volume key to adjust alarm volume</string>
     <string name="dismiss_power_hint">Press the power button to dismiss</string>
     <string name="alarm_audio_fallback_hint">Alarm sound unavailable · Using vibration alert</string>
     <string name="snooze_success">Snoozed until %1$s</string>

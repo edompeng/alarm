@@ -790,6 +790,27 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         return new SnoozePolicy(minutes, max, count);
     }
 
+    public static RingingPolicy ringingPolicy(Context context) {
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
+        int silenceMinutes = RingingPolicy.DEFAULT_SILENCE_AFTER_MINUTES;
+        try {
+            silenceMinutes = prefs.getInt(
+                    RingingPolicy.KEY_SILENCE_AFTER_MINUTES,
+                    RingingPolicy.DEFAULT_SILENCE_AFTER_MINUTES);
+        } catch (ClassCastException ignored) {
+            // Fall back to default if preference storage is corrupt.
+        }
+        String volumeAction = RingingPolicy.DEFAULT_VOLUME_BUTTON_ACTION;
+        try {
+            volumeAction = prefs.getString(
+                    RingingPolicy.KEY_VOLUME_BUTTON_ACTION,
+                    RingingPolicy.DEFAULT_VOLUME_BUTTON_ACTION);
+        } catch (ClassCastException ignored) {
+            // Fall back to default if preference storage is corrupt.
+        }
+        return new RingingPolicy(silenceMinutes, volumeAction);
+    }
+
     private static MissedState parseMissedState(String value) {
         try {
             return MissedState.valueOf(value);

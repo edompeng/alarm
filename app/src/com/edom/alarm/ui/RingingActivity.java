@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.media.AudioManager;
 import android.os.SystemClock;
 import android.widget.Toast;
 import android.os.Bundle;
@@ -18,6 +19,7 @@ import com.edom.alarm.core.scheduler.AlarmRingingService;
 import com.edom.alarm.core.scheduler.AlarmDeliveryPolicy;
 import com.edom.alarm.core.scheduler.AlarmTriggerReceiver;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
+import com.edom.alarm.core.scheduler.RingingPolicy;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 
@@ -77,6 +79,7 @@ public final class RingingActivity extends Activity {
         super.onCreate(savedInstanceState);
         setShowWhenLocked(true);
         setTurnScreenOn(true);
+        setVolumeControlStream(AudioManager.STREAM_ALARM);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setStatusBarColor(0xff0a2025);
         getWindow().setNavigationBarColor(0xff0a2025);
@@ -156,10 +159,24 @@ public final class RingingActivity extends Activity {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            if (event.getRepeatCount() == 0 && canSnooze) {
-                sendCommand(AlarmRingingService.ACTION_SNOOZE);
+            RingingPolicy ringingPolicy = SharedPreferencesAlarmScheduleStore.ringingPolicy(this);
+            switch (ringingPolicy.volumeButtonAction) {
+                case RingingPolicy.ACTION_SNOOZE:
+                    if (event.getRepeatCount() == 0 && canSnooze) {
+                        sendCommand(AlarmRingingService.ACTION_SNOOZE);
+                    }
+                    return true;
+                case RingingPolicy.ACTION_DISMISS:
+                    if (event.getRepeatCount() == 0) {
+                        sendCommand(AlarmRingingService.ACTION_DISMISS);
+                    }
+                    return true;
+                case RingingPolicy.ACTION_VOLUME:
+                    return super.onKeyDown(keyCode, event);
+                case RingingPolicy.ACTION_NONE:
+                default:
+                    return true;
             }
-            return true;
         }
         return super.onKeyDown(keyCode, event);
     }
@@ -200,10 +217,29 @@ public final class RingingActivity extends Activity {
         if (AlarmApplication.from(this).audioGate().isAudioFailed(alarmId, occurrenceId)) {
             hint = getString(R.string.alarm_audio_fallback_hint);
         }
-        String snoozeHint = canSnooze ? getString(R.string.volume_snooze)
-                : policy.limit > 0 ? getString(R.string.snooze_exhausted) : "";
-        if (!snoozeHint.isEmpty()) {
-            hint += (hint.isEmpty() ? "" : "\n") + snoozeHint;
+        RingingPolicy ringingPolicy = SharedPreferencesAlarmScheduleStore.ringingPolicy(this);
+        if (!canSnooze && policy.limit > 0) {
+            hint += (hint.isEmpty() ? "" : "\n") + getString(R.string.snooze_exhausted);
+        }
+        String volumeHint = "";
+        switch (ringingPolicy.volumeButtonAction) {
+            case RingingPolicy.ACTION_SNOOZE:
+                if (canSnooze) {
+                    volumeHint = getString(R.string.volume_snooze);
+                }
+                break;
+            case RingingPolicy.ACTION_DISMISS:
+                volumeHint = getString(R.string.volume_dismiss);
+                break;
+            case RingingPolicy.ACTION_VOLUME:
+                volumeHint = getString(R.string.volume_control_hint);
+                break;
+            case RingingPolicy.ACTION_NONE:
+            default:
+                break;
+        }
+        if (!volumeHint.isEmpty()) {
+            hint += (hint.isEmpty() ? "" : "\n") + volumeHint;
         }
         if (DirectBootStorage.alarmPreferences(this)
                 .getBoolean(SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
