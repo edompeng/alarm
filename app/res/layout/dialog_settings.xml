@@ -113,6 +113,7 @@
 
             <Switch
                 android:id="@id/sw_advance_notification"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -199,6 +200,7 @@
 
             <Switch
                 android:id="@id/sw_power_button_dismiss"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -237,6 +239,7 @@
 
             <Switch
                 android:id="@id/sw_delete_expired_alarms"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
