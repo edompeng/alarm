@@ -235,8 +235,8 @@ public class MainActivity extends Activity {
         loadNapPresets();
         updateNapButtons();
         ReconcileReport report = reconcileForLifecycle(ReconcileReason.APP_LAUNCH);
-        loadAlarms();
-        mProtectionPresenter.present(report);
+        List<StoredAlarm> alarms = loadAlarms();
+        mProtectionPresenter.present(report, alarms);
         if (savedInstanceState != null && savedInstanceState.containsKey(STATE_ACTIVE_DIALOG)) {
             restoreActiveDialog(savedInstanceState.getBundle(STATE_ACTIVE_DIALOG));
         }
@@ -624,8 +624,8 @@ public class MainActivity extends Activity {
             }
             loadNapPresets();
             updateNapButtons();
-            loadAlarms();
-            mProtectionPresenter.present(report);
+            List<StoredAlarm> alarms = loadAlarms();
+            mProtectionPresenter.present(report, alarms);
         } catch (RuntimeException failed) {
             showImportError(R.string.backup_import_read_failed);
         }
@@ -824,7 +824,7 @@ public class MainActivity extends Activity {
 
             // Report the schedule that was actually persisted (holidays, repeat mode,
             // and skip dates included) instead of a hand-rolled next-day estimate.
-            StoredAlarm persisted = mAlarmStore.findById(item.id);
+            StoredAlarm persisted = findLoadedAlarm(item.id);
             long triggerAtMs = persisted != null ? persisted.nextTriggerAtMs : 0L;
             long nowMs = System.currentTimeMillis();
             if (persisted != null && persisted.enabled && triggerAtMs > nowMs) {
@@ -888,14 +888,25 @@ public class MainActivity extends Activity {
                 Toast.LENGTH_SHORT).show();
     }
 
-    private void loadAlarms() {
+    private List<StoredAlarm> loadAlarms() {
         mCountdownHandler.removeCallbacks(mListRefresh);
         mAlarms.clear();
-        for (StoredAlarm alarm : mAlarmStore.loadAll()) {
+        List<StoredAlarm> loaded = mAlarmStore.loadAll();
+        for (StoredAlarm alarm : loaded) {
             mAlarms.add(toViewModel(alarm));
         }
         sortAlarms();
         updateView();
+        return loaded;
+    }
+
+    private StoredAlarm findLoadedAlarm(long alarmId) {
+        for (AlarmListAdapter.AlarmItemModel candidate : mAlarms) {
+            if (candidate.id == alarmId) {
+                return candidate.original;
+            }
+        }
+        return null;
     }
 
     private void removeAlarm(long id) {
@@ -1025,17 +1036,17 @@ public class MainActivity extends Activity {
     private void onHolidayRulesUpdated() {
         ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED);
         if (!isFinishing() && !isDestroyed()) {
-            loadAlarms();
-            mProtectionPresenter.present(report);
+            List<StoredAlarm> alarms = loadAlarms();
+            mProtectionPresenter.present(report, alarms);
         }
     }
 
     private ReconcileReport reconcileAndPresent() {
         ReconcileReport report = reconcileForLifecycle(ReconcileReason.APP_RESUME);
+        List<StoredAlarm> alarms = loadAlarms();
         mApplication.ringtoneUriPermissionManager()
-                .pruneUnreferencedPermissions(mAlarmStore.loadAll());
-        loadAlarms();
-        mProtectionPresenter.present(report);
+                .pruneUnreferencedPermissions(alarms);
+        mProtectionPresenter.present(report, alarms);
         return report;
     }
 
@@ -1050,8 +1061,8 @@ public class MainActivity extends Activity {
 
     private ReconcileReport reconcileAlarmAndPresent(long alarmId) {
         ReconcileReport report = mApplication.reconciler().reconcileAlarm(alarmId);
-        loadAlarms();
-        mProtectionPresenter.present(report);
+        List<StoredAlarm> alarms = loadAlarms();
+        mProtectionPresenter.present(report, alarms);
         return report;
     }
 
