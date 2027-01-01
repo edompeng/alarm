@@ -18,7 +18,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -43,47 +42,51 @@ final class UpdateClient {
         pending = new File(app.getCacheDir(), "alarm-update.apk");
     }
 
-    UpdateRelease check() throws IOException {
-        HttpURLConnection connection = open(UpdateRelease.MANIFEST);
+    UpdateRelease check(UpdateCancellation cancellation) throws IOException {
+        HttpURLConnection connection = open(UpdateRelease.MANIFEST, cancellation);
         try (InputStream in = connection.getInputStream()) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] buffer = new byte[2048];
             int count;
             while ((count = in.read(buffer)) != -1) {
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                cancellation.checkCancelled();
                 if (bytes.size() + count > UpdateRelease.MAX_MANIFEST_BYTES) {
                     throw new UpdateRelease.Invalid();
                 }
                 bytes.write(buffer, 0, count);
             }
+            cancellation.checkCancelled();
             JSONObject json = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
             return new UpdateRelease(json.get("packageName"), json.get("versionName"),
                     json.get("versionCode"), json.get("sizeBytes"), json.get("sha256"));
         } catch (JSONException e) {
             throw new UpdateRelease.Invalid();
         } finally {
+            cancellation.clear(connection);
             connection.disconnect();
         }
     }
 
-    void download(UpdateRelease release, IntConsumer progress) throws IOException {
-        HttpURLConnection connection = open(release.downloadUrl());
+    void download(UpdateRelease release, IntConsumer progress, UpdateCancellation cancellation) throws IOException {
+        HttpURLConnection connection = open(release.downloadUrl(), cancellation);
         try (InputStream in = connection.getInputStream();
                 OutputStream out = new FileOutputStream(pending)) {
             release.copyVerified(in, out, progress);
         } finally {
+            cancellation.clear(connection);
             connection.disconnect();
         }
     }
 
-    private static HttpURLConnection open(String address) throws IOException {
+    private static HttpURLConnection open(String address, UpdateCancellation cancellation) throws IOException {
         URI uri = URI.create(address);
         for (int redirects = 0; redirects <= 4; redirects++) {
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            cancellation.checkCancelled();
             if (!UpdateRelease.trusted(uri)) throw new UpdateRelease.Invalid();
             HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
             boolean connected = false;
             try {
+                cancellation.attach(connection);
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false);
                 connection.setConnectTimeout(10000);
@@ -102,7 +105,10 @@ final class UpdateClient {
             } catch (IllegalArgumentException e) {
                 throw new UpdateRelease.Invalid();
             } finally {
-                if (!connected) connection.disconnect();
+                if (!connected) {
+                    cancellation.clear(connection);
+                    connection.disconnect();
+                }
             }
         }
         throw new UpdateRelease.Invalid();
