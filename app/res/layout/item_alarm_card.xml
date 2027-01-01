@@ -4,15 +4,35 @@
     android:layout_height="wrap_content" android:minHeight="48dp" android:orientation="vertical"
     android:background="@drawable/bg_card" android:foreground="@drawable/fg_focus_card"
     android:paddingStart="18dp" android:paddingEnd="10dp"
-    android:paddingTop="12dp" android:paddingBottom="10dp" android:focusable="true">
+    android:paddingTop="12dp" android:paddingBottom="10dp">
     <LinearLayout
         android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical">
-        <TextView
-            android:id="@+id/tv_alarm_time" android:layout_width="0dp"
-            android:layout_height="wrap_content" android:layout_weight="1" android:textSize="36sp"
-            android:fontFamily="sans-serif-medium" android:fontFeatureSettings="tnum"
-            android:textColor="@color/text_primary" android:includeFontPadding="false" />
+        android:orientation="horizontal" android:gravity="top">
+        <LinearLayout
+            android:id="@+id/alarm_summary_container" android:layout_width="0dp"
+            android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:minHeight="48dp"
+            android:clickable="true" android:focusable="true"
+            android:background="?android:attr/selectableItemBackground"
+            android:foreground="@drawable/fg_focus_soft">
+            <TextView
+                android:id="@+id/tv_alarm_time" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textSize="36sp"
+                android:fontFamily="sans-serif-medium" android:fontFeatureSettings="tnum"
+                android:textColor="@color/text_primary" android:includeFontPadding="false" />
+            <TextView
+                android:id="@+id/tv_alarm_label" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textSize="16sp" android:fontFamily="sans-serif-medium"
+                android:maxLines="2" android:ellipsize="end" android:textColor="@color/text_primary" />
+            <TextView
+                android:id="@+id/tv_alarm_repeat" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="3dp" android:textSize="14sp"
+                android:textColor="@color/text_secondary" />
+            <TextView
+                android:id="@+id/tv_alarm_countdown" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="5dp" android:textSize="14sp"
+                android:textColor="@color/primary" android:fontFamily="sans-serif-medium" />
+        </LinearLayout>
         <Switch
             android:id="@+id/sw_alarm_enabled" android:layout_width="wrap_content"
             android:layout_height="wrap_content" android:minWidth="48dp" android:minHeight="48dp" />
@@ -20,18 +40,6 @@
             android:id="@+id/btn_alarm_options" style="@style/IconAction"
             android:src="@drawable/ic_options" android:contentDescription="@string/alarm_options" />
     </LinearLayout>
-    <TextView
-        android:id="@+id/tv_alarm_label" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:textSize="16sp" android:fontFamily="sans-serif-medium"
-        android:maxLines="2" android:ellipsize="end" android:textColor="@color/text_primary" />
-    <TextView
-        android:id="@+id/tv_alarm_repeat" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:layout_marginTop="3dp" android:textSize="14sp"
-        android:textColor="@color/text_secondary" />
-    <TextView
-        android:id="@+id/tv_alarm_countdown" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:layout_marginTop="5dp" android:textSize="14sp"
-        android:textColor="@color/primary" android:fontFamily="sans-serif-medium" />
     <LinearLayout
         android:id="@+id/layout_alarm_actions" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:layout_marginTop="6dp"
