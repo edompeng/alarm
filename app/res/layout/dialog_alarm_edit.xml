@@ -498,6 +498,51 @@
         </LinearLayout>
     </ScrollView>
 
+    <!-- Inline Skipped-Dates Controls for Repeating Alarms -->
+    <LinearLayout
+        android:id="@+id/layout_edit_skipped_dates"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingTop="8dp"
+        android:paddingBottom="4dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tv_edit_skipped_summary"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:text="@string/edit_skips_none"
+            android:textSize="13sp"
+            android:textColor="@color/text_secondary" />
+
+        <Button
+            android:id="@+id/btn_edit_clear_skips"
+            style="@style/AlarmButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:paddingHorizontal="10dp"
+            android:textSize="13sp"
+            android:text="@string/clear_skips"
+            android:textColor="@color/danger"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btn_edit_manage_skips"
+            style="@style/AlarmButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:paddingHorizontal="10dp"
+            android:textSize="13sp"
+            android:text="@string/manage_skips" />
+    </LinearLayout>
+
     <TextView
         android:id="@+id/tv_schedule_preview"
         android:layout_width="match_parent" android:layout_height="wrap_content"
