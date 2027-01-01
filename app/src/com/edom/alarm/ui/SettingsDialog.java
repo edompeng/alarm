@@ -18,11 +18,14 @@ import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
+import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 import com.edom.alarm.ui.HolidaySyncCoordinator.FailurePhase;
 import com.edom.alarm.ui.HolidaySyncCoordinator.SyncSnapshot;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -78,6 +81,7 @@ public class SettingsDialog extends AlarmDialog {
     private static final String STATE_DELETE_EXPIRED = "delete_expired";
     private static final String STATE_SNOOZE_MINUTES_POS = "snooze_minutes_pos";
     private static final String STATE_SNOOZE_LIMIT_POS = "snooze_limit_pos";
+    private static final String STATE_RING_TIMEOUT_POS = "ring_timeout_pos";
     private static final String[] STATE_NAP_VAL_KEYS = {
             "nap_1_val", "nap_2_val", "nap_3_val", "nap_4_val"
     };
@@ -117,6 +121,8 @@ public class SettingsDialog extends AlarmDialog {
     private RadioGroup mRgAdvanceTime;
     private Spinner mSpSnoozeMinutes;
     private Spinner mSpSnoozeLimit;
+    private Spinner mSpRingTimeout;
+    private final List<Integer> mRingTimeoutOptions = new ArrayList<>();
     private final EditText[] mEtSlotVals = new EditText[NAP_SLOT_COUNT];
     private final Spinner[] mSpSlotUnits = new Spinner[NAP_SLOT_COUNT];
     private TextView mTvHolidaySyncCoverage;
@@ -214,10 +220,13 @@ public class SettingsDialog extends AlarmDialog {
         int[] limits = {0, 1, 2, 3, 5, -1};
         mSpSnoozeMinutes = findViewById(R.id.sp_snooze_minutes);
         mSpSnoozeLimit = findViewById(R.id.sp_snooze_limit);
+        mSpRingTimeout = findViewById(R.id.sp_ring_timeout_minutes);
         populateSnooze(mSpSnoozeMinutes, intervals, true,
                 prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES));
         populateSnooze(mSpSnoozeLimit, limits, false,
                 prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT));
+        populateRingTimeout(RingTimeoutPolicy.clampMinutes(
+                prefs.getInt(RingTimeoutPolicy.KEY_MINUTES, RingTimeoutPolicy.DEFAULT_MINUTES)));
         mSwAdvance.setOnCheckedChangeListener((view, checked) ->
                 mRgAdvanceTime.setVisibility(checked ? View.VISIBLE : View.GONE));
         mRgAdvanceTime.setVisibility(advEnabled ? View.VISIBLE : View.GONE);
@@ -372,6 +381,7 @@ public class SettingsDialog extends AlarmDialog {
                     .putInt(KEY_ADVANCE_MINUTES, selectedAdvMinutes)
                     .putInt(SnoozePolicy.KEY_MINUTES, intervals[mSpSnoozeMinutes.getSelectedItemPosition()])
                     .putInt(SnoozePolicy.KEY_LIMIT, limits[mSpSnoozeLimit.getSelectedItemPosition()])
+                    .putInt(RingTimeoutPolicy.KEY_MINUTES, selectedRingTimeoutMinutes())
                     .putBoolean(KEY_POWER_DISMISS, mSwPowerDismiss.isChecked())
                     .putBoolean(KEY_DELETE_EXPIRED_ALARMS, mSwDeleteExpired.isChecked());
             for (int i = 0; i < NAP_SLOT_COUNT; i++) {
@@ -437,6 +447,9 @@ public class SettingsDialog extends AlarmDialog {
         if (mSpSnoozeLimit != null) {
             state.putInt(STATE_SNOOZE_LIMIT_POS, mSpSnoozeLimit.getSelectedItemPosition());
         }
+        if (mSpRingTimeout != null) {
+            state.putInt(STATE_RING_TIMEOUT_POS, mSpRingTimeout.getSelectedItemPosition());
+        }
         for (int i = 0; i < NAP_SLOT_COUNT; i++) {
             saveNapSlotState(state, mEtSlotVals[i], mSpSlotUnits[i], STATE_NAP_VAL_KEYS[i], STATE_NAP_UNIT_KEYS[i]);
         }
@@ -481,6 +494,7 @@ public class SettingsDialog extends AlarmDialog {
         }
         restoreSpinnerSelection(mSpSnoozeMinutes, state, STATE_SNOOZE_MINUTES_POS);
         restoreSpinnerSelection(mSpSnoozeLimit, state, STATE_SNOOZE_LIMIT_POS);
+        restoreSpinnerSelection(mSpRingTimeout, state, STATE_RING_TIMEOUT_POS);
         for (int i = 0; i < NAP_SLOT_COUNT; i++) {
             restoreNapSlotState(state, mEtSlotVals[i], mSpSlotUnits[i], STATE_NAP_VAL_KEYS[i], STATE_NAP_UNIT_KEYS[i]);
         }
@@ -555,16 +569,19 @@ public class SettingsDialog extends AlarmDialog {
                     if (mRulesUpdatedListener != null) {
                         mRulesUpdatedListener.onHolidayRulesUpdated();
                     }
-                    String successMsg = String.format(
-                            mActivity.getString(R.string.sync_success),
+                    String successMsg = mActivity.getString(
+                            R.string.sync_success,
                             outcome.holidayCount,
                             outcome.workdayCount);
                     Toast.makeText(mActivity, successMsg, Toast.LENGTH_LONG).show();
                 } else {
-                    mInlineManualErrorMessage = outcome.failurePhase != FailurePhase.NONE
-                            ? HolidaySyncManager.localizedFailureMessage(
-                                    mActivity, outcome.failurePhase, false)
-                            : outcome.errorMessage;
+                    mInlineManualErrorMessage =
+                            (outcome.errorMessage != null && !outcome.errorMessage.isEmpty())
+                                    ? outcome.errorMessage
+                                    : (outcome.failurePhase != FailurePhase.NONE
+                                            ? HolidaySyncManager.localizedFailureMessage(
+                                                    mActivity, outcome.failurePhase, false)
+                                            : mActivity.getString(R.string.sync_error_network));
                 }
             }
         }
@@ -676,5 +693,39 @@ public class SettingsDialog extends AlarmDialog {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
         spinner.setSelection(index);
+    }
+
+    private void populateRingTimeout(int selectedMinutes) {
+        mRingTimeoutOptions.clear();
+        List<String> labels = new ArrayList<>();
+        int index = 0;
+        boolean found = false;
+        for (int value : RingTimeoutPolicy.PRESET_MINUTES) {
+            if (value == selectedMinutes || (!found && value == RingTimeoutPolicy.DEFAULT_MINUTES)) {
+                index = mRingTimeoutOptions.size();
+                found = value == selectedMinutes;
+            }
+            mRingTimeoutOptions.add(value);
+            labels.add(mActivity.getString(R.string.snooze_mins, value));
+        }
+        if (!found) {
+            index = mRingTimeoutOptions.size();
+            mRingTimeoutOptions.add(selectedMinutes);
+            labels.add(mActivity.getString(R.string.snooze_mins, selectedMinutes));
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                mActivity, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mSpRingTimeout.setAdapter(adapter);
+        mSpRingTimeout.setSelection(index);
+    }
+
+    private int selectedRingTimeoutMinutes() {
+        if (mSpRingTimeout == null || mRingTimeoutOptions.isEmpty()) {
+            return RingTimeoutPolicy.DEFAULT_MINUTES;
+        }
+        int pos = mSpRingTimeout.getSelectedItemPosition();
+        return pos >= 0 && pos < mRingTimeoutOptions.size()
+                ? mRingTimeoutOptions.get(pos) : RingTimeoutPolicy.DEFAULT_MINUTES;
     }
 }

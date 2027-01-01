@@ -16,7 +16,7 @@
             android:textSize="18sp" android:textColor="#9ADAD0" />
         <TextView
             android:id="@+id/tv_ring_time" android:layout_width="match_parent"
-            android:layout_height="110dp" android:layout_marginTop="8dp"
+            android:layout_height="wrap_content" android:minHeight="110dp" android:layout_marginTop="8dp"
             android:gravity="center" android:fontFeatureSettings="tnum" android:maxLines="1"
             android:autoSizeTextType="uniform" android:autoSizeMinTextSize="36sp"
             android:autoSizeMaxTextSize="84sp" android:fontFamily="sans-serif-light"
