@@ -84,11 +84,58 @@
                     android:text="@string/repeat_statutory_workdays" />
 
                 <RadioButton
+                    android:id="@+id/rb_repeat_rest_days"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/repeat_statutory_rest_days" />
+
+                <RadioButton
                     android:id="@+id/rb_repeat_custom"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/repeat_custom_days" />
+
+                <RadioButton
+                    android:id="@+id/rb_repeat_interval"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/repeat_custom_interval" />
             </RadioGroup>
+
+            <!-- Optional Target Date for Ring Once -->
+            <LinearLayout
+                android:id="@+id/layout_once_date"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="12dp">
+
+                <TextView
+                    android:id="@+id/tv_once_date"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/once_date_auto"
+                    android:textSize="14sp"
+                    android:textColor="@color/text_primary" />
+
+                <Button
+                    android:id="@+id/btn_clear_once_date"
+                    style="@style/AlarmButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:text="@string/clear_date"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/btn_pick_once_date"
+                    style="@style/AlarmButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/choose_date" />
+            </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/layout_custom_days"
@@ -155,6 +202,54 @@
                         android:layout_height="0dp"
                         android:layout_weight="1"
                         android:layout_marginHorizontal="3dp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Custom N-Day Interval Controls -->
+            <LinearLayout
+                android:id="@+id/layout_custom_interval"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone"
+                android:layout_marginBottom="12dp">
+
+                <TextView
+                    style="@style/FormLabel"
+                    android:text="@string/interval_days_label"
+                    android:labelFor="@+id/et_interval_days"
+                    android:layout_marginBottom="4dp" />
+
+                <EditText
+                    android:id="@id/et_interval_days"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/interval_days_hint"
+                    android:inputType="number"
+                    android:maxLines="1"
+                    android:maxLength="3"
+                    android:layout_marginBottom="8dp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:id="@+id/tv_anchor_date"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:textSize="14sp"
+                        android:textColor="@color/text_primary" />
+
+                    <Button
+                        android:id="@+id/btn_pick_anchor_date"
+                        style="@style/AlarmButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/choose_date" />
                 </LinearLayout>
             </LinearLayout>
 
