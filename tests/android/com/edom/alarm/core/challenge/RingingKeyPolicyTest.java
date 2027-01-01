@@ -17,6 +17,7 @@ public final class RingingKeyPolicyTest {
         testVolumeKeyRouting();
         testVolumeKeyPassThroughCompatibility();
         testPowerKeyAndNotificationRouting();
+        testFallbackNotificationDeleteRouting();
     }
 
     private static void testVolumePreferenceParsing() {
@@ -110,5 +111,12 @@ public final class RingingKeyPolicyTest {
         assertEquals(RingingKeyPolicy.ActionOutcome.OPEN_CHALLENGE,
                 RingingKeyPolicy.resolveNotificationDismiss(true),
                 "notification dismiss opens challenge when enabled");
+    }
+
+    private static void testFallbackNotificationDeleteRouting() {
+        assertTrue(RingingKeyPolicy.shouldBindFallbackDeleteToTimeout(false),
+                "fallback notification keeps delete-to-timeout binding when challenge is off");
+        assertFalse(RingingKeyPolicy.shouldBindFallbackDeleteToTimeout(true),
+                "fallback notification must not bind swipe delete to timeout completion when challenge is enabled");
     }
 }

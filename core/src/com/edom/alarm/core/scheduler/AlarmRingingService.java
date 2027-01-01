@@ -265,11 +265,13 @@ public final class AlarmRingingService extends Service {
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setOngoing(true)
                 .setContentIntent(fullScreen);
-        if (onFallbackDismiss == null) {
-            builder.setTimeoutAfter(RingTimeoutPolicy.timeoutMs(context));
-        } else {
+        boolean mathChallengeEnabled = isMathChallengeEnabled(context);
+        if (onFallbackDismiss != null
+                && RingingKeyPolicy.shouldBindFallbackDeleteToTimeout(mathChallengeEnabled)) {
             // The receiver removes a fallback only after it has finalized the claim.
             builder.setDeleteIntent(onFallbackDismiss);
+        } else {
+            builder.setTimeoutAfter(RingTimeoutPolicy.timeoutMs(context));
         }
         if (AlarmApplication.from(context).capabilityEvaluator().evaluate().fullScreenAvailable) {
             builder.setFullScreenIntent(fullScreen, true);
@@ -284,7 +286,7 @@ public final class AlarmRingingService extends Service {
                     android.R.drawable.ic_lock_idle_alarm));
         }
         Notification.Action dismissAction;
-        if (RingingKeyPolicy.resolveNotificationDismiss(isMathChallengeEnabled(context))
+        if (RingingKeyPolicy.resolveNotificationDismiss(mathChallengeEnabled)
                 == RingingKeyPolicy.ActionOutcome.OPEN_CHALLENGE) {
             Intent challengeIntent = createRingingActivityIntent(
                     context, alarm.id, occurrence, trigger, true);
@@ -303,7 +305,7 @@ public final class AlarmRingingService extends Service {
         return builder.addAction(dismissAction).build();
     }
 
-    private static boolean isMathChallengeEnabled(Context context) {
+    static boolean isMathChallengeEnabled(Context context) {
         return DirectBootStorage.alarmPreferences(context).getBoolean(
                 MathChallenge.KEY_ENABLED, MathChallenge.DEFAULT_ENABLED);
     }

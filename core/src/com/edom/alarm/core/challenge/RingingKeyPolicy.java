@@ -91,4 +91,14 @@ public final class RingingKeyPolicy {
     public static ActionOutcome resolveNotificationDismiss(boolean mathChallengeEnabled) {
         return resolveDismissRequest(mathChallengeEnabled);
     }
+
+    /**
+     * Returns {@code true} when a fallback ringing notification may bind its delete intent to
+     * immediate claim-timeout completion. When the math challenge is enabled, swiping away an
+     * ongoing fallback notification must not complete the occurrence and bypass the challenge;
+     * the independent scheduled safety timeout still finalizes unattended claims.
+     */
+    public static boolean shouldBindFallbackDeleteToTimeout(boolean mathChallengeEnabled) {
+        return !mathChallengeEnabled;
+    }
 }
