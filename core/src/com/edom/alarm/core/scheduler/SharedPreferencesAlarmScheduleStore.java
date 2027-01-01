@@ -3,6 +3,8 @@ package com.edom.alarm.core.scheduler;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
+import com.edom.alarm.core.audio.AlarmAudioCrescendo;
+import com.edom.alarm.core.audio.HapticWaveformFactory;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
@@ -49,6 +51,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     };
 
     private final SharedPreferences preferences;
+    private final AlarmSnapshotCache<JSONArray> snapshotCache = new AlarmSnapshotCache<>();
 
     public SharedPreferencesAlarmScheduleStore(Context context) {
         this(DirectBootStorage.alarmPreferences(Objects.requireNonNull(context, "context")));
@@ -62,23 +65,14 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     @Override
     public List<StoredAlarm> loadAll() {
         synchronized (PREFERENCES_LOCK) {
-            AlarmDocument document = readAlarmDocument();
-            persistUpgradeIfNeeded(document);
-            return new ArrayList<>(document.alarms);
+            return ensureSnapshot().copyAlarms();
         }
     }
 
     @Override
     public StoredAlarm findById(long alarmId) {
         synchronized (PREFERENCES_LOCK) {
-            AlarmDocument document = readAlarmDocument();
-            persistUpgradeIfNeeded(document);
-            for (StoredAlarm alarm : document.alarms) {
-                if (alarm.id == alarmId) {
-                    return alarm;
-                }
-            }
-            return null;
+            return ensureSnapshot().findById(alarmId);
         }
     }
 
@@ -86,18 +80,19 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     public void save(StoredAlarm alarm) {
         Objects.requireNonNull(alarm, "alarm");
         synchronized (PREFERENCES_LOCK) {
-            JSONArray alarms = readJsonArray(ALARMS_KEY);
-            commitJson(ALARMS_KEY, upsertAlarm(alarms, alarm));
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+            AlarmMutation mutation = upsertAlarm(snapshot, alarm);
+            commitAlarmsSnapshot(mutation.json, mutation.alarms);
         }
     }
 
     @Override
     public void delete(long alarmId) {
         synchronized (PREFERENCES_LOCK) {
-            JSONArray alarms = readJsonArray(ALARMS_KEY);
-            RemovalResult result = removeAlarm(alarms, alarmId);
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+            RemovalResult result = removeAlarm(snapshot, alarmId);
             if (result.removed) {
-                commitJson(ALARMS_KEY, result.alarms);
+                commitAlarmsSnapshot(result.json, result.alarms);
             }
         }
     }
@@ -120,18 +115,28 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         Objects.requireNonNull(alarms, "alarms");
         synchronized (PREFERENCES_LOCK) {
             JSONArray encoded = new JSONArray();
+            List<StoredAlarm> decoded = new ArrayList<>(alarms.size());
             for (StoredAlarm alarm : alarms) {
-                encoded.put(encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null));
+                JSONObject encodedAlarm = encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null);
+                encoded.put(encodedAlarm);
+                try {
+                    decoded.add(decodeAlarm(encodedAlarm));
+                } catch (JSONException exception) {
+                    throw invalidStoredJson(ALARMS_KEY, exception);
+                }
             }
+            String serialized = encoded.toString();
             SharedPreferences.Editor editor = preferences.edit()
-                    .putString(ALARMS_KEY, encoded.toString())
+                    .putString(ALARMS_KEY, serialized)
                     .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY);
             if (additionalEdits != null) {
                 additionalEdits.accept(editor);
             }
             if (!editor.commit()) {
+                snapshotCache.invalidate();
                 throw new IllegalStateException("Unable to durably write restored alarm state");
             }
+            snapshotCache.update(serialized, encoded, decoded);
         }
     }
 
@@ -163,8 +168,8 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         Objects.requireNonNull(mode, "mode");
         Objects.requireNonNull(isRingtoneAvailable, "isRingtoneAvailable");
         synchronized (PREFERENCES_LOCK) {
-            AlarmDocument currentDocument = readAlarmDocument();
-            List<StoredAlarm> currentExisting = currentDocument.alarms;
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+            List<StoredAlarm> currentExisting = snapshot.copyAlarms();
             if (mode == AlarmBackupCodec.ImportMode.REPLACE
                     && expectedExisting != null
                     && !AlarmBackupCodec.hasSameAlarmState(expectedExisting, currentExisting)) {
@@ -173,11 +178,19 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             AlarmBackupCodec.MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
                     currentExisting, importedAlarms, mode, isRingtoneAvailable, defaultRingtoneTitle);
             JSONArray encoded = new JSONArray();
+            List<StoredAlarm> decoded = new ArrayList<>(mergeResult.alarms.size());
             for (StoredAlarm alarm : mergeResult.alarms) {
-                encoded.put(encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null));
+                JSONObject encodedAlarm = encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null);
+                encoded.put(encodedAlarm);
+                try {
+                    decoded.add(decodeAlarm(encodedAlarm));
+                } catch (JSONException exception) {
+                    throw invalidStoredJson(ALARMS_KEY, exception);
+                }
             }
+            String serialized = encoded.toString();
             SharedPreferences.Editor editor = preferences.edit()
-                    .putString(ALARMS_KEY, encoded.toString());
+                    .putString(ALARMS_KEY, serialized);
             if (mode == AlarmBackupCodec.ImportMode.REPLACE) {
                 editor.putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY);
             }
@@ -185,10 +198,12 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 additionalEdits.accept(editor);
             }
             if (!editor.commit()) {
+                snapshotCache.invalidate();
                 throw new IllegalStateException("Unable to durably write restored alarm state");
             }
+            snapshotCache.update(serialized, encoded, decoded);
             return AlarmBackupCodec.ImportCommitResult.committed(
-                    currentExisting, mergeResult.alarms, mergeResult.ringtoneFallbackCount);
+                    currentExisting, decoded, mergeResult.ringtoneFallbackCount);
         }
     }
 
@@ -214,18 +229,30 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                     // Skip corrupted individual records rather than crashing restore.
                 }
             }
+            List<StoredAlarm> cleanAlarms =
+                    AutoBackupRestorePolicy.sanitizeRestoredAlarms(decodedAlarms);
             JSONArray sanitized = new JSONArray();
-            for (StoredAlarm clean : AutoBackupRestorePolicy.sanitizeRestoredAlarms(decodedAlarms)) {
-                sanitized.put(encodeAlarm(clean, null));
+            List<StoredAlarm> sanitizedDecoded = new ArrayList<>(cleanAlarms.size());
+            for (StoredAlarm clean : cleanAlarms) {
+                JSONObject encodedAlarm = encodeAlarm(clean, null);
+                sanitized.put(encodedAlarm);
+                try {
+                    sanitizedDecoded.add(decodeAlarm(encodedAlarm));
+                } catch (JSONException exception) {
+                    throw invalidStoredJson(ALARMS_KEY, exception);
+                }
             }
+            String serialized = sanitized.toString();
             if (!preferences.edit()
-                    .putString(ALARMS_KEY, sanitized.toString())
+                    .putString(ALARMS_KEY, serialized)
                     .remove(MISSED_OUTCOMES_KEY)
                     .remove(AutoBackupRestorePolicy.KEY_NOTIFICATIONS_REQUESTED)
                     .putBoolean(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE, true)
                     .commit()) {
+                snapshotCache.invalidate();
                 throw new IllegalStateException("Unable to durably sanitize restored alarm state");
             }
+            snapshotCache.update(serialized, sanitized, sanitizedDecoded);
         }
     }
 
@@ -270,33 +297,32 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
      */
     StoredAlarm createSnoozedOccurrence(long alarmId, String occurrenceId, long nowMs) {
         synchronized (PREFERENCES_LOCK) {
-            AlarmDocument document = readAlarmDocument();
-            persistUpgradeIfNeeded(document);
-            for (int i = 0; i < document.alarms.size(); i++) {
-                StoredAlarm alarm = document.alarms.get(i);
-                if (alarm.id != alarmId) {
-                    continue;
-                }
-                if (!AlarmDeliveryPolicy.ownsClaim(alarm, occurrenceId)) {
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+            int index = snapshot.indexOf(alarmId);
+            if (index < 0) {
+                return null;
+            }
+            StoredAlarm alarm = snapshot.alarms.get(index);
+            if (!AlarmDeliveryPolicy.ownsClaim(alarm, occurrenceId)) {
+                return null;
+            }
+            try {
+                JSONObject persisted = snapshot.document.getJSONObject(index);
+                SnoozePolicy policy = snoozePolicy(preferences, persisted, alarm.snoozeCount);
+                if (!policy.available()) {
                     return null;
                 }
-                try {
-                    JSONObject persisted = document.json.getJSONObject(i);
-                    SnoozePolicy policy = snoozePolicy(preferences, persisted, alarm.snoozeCount);
-                    if (!policy.available()) {
-                        return null;
-                    }
-                    StoredAlarm snoozed = AlarmDeliveryPolicy.createNextOccurrence(
-                            alarm.withEnabled(true), policy.nextTrigger(nowMs))
-                            .withSnoozeCount(policy.count + 1);
-                    JSONObject updatedJson = encodeAlarm(snoozed, persisted);
-                    commitJson(ALARMS_KEY, replaceAlarmAt(document.json, i, updatedJson));
-                    return decodeAlarm(updatedJson);
-                } catch (JSONException | ArithmeticException exception) {
-                    throw invalidStoredJson(ALARMS_KEY, exception);
-                }
+                StoredAlarm snoozed = AlarmDeliveryPolicy.createNextOccurrence(
+                        alarm.withEnabled(true), policy.nextTrigger(nowMs))
+                        .withSnoozeCount(policy.count + 1);
+                JSONObject updatedJson = encodeAlarm(snoozed, persisted);
+                StoredAlarm decoded = decodeAlarm(updatedJson);
+                AlarmMutation mutation = replaceAlarmAt(snapshot, index, updatedJson, decoded);
+                commitAlarmsSnapshot(mutation.json, mutation.alarms);
+                return decoded;
+            } catch (JSONException | ArithmeticException exception) {
+                throw invalidStoredJson(ALARMS_KEY, exception);
             }
-            return null;
         }
     }
 
@@ -308,34 +334,33 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
      */
     void completeRingingOccurrence(long alarmId, String occurrenceId, boolean deleteExpired) {
         synchronized (PREFERENCES_LOCK) {
-            AlarmDocument document = readAlarmDocument();
-            persistUpgradeIfNeeded(document);
-            for (int i = 0; i < document.alarms.size(); i++) {
-                StoredAlarm alarm = document.alarms.get(i);
-                if (alarm.id != alarmId) {
-                    continue;
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+            int index = snapshot.indexOf(alarmId);
+            if (index < 0) {
+                return;
+            }
+            StoredAlarm alarm = snapshot.alarms.get(index);
+            if (!AlarmDeliveryPolicy.ownsClaim(alarm, occurrenceId)) {
+                return;
+            }
+            if (alarm.quickNap || (deleteExpired && alarm.repeatMode == 0)) {
+                RemovalResult result = removeAlarm(snapshot, alarmId);
+                if (result.removed) {
+                    commitAlarmsSnapshot(result.json, result.alarms);
                 }
-                if (!AlarmDeliveryPolicy.ownsClaim(alarm, occurrenceId)) {
-                    return;
-                }
-                if (alarm.quickNap || (deleteExpired && alarm.repeatMode == 0)) {
-                    RemovalResult result = removeAlarm(document.json, alarmId);
-                    if (result.removed) {
-                        commitJson(ALARMS_KEY, result.alarms);
-                    }
-                    return;
-                }
-                try {
-                    JSONObject persisted = document.json.getJSONObject(i);
-                    StoredAlarm completed = alarm.repeatMode == 0
-                            ? alarm.withEnabled(false) : alarm;
-                    JSONObject updatedJson = encodeAlarm(
-                            completed.withSnoozeCount(0).withClaimedOccurrence(""), persisted);
-                    commitJson(ALARMS_KEY, replaceAlarmAt(document.json, i, updatedJson));
-                    return;
-                } catch (JSONException exception) {
-                    throw invalidStoredJson(ALARMS_KEY, exception);
-                }
+                return;
+            }
+            try {
+                JSONObject persisted = snapshot.document.getJSONObject(index);
+                StoredAlarm completed = alarm.repeatMode == 0
+                        ? alarm.withEnabled(false) : alarm;
+                JSONObject updatedJson = encodeAlarm(
+                        completed.withSnoozeCount(0).withClaimedOccurrence(""), persisted);
+                StoredAlarm decoded = decodeAlarm(updatedJson);
+                AlarmMutation mutation = replaceAlarmAt(snapshot, index, updatedJson, decoded);
+                commitAlarmsSnapshot(mutation.json, mutation.alarms);
+            } catch (JSONException exception) {
+                throw invalidStoredJson(ALARMS_KEY, exception);
             }
         }
     }
@@ -344,25 +369,23 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     public ClaimResult claimOccurrence(
             long alarmId, String occurrenceId, long triggerAtMs, String localDate) {
         synchronized (PREFERENCES_LOCK) {
-            AlarmDocument document = readAlarmDocument();
-            persistUpgradeIfNeeded(document);
-            for (int i = 0; i < document.alarms.size(); i++) {
-                StoredAlarm alarm = document.alarms.get(i);
-                if (alarm.id != alarmId) {
-                    continue;
-                }
-                if (alarm.nextTriggerAtMs != triggerAtMs) {
-                    return ClaimResult.STALE;
-                }
-                boolean skipped = localDate != null && alarm.skippedDates.contains(localDate);
-                AlarmDeliveryPolicy.ClaimDecision decision =
-                        AlarmDeliveryPolicy.claimOccurrence(alarm, occurrenceId, skipped);
-                if (decision.result == ClaimResult.CLAIMED) {
-                    commitJson(ALARMS_KEY, upsertAlarm(document.json, decision.updatedAlarm));
-                }
-                return decision.result;
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+            int index = snapshot.indexOf(alarmId);
+            if (index < 0) {
+                return ClaimResult.MISSING;
             }
-            return ClaimResult.MISSING;
+            StoredAlarm alarm = snapshot.alarms.get(index);
+            if (alarm.nextTriggerAtMs != triggerAtMs) {
+                return ClaimResult.STALE;
+            }
+            boolean skipped = localDate != null && alarm.skippedDates.contains(localDate);
+            AlarmDeliveryPolicy.ClaimDecision decision =
+                    AlarmDeliveryPolicy.claimOccurrence(alarm, occurrenceId, skipped);
+            if (decision.result == ClaimResult.CLAIMED) {
+                AlarmMutation mutation = upsertAlarm(snapshot, decision.updatedAlarm);
+                commitAlarmsSnapshot(mutation.json, mutation.alarms);
+            }
+            return decision.result;
         }
     }
 
@@ -386,14 +409,15 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             }
 
             if (deleteAlarm) {
-                JSONArray alarms = readJsonArray(ALARMS_KEY);
-                RemovalResult result = removeAlarm(alarms, outcome.alarmId);
+                AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+                RemovalResult result = removeAlarm(snapshot, outcome.alarmId);
                 if (result.removed) {
-                    commitJson(ALARMS_KEY, result.alarms);
+                    commitAlarmsSnapshot(result.json, result.alarms);
                 }
             } else if (updatedAlarm != null) {
-                commitJson(ALARMS_KEY,
-                        upsertAlarm(readJsonArray(ALARMS_KEY), updatedAlarm));
+                AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+                AlarmMutation mutation = upsertAlarm(snapshot, updatedAlarm);
+                commitAlarmsSnapshot(mutation.json, mutation.alarms);
             }
         }
     }
@@ -455,14 +479,18 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
 
             boolean alarmsChanged = false;
             JSONArray alarmsJson = null;
+            List<StoredAlarm> nextAlarms = null;
             if (!upsertsById.isEmpty() || !deleteIds.isEmpty()) {
-                JSONArray currentAlarms = readJsonArray(ALARMS_KEY);
+                AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+                JSONArray currentAlarms = snapshot.document;
                 JSONArray updated = new JSONArray();
+                nextAlarms = new ArrayList<>(snapshot.alarms.size() + upsertsById.size());
                 Set<Long> handledUpserts = new LinkedHashSet<>();
                 for (int i = 0; i < currentAlarms.length(); i++) {
                     try {
                         JSONObject json = currentAlarms.getJSONObject(i);
-                        long id = json.optLong("id", Long.MIN_VALUE);
+                        StoredAlarm existing = snapshot.alarms.get(i);
+                        long id = existing.id;
                         if (deleteIds.contains(id)) {
                             alarmsChanged = true;
                             continue;
@@ -470,11 +498,14 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                         StoredAlarm replacement = upsertsById.get(id);
                         if (replacement != null) {
                             if (handledUpserts.add(id)) {
-                                updated.put(encodeAlarm(replacement, json));
+                                JSONObject encoded = encodeAlarm(replacement, json);
+                                updated.put(encoded);
+                                nextAlarms.add(decodeAlarm(encoded));
                             }
                             alarmsChanged = true;
                         } else {
                             updated.put(json);
+                            nextAlarms.add(existing);
                         }
                     } catch (JSONException exception) {
                         throw invalidStoredJson(ALARMS_KEY, exception);
@@ -482,8 +513,14 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 }
                 for (StoredAlarm alarm : upsertsById.values()) {
                     if (!handledUpserts.contains(alarm.id)) {
-                        updated.put(encodeAlarm(alarm, null));
-                        alarmsChanged = true;
+                        try {
+                            JSONObject encoded = encodeAlarm(alarm, null);
+                            updated.put(encoded);
+                            nextAlarms.add(decodeAlarm(encoded));
+                            alarmsChanged = true;
+                        } catch (JSONException exception) {
+                            throw invalidStoredJson(ALARMS_KEY, exception);
+                        }
                     }
                 }
                 alarmsJson = updated;
@@ -494,12 +531,20 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 if (outcomesChanged) {
                     editor.putString(MISSED_OUTCOMES_KEY, outcomesJson.toString());
                 }
+                String serializedAlarms = null;
                 if (alarmsChanged) {
-                    editor.putString(ALARMS_KEY, alarmsJson.toString());
+                    serializedAlarms = alarmsJson.toString();
+                    editor.putString(ALARMS_KEY, serializedAlarms);
                 }
                 if (!editor.commit()) {
+                    if (alarmsChanged) {
+                        snapshotCache.invalidate();
+                    }
                     throw new IllegalStateException(
                             "Unable to durably write SharedPreferences batch");
+                }
+                if (alarmsChanged) {
+                    snapshotCache.update(serializedAlarms, alarmsJson, nextAlarms);
                 }
             }
         }
@@ -565,8 +610,27 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         }
     }
 
-    private AlarmDocument readAlarmDocument() {
-        JSONArray json = readJsonArray(ALARMS_KEY);
+    private AlarmSnapshotCache.Snapshot<JSONArray> ensureSnapshot() {
+        String rawJson = AlarmSnapshotCache.normalizeRawJson(
+                preferences.getString(ALARMS_KEY, EMPTY_JSON_ARRAY));
+        AlarmSnapshotCache.Snapshot<JSONArray> cached = snapshotCache.getIfFresh(rawJson);
+        if (cached != null) {
+            return cached;
+        }
+        AlarmDocument document = parseAlarmDocument(rawJson);
+        if (document.upgraded) {
+            return commitAlarmsSnapshot(document.json, document.alarms);
+        }
+        return snapshotCache.update(rawJson, document.json, document.alarms);
+    }
+
+    private AlarmDocument parseAlarmDocument(String rawJson) {
+        JSONArray json;
+        try {
+            json = new JSONArray(rawJson);
+        } catch (JSONException exception) {
+            throw invalidStoredJson(ALARMS_KEY, exception);
+        }
         List<StoredAlarm> alarms = new ArrayList<>(json.length());
         boolean upgraded = false;
         for (int i = 0; i < json.length(); i++) {
@@ -581,10 +645,15 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         return new AlarmDocument(json, alarms, upgraded);
     }
 
-    private void persistUpgradeIfNeeded(AlarmDocument document) {
-        if (document.upgraded) {
-            commitJson(ALARMS_KEY, document.json);
+    private AlarmSnapshotCache.Snapshot<JSONArray> commitAlarmsSnapshot(
+            JSONArray json, List<StoredAlarm> alarms) {
+        String serialized = json.toString();
+        if (!preferences.edit().putString(ALARMS_KEY, serialized).commit()) {
+            snapshotCache.invalidate();
+            throw new IllegalStateException(
+                    "Unable to durably write SharedPreferences key: " + ALARMS_KEY);
         }
+        return snapshotCache.update(serialized, json, alarms);
     }
 
     private JSONArray readJsonArray(String key) {
@@ -631,6 +700,22 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         if (ringtoneUri != null && ringtoneUri.isEmpty()) {
             ringtoneUri = null;
         }
+        int crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
+                json.optInt("crescendoSeconds",
+                        json.optInt("crescendo_seconds",
+                                AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS)));
+        int targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
+                json.optInt("targetVolumePercent",
+                        json.optInt("target_volume_percent",
+                                AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT)));
+        String rawPattern = json.has("vibrationPattern") && !json.isNull("vibrationPattern")
+                ? json.optString("vibrationPattern", "")
+                : json.optString("vibration_pattern", "");
+        String vibrationPattern = HapticWaveformFactory.normalizePatternName(rawPattern);
+        int vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(
+                json.optInt("vibrationIntensity",
+                        json.optInt("vibration_intensity",
+                                HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY)));
         return new StoredAlarm(
                 json.optLong("id", 0L),
                 hour,
@@ -652,8 +737,13 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 json.toString(),
                 targetDate,
                 intervalDays,
-                anchorDate).withSnoozeCount(
-                        json.optInt("snooze_count", json.optInt("snoozeCount", 0)));
+                anchorDate)
+                .withSnoozeCount(json.optInt("snooze_count", json.optInt("snoozeCount", 0)))
+                .withAudioHaptics(
+                        crescendoSeconds,
+                        targetVolumePercent,
+                        vibrationPattern,
+                        vibrationIntensity);
     }
 
     private static void validateAlarmFields(int hour, int minute, int repeatMode, int intervalDays) {
@@ -733,41 +823,65 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         return true;
     }
 
-    private static JSONArray upsertAlarm(JSONArray current, StoredAlarm alarm) {
+    private static AlarmMutation upsertAlarm(
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot, StoredAlarm alarm) {
+        JSONArray current = snapshot.document;
         JSONArray updated = new JSONArray();
+        List<StoredAlarm> nextAlarms = new ArrayList<>(snapshot.alarms.size() + 1);
         boolean replaced = false;
         for (int i = 0; i < current.length(); i++) {
             try {
                 JSONObject json = current.getJSONObject(i);
-                if (json.optLong("id", Long.MIN_VALUE) == alarm.id) {
+                StoredAlarm existing = snapshot.alarms.get(i);
+                if (existing.id == alarm.id) {
                     if (!replaced) {
-                        updated.put(encodeAlarm(alarm, json));
+                        JSONObject encoded = encodeAlarm(alarm, json);
+                        updated.put(encoded);
+                        nextAlarms.add(decodeAlarm(encoded));
                         replaced = true;
                     }
                 } else {
                     updated.put(json);
+                    nextAlarms.add(existing);
                 }
             } catch (JSONException exception) {
                 throw invalidStoredJson(ALARMS_KEY, exception);
             }
         }
         if (!replaced) {
-            updated.put(encodeAlarm(alarm, null));
-        }
-        return updated;
-    }
-
-    private static JSONArray replaceAlarmAt(
-            JSONArray current, int replacementIndex, JSONObject replacement) {
-        JSONArray updated = new JSONArray();
-        for (int i = 0; i < current.length(); i++) {
             try {
-                updated.put(i == replacementIndex ? replacement : current.getJSONObject(i));
+                JSONObject encoded = encodeAlarm(alarm, null);
+                updated.put(encoded);
+                nextAlarms.add(decodeAlarm(encoded));
             } catch (JSONException exception) {
                 throw invalidStoredJson(ALARMS_KEY, exception);
             }
         }
-        return updated;
+        return new AlarmMutation(updated, nextAlarms);
+    }
+
+    private static AlarmMutation replaceAlarmAt(
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot,
+            int replacementIndex,
+            JSONObject replacementJson,
+            StoredAlarm replacementAlarm) {
+        JSONArray current = snapshot.document;
+        JSONArray updated = new JSONArray();
+        List<StoredAlarm> nextAlarms = new ArrayList<>(snapshot.alarms.size());
+        for (int i = 0; i < current.length(); i++) {
+            try {
+                if (i == replacementIndex) {
+                    updated.put(replacementJson);
+                    nextAlarms.add(replacementAlarm);
+                } else {
+                    updated.put(current.getJSONObject(i));
+                    nextAlarms.add(snapshot.alarms.get(i));
+                }
+            } catch (JSONException exception) {
+                throw invalidStoredJson(ALARMS_KEY, exception);
+            }
+        }
+        return new AlarmMutation(updated, nextAlarms);
     }
 
     private static JSONObject encodeAlarm(StoredAlarm alarm, JSONObject persistedJson) {
@@ -794,6 +908,14 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             json.put("ringtoneUri", alarm.ringtoneUri == null ? "" : alarm.ringtoneUri);
             json.put("ringtoneTitle", alarm.ringtoneTitle);
             json.put("vibrateEnabled", alarm.vibrateEnabled);
+            json.put("crescendoSeconds", alarm.crescendoSeconds);
+            json.put("targetVolumePercent", alarm.targetVolumePercent);
+            json.put("vibrationPattern", alarm.vibrationPattern);
+            json.put("vibrationIntensity", alarm.vibrationIntensity);
+            json.remove("crescendo_seconds");
+            json.remove("target_volume_percent");
+            json.remove("vibration_pattern");
+            json.remove("vibration_intensity");
             JSONArray skippedDates = new JSONArray();
             for (String skippedDate : alarm.skippedDates) {
                 skippedDates.put(skippedDate);
@@ -835,22 +957,27 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         }
     }
 
-    private static RemovalResult removeAlarm(JSONArray current, long alarmId) {
+    private static RemovalResult removeAlarm(
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot, long alarmId) {
+        JSONArray current = snapshot.document;
         JSONArray retained = new JSONArray();
+        List<StoredAlarm> nextAlarms = new ArrayList<>(snapshot.alarms.size());
         boolean removed = false;
         for (int i = 0; i < current.length(); i++) {
             try {
                 JSONObject json = current.getJSONObject(i);
-                if (json.optLong("id", Long.MIN_VALUE) == alarmId) {
+                StoredAlarm existing = snapshot.alarms.get(i);
+                if (existing.id == alarmId) {
                     removed = true;
                 } else {
                     retained.put(json);
+                    nextAlarms.add(existing);
                 }
             } catch (JSONException exception) {
                 throw invalidStoredJson(ALARMS_KEY, exception);
             }
         }
-        return new RemovalResult(retained, removed);
+        return new RemovalResult(retained, nextAlarms, removed);
     }
 
     private static boolean containsOutcome(JSONArray outcomes, String outcomeId) {
@@ -908,11 +1035,23 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         }
     }
 
+    private static final class AlarmMutation {
+        final JSONArray json;
+        final List<StoredAlarm> alarms;
+
+        AlarmMutation(JSONArray json, List<StoredAlarm> alarms) {
+            this.json = json;
+            this.alarms = alarms;
+        }
+    }
+
     private static final class RemovalResult {
-        final JSONArray alarms;
+        final JSONArray json;
+        final List<StoredAlarm> alarms;
         final boolean removed;
 
-        RemovalResult(JSONArray alarms, boolean removed) {
+        RemovalResult(JSONArray json, List<StoredAlarm> alarms, boolean removed) {
+            this.json = json;
             this.alarms = alarms;
             this.removed = removed;
         }

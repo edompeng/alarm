@@ -57,6 +57,7 @@ public final class AlarmBackupCodecTest {
         concurrentReplaceDetectsConflictAndRequiresReconfirmation();
         concurrentCleanInstallReplaceDetectsNewlyAddedAlarm();
         multiThreadedWritersAndMergeImportsLoseNoAlarms();
+        audioHapticsRoundTripDeduplicationAndSnapshotComparison();
     }
 
     private static BackupSettings sampleSettings() {
@@ -1106,6 +1107,91 @@ public final class AlarmBackupCodecTest {
             }
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    private static void audioHapticsRoundTripDeduplicationAndSnapshotComparison() throws Exception {
+        StoredAlarm base = new StoredAlarm(
+                501L, 7, 15, true, 1, 0x1F, "Crescendo Alarm", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "")
+                .withAudioHaptics(30, 80, "HEARTBEAT", 70);
+
+        // 1. Round-trip encode/decode preserves all four audio/haptics parameters.
+        BackupDocument encodedDoc = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                1_750_000_000_000L,
+                sampleSettings(),
+                Collections.singletonList(base));
+        BackupDocument decodedDoc = AlarmBackupCodec.decode(AlarmBackupCodec.encode(encodedDoc));
+        AlarmDeliveryTestSupport.assertEquals(1, decodedDoc.alarms.size(), "decoded audio/haptics count");
+        StoredAlarm decoded = decodedDoc.alarms.get(0);
+        AlarmDeliveryTestSupport.assertEquals(30, decoded.crescendoSeconds, "decoded crescendoSeconds");
+        AlarmDeliveryTestSupport.assertEquals(80, decoded.targetVolumePercent, "decoded targetVolumePercent");
+        AlarmDeliveryTestSupport.assertEquals("HEARTBEAT", decoded.vibrationPattern, "decoded vibrationPattern");
+        AlarmDeliveryTestSupport.assertEquals(70, decoded.vibrationIntensity, "decoded vibrationIntensity");
+
+        // 2. MERGE deduplicates exact match (including all four audio/haptics fields).
+        MergeResult exactMerge = AlarmBackupCodec.mergeAlarmsWithReport(
+                Collections.singletonList(base),
+                Collections.singletonList(decoded),
+                ImportMode.MERGE,
+                uri -> true,
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertEquals(
+                1, exactMerge.alarms.size(), "identical audio/haptics alarm is deduplicated");
+
+        // 3. Differing in any of the four audio/haptics parameters must NOT be deduplicated
+        //    and must be detected by hasSameAlarmState / REPLACE conflict detection.
+        StoredAlarm diffCrescendo = base.withAudioHaptics(60, 80, "HEARTBEAT", 70);
+        StoredAlarm diffVolume = base.withAudioHaptics(30, 95, "HEARTBEAT", 70);
+        StoredAlarm diffPattern = base.withAudioHaptics(30, 80, "WAVE", 70);
+        StoredAlarm diffIntensity = base.withAudioHaptics(30, 80, "HEARTBEAT", 40);
+
+        List<StoredAlarm> variants = Arrays.asList(diffCrescendo, diffVolume, diffPattern, diffIntensity);
+        String[] variantNames = {"crescendoSeconds", "targetVolumePercent", "vibrationPattern", "vibrationIntensity"};
+        for (int i = 0; i < variants.size(); i++) {
+            StoredAlarm variant = variants.get(i);
+            String name = variantNames[i];
+
+            MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
+                    Collections.singletonList(base),
+                    Collections.singletonList(variant),
+                    ImportMode.MERGE,
+                    uri -> true,
+                    "Default Alarm Sound");
+            AlarmDeliveryTestSupport.assertEquals(
+                    2, mergeResult.alarms.size(),
+                    "MERGE must not deduplicate when " + name + " differs");
+            AlarmDeliveryTestSupport.assertTrue(
+                    mergeResult.alarms.get(1).id != base.id,
+                    "non-duplicate variant with differing " + name + " receives new ID");
+
+            AlarmDeliveryTestSupport.assertFalse(
+                    AlarmBackupCodec.hasSameAlarmState(
+                            Collections.singletonList(base),
+                            Collections.singletonList(variant)),
+                    "hasSameAlarmState must detect change in " + name);
+
+            InMemoryPersistence persistence = new InMemoryPersistence();
+            SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+            store.save(base);
+            List<StoredAlarm> confirmedSnapshot = store.loadAll();
+            // Concurrent edit changes only this single audio/haptic parameter.
+            store.save(variant);
+
+            ImportCommitResult conflictResult = store.applyBackupImportAtomically(
+                    Collections.singletonList(base),
+                    ImportMode.REPLACE,
+                    confirmedSnapshot,
+                    uri -> true,
+                    "Default Alarm Sound");
+            AlarmDeliveryTestSupport.assertTrue(
+                    conflictResult.conflictDetected,
+                    "REPLACE must detect concurrent edit to " + name);
+            AlarmDeliveryTestSupport.assertFalse(
+                    conflictResult.committed,
+                    "REPLACE must not commit when " + name + " changed concurrently");
         }
     }
 
