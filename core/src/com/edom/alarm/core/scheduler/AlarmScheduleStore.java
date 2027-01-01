@@ -5,6 +5,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Predicate;
 
 /** Durable alarm state and atomic occurrence-claim boundary. */
@@ -46,6 +47,27 @@ public interface AlarmScheduleStore {
                 delete(alarmId);
             }
         }
+    }
+
+    /**
+     * Atomically validates that the store's current alarm snapshot still matches
+     * {@code expectedAlarms} before persisting missed outcomes, alarm upserts, and deletions in
+     * one critical section.
+     *
+     * @return {@code true} if the expected snapshot matched and the batch was committed;
+     *         {@code false} if a concurrent modification was detected and no changes were written.
+     */
+    default boolean applyBatchIfUnchanged(
+            List<StoredAlarm> expectedAlarms,
+            List<MissedAlarmOutcome> outcomes,
+            List<StoredAlarm> updatedAlarms,
+            List<Long> deletedAlarmIds) {
+        Objects.requireNonNull(expectedAlarms, "expectedAlarms");
+        if (!AlarmBackupCodec.hasSameAlarmState(expectedAlarms, loadAll())) {
+            return false;
+        }
+        applyBatch(outcomes, updatedAlarms, deletedAlarmIds);
+        return true;
     }
 
     /**

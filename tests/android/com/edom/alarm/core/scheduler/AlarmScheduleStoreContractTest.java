@@ -78,6 +78,7 @@ public final class AlarmScheduleStoreContractTest {
         crescendoOverridesSurviveRoundTrip();
         perAlarmSnoozeOverridesRoundTripResetAndDisable();
         combinedModelTransitionsAndSnapshotCachePreserveAllFields();
+        conditionalBatchCommitValidatesSnapshotAtomically();
     }
 
     private static void perAlarmSnoozeOverridesRoundTripResetAndDisable() {
@@ -449,6 +450,108 @@ public final class AlarmScheduleStoreContractTest {
                 "cached targetDate matches");
         AlarmDeliveryTestSupport.assertEquals(null, cache.getIfFresh("[{\"id\":99,\"v\":2}]"),
                 "mutated raw JSON invalidates cached snapshot");
+    }
+
+    private static void conditionalBatchCommitValidatesSnapshotAtomically() {
+        MemoryPersistence persistence = new MemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+        StoredAlarm alarm1 = alarmWithId(1L, LEGACY_FIXTURE).withOccurrence(2_000L, 1L);
+        StoredAlarm alarm2 = alarmWithId(2L, LEGACY_FIXTURE).withOccurrence(3_000L, 1L);
+        store.save(alarm1);
+        store.save(alarm2);
+
+        List<StoredAlarm> snapshot = store.loadAll();
+        persistence.writeOutcomeCount = 0;
+        persistence.writeAlarmCount = 0;
+
+        // Matching snapshot commits outcomes, upserts, and deletes atomically.
+        MissedAlarmOutcome outcome1 = MissedAlarmOutcome.create(
+                alarm1, MissedState.MISSED_RECURRING, 4_000L);
+        StoredAlarm advanced1 = alarm1.withOccurrence(9_000L, 2L);
+        boolean committed = store.applyBatchIfUnchanged(
+                snapshot,
+                Collections.singletonList(outcome1),
+                Collections.singletonList(advanced1),
+                Collections.singletonList(2L));
+        AlarmDeliveryTestSupport.assertTrue(committed,
+                "applyBatchIfUnchanged commits when snapshot matches");
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.writeOutcomeCount,
+                "matching conditional batch writes outcomes once");
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.writeAlarmCount,
+                "matching conditional batch writes alarms once");
+        AlarmDeliveryTestSupport.assertEquals(9_000L, store.findById(1L).nextTriggerAtMs,
+                "matching conditional batch persists upsert");
+        AlarmDeliveryTestSupport.assertEquals(null, store.findById(2L),
+                "matching conditional batch persists delete");
+
+        // Conflict 1: same-ID replacement rejects stale batch with zero writes.
+        List<StoredAlarm> beforeEdit = store.loadAll();
+        StoredAlarm edited1 = new StoredAlarm(
+                1L, 9, 45, true, 1, 62, "Edited", false,
+                "content://tone", "Tone", true, Collections.emptySet(),
+                15_000L, 5L, "1:5:15000", "", MissedState.NONE, LEGACY_FIXTURE);
+        store.save(edited1);
+
+        persistence.writeOutcomeCount = 0;
+        persistence.writeAlarmCount = 0;
+        MissedAlarmOutcome staleOutcome = MissedAlarmOutcome.create(
+                advanced1, MissedState.MISSED_RECURRING, 10_000L);
+        boolean afterEdit = store.applyBatchIfUnchanged(
+                beforeEdit,
+                Collections.singletonList(staleOutcome),
+                Collections.singletonList(advanced1.withOccurrence(11_000L, 3L)),
+                Collections.emptyList());
+        AlarmDeliveryTestSupport.assertFalse(afterEdit,
+                "applyBatchIfUnchanged rejects batch after same-ID replacement");
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeOutcomeCount,
+                "conflicting batch does not write missed outcomes");
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeAlarmCount,
+                "conflicting batch does not overwrite replaced alarm");
+        AlarmDeliveryTestSupport.assertEquals("Edited", store.findById(1L).label,
+                "replaced alarm label is preserved");
+        AlarmDeliveryTestSupport.assertEquals("1:5:15000", store.findById(1L).occurrenceId,
+                "replaced alarm occurrence is preserved");
+
+        // Conflict 2: concurrent delete rejects stale upsert without resurrection.
+        List<StoredAlarm> beforeDelete = store.loadAll();
+        store.delete(1L);
+        persistence.writeOutcomeCount = 0;
+        persistence.writeAlarmCount = 0;
+        boolean afterDelete = store.applyBatchIfUnchanged(
+                beforeDelete,
+                Collections.singletonList(staleOutcome),
+                Collections.singletonList(edited1.withOccurrence(20_000L, 6L)),
+                Collections.emptyList());
+        AlarmDeliveryTestSupport.assertFalse(afterDelete,
+                "applyBatchIfUnchanged rejects stale upsert after concurrent delete");
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeOutcomeCount,
+                "conflicting batch after delete writes zero outcomes");
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeAlarmCount,
+                "conflicting batch after delete writes zero alarms");
+        AlarmDeliveryTestSupport.assertEquals(null, store.findById(1L),
+                "deleted alarm is not resurrected");
+
+        // Conflict 3: concurrent trigger claim rejects stale batch.
+        StoredAlarm claimable = alarmWithId(3L, LEGACY_FIXTURE).withOccurrence(5_000L, 1L);
+        store.save(claimable);
+        List<StoredAlarm> beforeClaim = store.loadAll();
+        AlarmDeliveryTestSupport.assertEquals(
+                ClaimResult.CLAIMED,
+                store.claimOccurrence(3L, "3:1:5000", 5_000L, "2026-09-14"),
+                "concurrent claim succeeds");
+        persistence.writeOutcomeCount = 0;
+        persistence.writeAlarmCount = 0;
+        boolean afterClaim = store.applyBatchIfUnchanged(
+                beforeClaim,
+                Collections.emptyList(),
+                Collections.singletonList(claimable.withOccurrence(8_000L, 2L)),
+                Collections.emptyList());
+        AlarmDeliveryTestSupport.assertFalse(afterClaim,
+                "applyBatchIfUnchanged rejects batch after concurrent occurrence claim");
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeAlarmCount,
+                "conflicting batch after claim writes zero alarms");
+        AlarmDeliveryTestSupport.assertEquals("3:1:5000", store.findById(3L).lastClaimedOccurrenceId,
+                "claimed occurrence is preserved");
     }
 
     private static StoredAlarm alarm(String sourceJson) {

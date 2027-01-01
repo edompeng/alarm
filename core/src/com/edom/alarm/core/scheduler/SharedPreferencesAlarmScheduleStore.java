@@ -427,15 +427,30 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             List<MissedAlarmOutcome> outcomes,
             List<StoredAlarm> updatedAlarms,
             List<Long> deletedAlarmIds) {
+        applyBatchInternal(null, outcomes, updatedAlarms, deletedAlarmIds);
+    }
+
+    @Override
+    public boolean applyBatchIfUnchanged(
+            List<StoredAlarm> expectedAlarms,
+            List<MissedAlarmOutcome> outcomes,
+            List<StoredAlarm> updatedAlarms,
+            List<Long> deletedAlarmIds) {
+        Objects.requireNonNull(expectedAlarms, "expectedAlarms");
+        return applyBatchInternal(expectedAlarms, outcomes, updatedAlarms, deletedAlarmIds);
+    }
+
+    private boolean applyBatchInternal(
+            List<StoredAlarm> expectedAlarms,
+            List<MissedAlarmOutcome> outcomes,
+            List<StoredAlarm> updatedAlarms,
+            List<Long> deletedAlarmIds) {
         List<MissedAlarmOutcome> outcomeList =
                 outcomes == null ? Collections.emptyList() : outcomes;
         List<StoredAlarm> upsertList =
                 updatedAlarms == null ? Collections.emptyList() : updatedAlarms;
         List<Long> deleteList =
                 deletedAlarmIds == null ? Collections.emptyList() : deletedAlarmIds;
-        if (outcomeList.isEmpty() && upsertList.isEmpty() && deleteList.isEmpty()) {
-            return;
-        }
 
         for (MissedAlarmOutcome outcome : outcomeList) {
             Objects.requireNonNull(outcome, "outcome");
@@ -455,7 +470,25 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             deleteIds.add(alarmId);
         }
 
+        if (expectedAlarms == null
+                && outcomeList.isEmpty()
+                && upsertList.isEmpty()
+                && deleteList.isEmpty()) {
+            return true;
+        }
+
         synchronized (PREFERENCES_LOCK) {
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot = null;
+            if (expectedAlarms != null) {
+                snapshot = ensureSnapshot();
+                if (!AlarmBackupCodec.hasSameAlarmState(expectedAlarms, snapshot.alarms)) {
+                    return false;
+                }
+                if (outcomeList.isEmpty() && upsertList.isEmpty() && deleteList.isEmpty()) {
+                    return true;
+                }
+            }
+
             boolean outcomesChanged = false;
             JSONArray outcomesJson = null;
             if (!outcomeList.isEmpty()) {
@@ -481,7 +514,9 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             JSONArray alarmsJson = null;
             List<StoredAlarm> nextAlarms = null;
             if (!upsertsById.isEmpty() || !deleteIds.isEmpty()) {
-                AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+                if (snapshot == null) {
+                    snapshot = ensureSnapshot();
+                }
                 JSONArray currentAlarms = snapshot.document;
                 JSONArray updated = new JSONArray();
                 nextAlarms = new ArrayList<>(snapshot.alarms.size() + upsertsById.size());
@@ -547,6 +582,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                     snapshotCache.update(serializedAlarms, alarmsJson, nextAlarms);
                 }
             }
+            return true;
         }
     }
 

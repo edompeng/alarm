@@ -118,15 +118,30 @@ public final class SynchronizedAlarmScheduleStore implements AlarmScheduleStore 
             List<MissedAlarmOutcome> outcomes,
             List<StoredAlarm> updatedAlarms,
             List<Long> deletedAlarmIds) {
+        applyBatchInternal(null, outcomes, updatedAlarms, deletedAlarmIds);
+    }
+
+    @Override
+    public synchronized boolean applyBatchIfUnchanged(
+            List<StoredAlarm> expectedAlarms,
+            List<MissedAlarmOutcome> outcomes,
+            List<StoredAlarm> updatedAlarms,
+            List<Long> deletedAlarmIds) {
+        Objects.requireNonNull(expectedAlarms, "expectedAlarms");
+        return applyBatchInternal(expectedAlarms, outcomes, updatedAlarms, deletedAlarmIds);
+    }
+
+    private boolean applyBatchInternal(
+            List<StoredAlarm> expectedAlarms,
+            List<MissedAlarmOutcome> outcomes,
+            List<StoredAlarm> updatedAlarms,
+            List<Long> deletedAlarmIds) {
         List<MissedAlarmOutcome> outcomeList =
                 outcomes == null ? Collections.emptyList() : outcomes;
         List<StoredAlarm> upsertList =
                 updatedAlarms == null ? Collections.emptyList() : updatedAlarms;
         List<Long> deleteList =
                 deletedAlarmIds == null ? Collections.emptyList() : deletedAlarmIds;
-        if (outcomeList.isEmpty() && upsertList.isEmpty() && deleteList.isEmpty()) {
-            return;
-        }
 
         for (MissedAlarmOutcome outcome : outcomeList) {
             Objects.requireNonNull(outcome, "outcome");
@@ -144,6 +159,18 @@ public final class SynchronizedAlarmScheduleStore implements AlarmScheduleStore 
                         "A batch cannot update and delete the same alarm: " + alarmId);
             }
             deleteIds.add(alarmId);
+        }
+
+        List<StoredAlarm> currentAlarms = null;
+        if (expectedAlarms != null) {
+            currentAlarms = new ArrayList<>(persistence.readAlarms());
+            if (!AlarmBackupCodec.hasSameAlarmState(expectedAlarms, currentAlarms)) {
+                return false;
+            }
+        }
+
+        if (outcomeList.isEmpty() && upsertList.isEmpty() && deleteList.isEmpty()) {
+            return true;
         }
 
         if (!outcomeList.isEmpty()) {
@@ -165,7 +192,9 @@ public final class SynchronizedAlarmScheduleStore implements AlarmScheduleStore 
         }
 
         if (!upsertsById.isEmpty() || !deleteIds.isEmpty()) {
-            List<StoredAlarm> currentAlarms = new ArrayList<>(persistence.readAlarms());
+            if (currentAlarms == null) {
+                currentAlarms = new ArrayList<>(persistence.readAlarms());
+            }
             List<StoredAlarm> nextAlarms =
                     new ArrayList<>(currentAlarms.size() + upsertsById.size());
             Set<Long> handledUpserts = new LinkedHashSet<>();
@@ -195,6 +224,7 @@ public final class SynchronizedAlarmScheduleStore implements AlarmScheduleStore 
                 persistence.writeAlarms(nextAlarms);
             }
         }
+        return true;
     }
 
     @Override

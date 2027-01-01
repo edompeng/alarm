@@ -19,6 +19,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class AlarmReconciliationPolicyTest {
     private AlarmReconciliationPolicyTest() {}
@@ -75,6 +80,11 @@ public final class AlarmReconciliationPolicyTest {
         isolatesPerAlarmFailureAndAbortsScheduleIfBatchCommitFails();
         refreshesStatutoryRestDaysOnCalendarAndLaunchReasons();
         validatesExpandedRepeatModesAndIntervalBounds();
+        sameIdReplacementDuringReconcileAndSingleReconcileDiscardsStalePlan();
+        concurrentDeleteDuringReconcileDoesNotResurrectAlarm();
+        stalePlanNeverCancelsOrOverwritesNewerGatewayRegistrations();
+        exhaustedConflictRetriesReturnIncompleteWithoutStaleGatewayCalls();
+        perAlarmGatewayLocksPreserveOrderWithoutBlockingOtherAlarms();
     }
 
     private static void expiresOnlyTheUnansweredFallback() {
@@ -683,6 +693,506 @@ public final class AlarmReconciliationPolicyTest {
                 "rejects negative intervalDays");
         assertIllegalArgument(() -> alarm(26L, 4, 2_000L, "bad").withIntervalSchedule(366, "2026-06-01"),
                 "rejects intervalDays 366");
+    }
+
+    private static void sameIdReplacementDuringReconcileAndSingleReconcileDiscardsStalePlan() {
+        // 1. Batch reconcile: concurrent edit/import replaces alarm 1 with the same ID between
+        // loadAll() and applyBatchIfUnchanged().
+        SynchronizedAlarmScheduleStore backing = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        backing.save(alarm(1L, 1, 5_000L, "1:1:5000"));
+        StoredAlarm replacement = new StoredAlarm(
+                1L, 9, 30, true, 1, 127, "Imported Replacement", false, null, "Default", true,
+                Collections.emptySet(), 0L, 10L, "", "", MissedState.NONE, "");
+        AtomicBoolean injected = new AtomicBoolean(false);
+        HookedStore store = new HookedStore(backing);
+        store.beforeConditionalBatch = () -> {
+            if (injected.compareAndSet(false, true)) {
+                backing.save(replacement);
+            }
+        };
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store,
+                (a, now, zone) -> a.hour == 9 ? 19_000L : 8_000L,
+                gateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport report = reconciler.reconcile(ReconcileReason.TIMEZONE_CHANGED);
+        AlarmDeliveryTestSupport.assertTrue(report.completed,
+                "reconcile recovers after same-ID replacement conflict");
+        AlarmDeliveryTestSupport.assertEquals(2L, store.conditionalBatchAttempts,
+                "stale batch was rejected and recomputed once");
+        StoredAlarm finalAlarm = backing.findById(1L);
+        AlarmDeliveryTestSupport.assertEquals("Imported Replacement", finalAlarm.label,
+                "same-ID replacement label is preserved");
+        AlarmDeliveryTestSupport.assertEquals(9L, finalAlarm.hour,
+                "same-ID replacement hour is preserved");
+        AlarmDeliveryTestSupport.assertEquals(19_000L, finalAlarm.nextTriggerAtMs,
+                "reconcile commits trigger time computed for replacement");
+        AlarmDeliveryTestSupport.assertEquals(1L, gateway.scheduledIds.size(),
+                "gateway schedules only once using the replacement plan");
+        AlarmDeliveryTestSupport.assertEquals(finalAlarm.occurrenceId, gateway.identities.get(0),
+                "gateway registers replacement occurrence, never stale occurrence");
+
+        // 2. Single-item reconcileAlarm: same-ID replacement before applyBatchIfUnchanged().
+        SynchronizedAlarmScheduleStore singleBacking = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        singleBacking.save(alarm(7L, 1, 0L, ""));
+        StoredAlarm edited = new StoredAlarm(
+                7L, 10, 15, true, 1, 127, "Concurrent Edit", false, null, "Default", true,
+                Collections.emptySet(), 0L, 4L, "", "", MissedState.NONE, "");
+        AtomicBoolean singleInjected = new AtomicBoolean(false);
+        HookedStore singleStore = new HookedStore(singleBacking);
+        singleStore.beforeConditionalBatch = () -> {
+            if (singleInjected.compareAndSet(false, true)) {
+                singleBacking.save(edited);
+            }
+        };
+        FakeGateway singleGateway = new FakeGateway();
+        AlarmScheduleReconciler singleReconciler = new AlarmScheduleReconciler(
+                singleStore,
+                (a, now, zone) -> a.hour == 10 ? 25_000L : 12_000L,
+                singleGateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport singleReport = singleReconciler.reconcileAlarm(7L);
+        AlarmDeliveryTestSupport.assertTrue(singleReport.completed,
+                "reconcileAlarm recovers after same-ID replacement conflict");
+        AlarmDeliveryTestSupport.assertEquals(2L, singleStore.conditionalBatchAttempts,
+                "single-item stale batch was rejected and recomputed once");
+        StoredAlarm persistedSingle = singleBacking.findById(7L);
+        AlarmDeliveryTestSupport.assertEquals("Concurrent Edit", persistedSingle.label,
+                "reconcileAlarm preserves concurrent same-ID edit");
+        AlarmDeliveryTestSupport.assertEquals(25_000L, persistedSingle.nextTriggerAtMs,
+                "reconcileAlarm schedules edited alarm trigger time");
+        AlarmDeliveryTestSupport.assertEquals(1L, singleGateway.scheduledIds.size(),
+                "reconcileAlarm schedules only the latest replacement");
+        AlarmDeliveryTestSupport.assertEquals(
+                persistedSingle.occurrenceId, singleGateway.identities.get(0),
+                "reconcileAlarm never schedules stale occurrence");
+    }
+
+    private static void concurrentDeleteDuringReconcileDoesNotResurrectAlarm() {
+        // 1. Batch reconcile: alarm 1 is expired (would be disabled + missed outcome), alarm 2
+        // shifts. Alarm 1 is deleted concurrently before Phase 2 commit.
+        SynchronizedAlarmScheduleStore backing = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        backing.save(alarm(1L, 0, 500L, "1:1:500"));
+        backing.save(alarm(2L, 1, 5_000L, "2:1:5000"));
+        AtomicBoolean deleted = new AtomicBoolean(false);
+        HookedStore store = new HookedStore(backing);
+        store.beforeConditionalBatch = () -> {
+            if (deleted.compareAndSet(false, true)) {
+                backing.delete(1L);
+            }
+        };
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store,
+                (a, now, zone) -> 15_000L + a.id,
+                gateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport report = reconciler.reconcile(ReconcileReason.TIMEZONE_CHANGED);
+        AlarmDeliveryTestSupport.assertTrue(report.completed,
+                "reconcile completes after concurrent delete conflict");
+        AlarmDeliveryTestSupport.assertEquals(null, backing.findById(1L),
+                "concurrently deleted alarm is never resurrected by stale applyBatch");
+        AlarmDeliveryTestSupport.assertTrue(backing.loadPendingMissedOutcomes().isEmpty(),
+                "no stale missed outcome is recorded for concurrently deleted alarm");
+        AlarmDeliveryTestSupport.assertEquals(15_002L, backing.findById(2L).nextTriggerAtMs,
+                "surviving alarm is still updated on retry");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(2L), gateway.scheduledIds,
+                "only surviving alarm is scheduled on gateway");
+
+        // 2. Single-item reconcileAlarm: alarm 9 is deleted before Phase 2 commit.
+        SynchronizedAlarmScheduleStore singleBacking = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        singleBacking.save(alarm(9L, 1, 0L, ""));
+        AtomicBoolean singleDeleted = new AtomicBoolean(false);
+        HookedStore singleStore = new HookedStore(singleBacking);
+        singleStore.beforeConditionalBatch = () -> {
+            if (singleDeleted.compareAndSet(false, true)) {
+                singleBacking.delete(9L);
+            }
+        };
+        FakeGateway singleGateway = new FakeGateway();
+        AlarmScheduleReconciler singleReconciler = new AlarmScheduleReconciler(
+                singleStore,
+                (a, now, zone) -> 20_000L,
+                singleGateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport singleReport = singleReconciler.reconcileAlarm(9L);
+        AlarmDeliveryTestSupport.assertTrue(singleReport.completed,
+                "reconcileAlarm completes after concurrent delete");
+        AlarmDeliveryTestSupport.assertEquals(null, singleBacking.findById(9L),
+                "reconcileAlarm does not resurrect concurrently deleted alarm");
+        AlarmDeliveryTestSupport.assertTrue(singleGateway.scheduledIds.isEmpty(),
+                "reconcileAlarm does not schedule deleted alarm");
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(9L), singleGateway.cancelledIds,
+                "reconcileAlarm retry cancels deleted alarm cleanly");
+    }
+
+    private static void stalePlanNeverCancelsOrOverwritesNewerGatewayRegistrations() {
+        // Case A: Stale SCHEDULE plan must not overwrite a newer registration committed between
+        // Phase 2 and Phase 3.
+        SynchronizedAlarmScheduleStore backingA = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        backingA.save(alarm(1L, 1, 5_000L, "1:1:5000"));
+        FakeGateway gatewayA = new FakeGateway();
+        AtomicBoolean racedA = new AtomicBoolean(false);
+        HookedStore storeA = new HookedStore(backingA);
+        storeA.afterConditionalBatchSuccess = () -> {
+            if (racedA.compareAndSet(false, true)) {
+                StoredAlarm newer = alarm(1L, 1, 12_000L, "1:5:12000");
+                backingA.save(newer);
+                gatewayA.schedule(newer, true);
+            }
+        };
+        AlarmScheduleReconciler reconcilerA = new AlarmScheduleReconciler(
+                storeA,
+                (a, now, zone) -> a.occurrenceId.equals("1:5:12000") ? 12_000L : 8_000L,
+                gatewayA,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport reportA = reconcilerA.reconcile(ReconcileReason.TIMEZONE_CHANGED);
+        AlarmDeliveryTestSupport.assertTrue(reportA.completed,
+                "reconcile retries and completes after Phase 3 schedule conflict");
+        for (String identity : gatewayA.identities) {
+            AlarmDeliveryTestSupport.assertFalse(identity.endsWith(":8000"),
+                    "stale 8000ms occurrence must never overwrite newer gateway registration");
+        }
+        AlarmDeliveryTestSupport.assertEquals(
+                "1:5:12000", gatewayA.identities.get(gatewayA.identities.size() - 1),
+                "newer registration remains active on gateway");
+
+        // Case B: Stale CANCEL_ONLY plan in batch reconcile (expired alarm disabled in Phase 2)
+        // must not cancel a newer same-ID enabled alarm registered before Phase 3.
+        SynchronizedAlarmScheduleStore backingB = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        backingB.save(alarm(2L, 0, 500L, "2:1:500"));
+        FakeGateway gatewayB = new FakeGateway();
+        AtomicBoolean racedB = new AtomicBoolean(false);
+        HookedStore storeB = new HookedStore(backingB);
+        storeB.afterConditionalBatchSuccess = () -> {
+            if (racedB.compareAndSet(false, true)) {
+                StoredAlarm recreated = alarm(2L, 1, 20_000L, "2:9:20000");
+                backingB.save(recreated);
+                gatewayB.schedule(recreated, true);
+            }
+        };
+        AlarmScheduleReconciler reconcilerB = new AlarmScheduleReconciler(
+                storeB,
+                (a, now, zone) -> 20_000L,
+                gatewayB,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport reportB = reconcilerB.reconcile(ReconcileReason.APP_LAUNCH);
+        AlarmDeliveryTestSupport.assertTrue(reportB.completed,
+                "reconcile retries and completes after Phase 3 cancel conflict");
+        AlarmDeliveryTestSupport.assertTrue(gatewayB.cancelledIds.isEmpty(),
+                "stale CANCEL_ONLY plan must never cancel newer same-ID registration");
+        AlarmDeliveryTestSupport.assertEquals(
+                "2:9:20000", gatewayB.identities.get(gatewayB.identities.size() - 1),
+                "newer same-ID registration is preserved");
+
+        // Case C: Stale cancel in single-item reconcileAlarm (target initially disabled/missing)
+        // must not cancel a concurrently re-enabled alarm registered before gateway.cancel().
+        SynchronizedAlarmScheduleStore backingC = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        backingC.save(alarm(3L, 1, 5_000L, "3:1:5000").withEnabled(false));
+        FakeGateway gatewayC = new FakeGateway();
+        AtomicBoolean racedC = new AtomicBoolean(false);
+        HookedStore storeC = new HookedStore(backingC);
+        storeC.afterLoadAll = () -> {
+            if (racedC.compareAndSet(false, true)) {
+                StoredAlarm reenabled = alarm(3L, 1, 30_000L, "3:2:30000");
+                backingC.save(reenabled);
+                gatewayC.schedule(reenabled, true);
+            }
+        };
+        AlarmScheduleReconciler reconcilerC = new AlarmScheduleReconciler(
+                storeC,
+                (a, now, zone) -> 30_000L,
+                gatewayC,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport reportC = reconcilerC.reconcileAlarm(3L);
+        AlarmDeliveryTestSupport.assertTrue(reportC.completed,
+                "reconcileAlarm retries and completes after cancel conflict");
+        AlarmDeliveryTestSupport.assertTrue(gatewayC.cancelledIds.isEmpty(),
+                "reconcileAlarm must not cancel concurrently re-enabled alarm");
+        AlarmDeliveryTestSupport.assertEquals(
+                "3:2:30000", gatewayC.identities.get(gatewayC.identities.size() - 1),
+                "re-enabled alarm registration is preserved");
+    }
+
+    private static void exhaustedConflictRetriesReturnIncompleteWithoutStaleGatewayCalls() {
+        // Persistent concurrent writer mutates the store before every conditional batch commit.
+        SynchronizedAlarmScheduleStore backing = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        backing.save(alarm(1L, 1, 5_000L, "1:1:5000"));
+        AtomicInteger version = new AtomicInteger(2);
+        HookedStore store = new HookedStore(backing);
+        store.beforeConditionalBatch = () -> {
+            int nextGen = version.getAndIncrement();
+            backing.save(alarm(1L, 1, 5_000L + nextGen, "1:" + nextGen + ":" + (5_000L + nextGen)));
+        };
+        FakeGateway gateway = new FakeGateway();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store,
+                (a, now, zone) -> 99_000L,
+                gateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport batchReport = reconciler.reconcile(ReconcileReason.TIMEZONE_CHANGED);
+        AlarmDeliveryTestSupport.assertFalse(batchReport.completed,
+                "batch reconcile returns completed=false when bounded conflict retries are exhausted");
+        AlarmDeliveryTestSupport.assertEquals(
+                AlarmScheduleReconciler.MAX_CONFLICT_RETRIES + 1L,
+                store.conditionalBatchAttempts,
+                "batch reconcile stops after bounded retry limit");
+        AlarmDeliveryTestSupport.assertTrue(gateway.scheduledIds.isEmpty(),
+                "no stale gateway schedules execute when conflict retries are exhausted");
+        AlarmDeliveryTestSupport.assertTrue(gateway.cancelledIds.isEmpty(),
+                "no stale gateway cancels execute when conflict retries are exhausted");
+
+        backing.save(alarm(1L, 1, 0L, ""));
+        store.beforeConditionalBatch = () -> {
+            int nextGen = version.getAndIncrement();
+            backing.save(new StoredAlarm(
+                    1L, 8, nextGen % 60, true, 1, 127, "Edited " + nextGen, false,
+                    null, "Default", true, Collections.emptySet(),
+                    0L, nextGen, "", "", MissedState.NONE, ""));
+        };
+        store.conditionalBatchAttempts = 0;
+        ReconcileReport singleReport = reconciler.reconcileAlarm(1L);
+        AlarmDeliveryTestSupport.assertFalse(singleReport.completed,
+                "reconcileAlarm returns completed=false when bounded conflict retries are exhausted");
+        AlarmDeliveryTestSupport.assertEquals(
+                AlarmScheduleReconciler.MAX_CONFLICT_RETRIES + 1L,
+                store.conditionalBatchAttempts,
+                "reconcileAlarm stops after bounded retry limit");
+        AlarmDeliveryTestSupport.assertTrue(gateway.scheduledIds.isEmpty(),
+                "reconcileAlarm executes no stale gateway calls on exhausted retries");
+    }
+
+    private static void perAlarmGatewayLocksPreserveOrderWithoutBlockingOtherAlarms() {
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        store.save(alarm(1L, 1, 10_000L, "1:1:10000"));
+        store.save(alarm(2L, 1, 20_000L, "2:1:20000"));
+
+        CountDownLatch alarm1InGateway = new CountDownLatch(1);
+        CountDownLatch releaseAlarm1 = new CountDownLatch(1);
+        List<String> alarm1ScheduleOrder = Collections.synchronizedList(new ArrayList<>());
+        AlarmRegistrationGateway blockingGateway = new AlarmRegistrationGateway() {
+            @Override
+            public Registration schedule(StoredAlarm alarm) {
+                return schedule(alarm, true);
+            }
+
+            @Override
+            public Registration schedule(StoredAlarm alarm, boolean exactAvailable) {
+                if (alarm.id == 1L && "1:1:10000".equals(alarm.occurrenceId)) {
+                    alarm1InGateway.countDown();
+                    try {
+                        releaseAlarm1.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                if (alarm.id == 1L) {
+                    alarm1ScheduleOrder.add(alarm.occurrenceId);
+                }
+                return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs,
+                        RegistrationMode.EXACT_ALARM_CLOCK, (int) alarm.id,
+                        AlarmDeliveryPolicy.ACTION_ALARM_TRIGGER,
+                        "alarm://trigger/" + alarm.id, "");
+            }
+
+            @Override
+            public void cancel(long alarmId) {}
+
+            @Override
+            public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+
+            @Override
+            public void cancelAdvanceNotification(long alarmId) {}
+        };
+
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store,
+                (a, now, zone) -> a.nextTriggerAtMs,
+                blockingGateway,
+                () -> 1_000L,
+                () -> ZoneId.of("UTC"));
+
+        AtomicReference<Throwable> threadError = new AtomicReference<>();
+        Thread t1 = new Thread(() -> {
+            try {
+                reconciler.reconcileAlarm(1L);
+            } catch (Throwable t) {
+                threadError.set(t);
+            }
+        });
+        t1.start();
+
+        try {
+            AlarmDeliveryTestSupport.assertTrue(
+                    alarm1InGateway.await(5, TimeUnit.SECONDS),
+                    "thread 1 entered gateway.schedule for alarm 1");
+
+            // Different alarm ID (2L) must complete immediately without blocking on alarm 1's lock.
+            ReconcileReport otherAlarmReport = reconciler.reconcileAlarm(2L);
+            AlarmDeliveryTestSupport.assertTrue(otherAlarmReport.completed,
+                    "reconcileAlarm for alarm 2 completes while alarm 1 is inside gateway");
+
+            // Concurrent update + reconcileAlarm for the same alarm 1 serializes behind thread 1
+            // so the newer registration always lands last.
+            store.save(alarm(1L, 1, 99_000L, "1:9:99000"));
+            Thread t3 = new Thread(() -> {
+                try {
+                    reconciler.reconcileAlarm(1L);
+                } catch (Throwable t) {
+                    threadError.set(t);
+                }
+            });
+            t3.start();
+            releaseAlarm1.countDown();
+            t1.join(5_000L);
+            t3.join(5_000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted during concurrency test", e);
+        }
+
+        AlarmDeliveryTestSupport.assertEquals(null, threadError.get(),
+                "concurrent reconciler threads completed without errors");
+        AlarmDeliveryTestSupport.assertEquals(2L, alarm1ScheduleOrder.size(),
+                "both alarm 1 gateway registrations executed in serialized order");
+        AlarmDeliveryTestSupport.assertEquals("1:9:99000", alarm1ScheduleOrder.get(1),
+                "newer alarm 1 registration is guaranteed to be applied last");
+    }
+
+    private static final class InMemoryStorePersistence
+            implements SynchronizedAlarmScheduleStore.Persistence {
+        private List<StoredAlarm> alarms = new ArrayList<>();
+        private List<MissedAlarmOutcome> outcomes = new ArrayList<>();
+
+        @Override
+        public List<StoredAlarm> readAlarms() {
+            return new ArrayList<>(alarms);
+        }
+
+        @Override
+        public void writeAlarms(List<StoredAlarm> value) {
+            alarms = new ArrayList<>(value);
+        }
+
+        @Override
+        public List<MissedAlarmOutcome> readOutcomes() {
+            return new ArrayList<>(outcomes);
+        }
+
+        @Override
+        public void writeOutcomes(List<MissedAlarmOutcome> value) {
+            outcomes = new ArrayList<>(value);
+        }
+    }
+
+    private static final class HookedStore implements AlarmScheduleStore {
+        private final AlarmScheduleStore delegate;
+        private Runnable afterLoadAll;
+        private Runnable beforeConditionalBatch;
+        private Runnable afterConditionalBatchSuccess;
+        private int conditionalBatchAttempts;
+
+        HookedStore(AlarmScheduleStore delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public List<StoredAlarm> loadAll() {
+            List<StoredAlarm> loaded = delegate.loadAll();
+            if (afterLoadAll != null) {
+                afterLoadAll.run();
+            }
+            return loaded;
+        }
+
+        @Override
+        public StoredAlarm findById(long alarmId) {
+            return delegate.findById(alarmId);
+        }
+
+        @Override
+        public void save(StoredAlarm alarm) {
+            delegate.save(alarm);
+        }
+
+        @Override
+        public void delete(long alarmId) {
+            delegate.delete(alarmId);
+        }
+
+        @Override
+        public ClaimResult claimOccurrence(
+                long alarmId, String occurrenceId, long triggerAtMs, String localDate) {
+            return delegate.claimOccurrence(alarmId, occurrenceId, triggerAtMs, localDate);
+        }
+
+        @Override
+        public void applyMissedTransition(
+                MissedAlarmOutcome outcome, StoredAlarm updatedAlarm, boolean deleteAlarm) {
+            delegate.applyMissedTransition(outcome, updatedAlarm, deleteAlarm);
+        }
+
+        @Override
+        public void applyBatch(
+                List<MissedAlarmOutcome> outcomes,
+                List<StoredAlarm> updatedAlarms,
+                List<Long> deletedAlarmIds) {
+            delegate.applyBatch(outcomes, updatedAlarms, deletedAlarmIds);
+        }
+
+        @Override
+        public boolean applyBatchIfUnchanged(
+                List<StoredAlarm> expectedAlarms,
+                List<MissedAlarmOutcome> outcomes,
+                List<StoredAlarm> updatedAlarms,
+                List<Long> deletedAlarmIds) {
+            conditionalBatchAttempts++;
+            if (beforeConditionalBatch != null) {
+                beforeConditionalBatch.run();
+            }
+            boolean committed = delegate.applyBatchIfUnchanged(
+                    expectedAlarms, outcomes, updatedAlarms, deletedAlarmIds);
+            if (committed && afterConditionalBatchSuccess != null) {
+                afterConditionalBatchSuccess.run();
+            }
+            return committed;
+        }
+
+        @Override
+        public List<MissedAlarmOutcome> loadPendingMissedOutcomes() {
+            return delegate.loadPendingMissedOutcomes();
+        }
+
+        @Override
+        public void acknowledgeMissedOutcome(String outcomeId) {
+            delegate.acknowledgeMissedOutcome(outcomeId);
+        }
     }
 
     private static void assertIllegalArgument(Runnable action, String message) {
