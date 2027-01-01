@@ -1,5 +1,3 @@
-load("@rules_cc//cc:defs.bzl", "cc_library")
-
 package(default_visibility = ["//visibility:public"])
 
 # Keep Android application compilation and packaging inside the Bazel graph
@@ -37,15 +35,5 @@ genrule(
     tools = [
         "//scripts:build_apk.sh",
         "//scripts:generate_version.sh",
-    ],
-)
-
-cc_library(
-    name = "app_native",
-    srcs = glob(["src/**/*.cc"], allow_empty = True),
-    hdrs = glob(["src/**/*.h"], allow_empty = True),
-    deps = [
-        "//core:alarm_core",
-        "//data:alarm_data",
     ],
 )
