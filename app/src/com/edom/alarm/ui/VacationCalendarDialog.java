@@ -127,6 +127,7 @@ public class VacationCalendarDialog extends AlarmDialog {
         mCalendar = Calendar.getInstance();
 
         mTvMonthTitle = findViewById(R.id.tv_month_title);
+        applyDialogTitle(R.string.vacation_mode, mTvMonthTitle);
         mTvCalendarSummary = findViewById(R.id.tv_calendar_summary);
         mTvCalendarStatus = findViewById(R.id.tv_calendar_status);
         mGvCalendarDays = findViewById(R.id.gv_calendar_days);
