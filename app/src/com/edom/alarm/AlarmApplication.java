@@ -3,6 +3,8 @@ package com.edom.alarm;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
 import com.edom.alarm.core.scheduler.AlarmCapabilityEvaluator;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
@@ -23,16 +25,23 @@ import com.edom.alarm.core.scheduler.NextOccurrenceCalculator;
 import com.edom.alarm.core.scheduler.RingtoneUriPermissionManager;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 import com.edom.alarm.ui.AppUpdates;
+import com.edom.alarm.ui.BackupTransferCoordinator;
 import com.edom.alarm.ui.HolidaySyncManager;
 import com.edom.alarm.ui.HolidaySyncState;
 import com.edom.alarm.ui.LocalizationManager;
 import java.time.ZoneId;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Process-wide composition root for Direct Boot-aware alarm delivery dependencies. */
 public final class AlarmApplication extends Application {
+    private static final ExecutorService BACKUP_IO_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
     private final AlarmAudioGate audioGate = new AlarmAudioGate();
     private AppUpdates appUpdates;
     private HolidaySyncState holidaySync;
+    private BackupTransferCoordinator backupCoordinator;
     private AlarmScheduleStore alarmStore;
     private NextOccurrenceCalculator nextOccurrenceCalculator;
     private AlarmCapabilityEvaluator capabilityEvaluator;
@@ -134,6 +143,14 @@ public final class AlarmApplication extends Application {
                             () -> reconciler.reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED)));
         }
         return holidaySync;
+    }
+
+    public BackupTransferCoordinator backupCoordinator() {
+        if (backupCoordinator == null) {
+            backupCoordinator = new BackupTransferCoordinator(
+                    BACKUP_IO_EXECUTOR, MAIN_HANDLER::post);
+        }
+        return backupCoordinator;
     }
 
     public AlarmAudioGate audioGate() {

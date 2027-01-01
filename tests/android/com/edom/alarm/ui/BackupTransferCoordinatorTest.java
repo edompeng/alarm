@@ -1,0 +1,566 @@
+package com.edom.alarm.ui;
+
+import com.edom.alarm.core.scheduler.AlarmBackupCodec;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupSettings;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportCommitResult;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.NapPreset;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.RegistrationMode;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
+import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
+import com.edom.alarm.core.scheduler.AlarmScheduleReconciler;
+import com.edom.alarm.core.scheduler.DefaultNextOccurrenceCalculator;
+import com.edom.alarm.core.scheduler.SynchronizedAlarmScheduleStore;
+import java.io.IOException;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+public final class BackupTransferCoordinatorTest {
+    private static final String BACKGROUND_THREAD_NAME = "backup-io-test-worker";
+
+    public static void main(String[] args) {
+        System.exit(AlarmDeliveryTestSupport.runSuite(
+                "BackupTransferCoordinatorTest", BackupTransferCoordinatorTest::run));
+    }
+
+    private static void run() throws Exception {
+        exportImportReadAndApplyExecuteOffMainThreadAndStayUnder16msBudget();
+        concurrentTransferRequestsAreIgnoredWhileInFlightAndObserversNotified();
+        activityFinishingOrDestroyedAllowsDurableCompletionWithoutUiCallback();
+        errorsResetInFlightStateAndDeliverMainThreadCallbacks();
+    }
+
+    private static void exportImportReadAndApplyExecuteOffMainThreadAndStayUnder16msBudget()
+            throws Exception {
+        ExecutorService executor = newNamedSingleThreadExecutor();
+        BlockingQueue<Runnable> mainQueue = new LinkedBlockingQueue<>();
+        Thread mainThread = Thread.currentThread();
+        try {
+            // Warm up the single-thread worker and coordinator dispatch lambdas so one-time
+            // JVM classloading/thread creation does not skew main-thread dispatch timing.
+            executor.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            BackupTransferCoordinator coordinator =
+                    new BackupTransferCoordinator(executor, mainQueue::add);
+            coordinator.startExport(() -> {}, () -> false, ignored -> {});
+            drainOneMainTask(mainQueue);
+
+            List<StoredAlarm> fiftyAlarms = buildFiftyAlarmsSharingThreeCustomUris();
+            BackupDocument sourceDoc = new BackupDocument(
+                    AlarmBackupCodec.SCHEMA_VERSION,
+                    1_750_000_000_000L,
+                    sampleSettings(),
+                    fiftyAlarms);
+
+            // 1. Export runs on background thread and keeps main-thread dispatch < 16 ms.
+            AtomicReference<String> writtenJson = new AtomicReference<>();
+            AtomicReference<Thread> exportThread = new AtomicReference<>();
+            AtomicBoolean exportCallbackSuccess = new AtomicBoolean(false);
+            AtomicReference<Thread> exportCallbackThread = new AtomicReference<>();
+
+            long exportStartNs = System.nanoTime();
+            boolean exportStarted = coordinator.startExport(
+                    () -> {
+                        exportThread.set(Thread.currentThread());
+                        Thread.sleep(40);
+                        writtenJson.set(AlarmBackupCodec.encode(sourceDoc));
+                    },
+                    () -> true,
+                    success -> {
+                        exportCallbackThread.set(Thread.currentThread());
+                        exportCallbackSuccess.set(success);
+                    });
+            long exportDispatchMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - exportStartNs);
+            AlarmDeliveryTestSupport.assertTrue(exportStarted, "export transfer accepted");
+            AlarmDeliveryTestSupport.assertTrue(
+                    exportDispatchMs < 16,
+                    "main-thread export dispatch must stay under 16ms (was " + exportDispatchMs + "ms)");
+
+            drainOneMainTask(mainQueue);
+            AlarmDeliveryTestSupport.assertTrue(exportCallbackSuccess.get(), "export callback succeeded");
+            AlarmDeliveryTestSupport.assertEquals(
+                    BACKGROUND_THREAD_NAME,
+                    exportThread.get().getName(),
+                    "export I/O ran on dedicated background thread");
+            AlarmDeliveryTestSupport.assertTrue(
+                    exportThread.get() != mainThread, "export I/O never ran on main thread");
+            AlarmDeliveryTestSupport.assertTrue(
+                    exportCallbackThread.get() == mainThread, "export callback ran on main thread");
+            AlarmDeliveryTestSupport.assertFalse(coordinator.isInFlight(), "inFlight reset after export");
+
+            // 2. Import read runs on background thread and keeps main-thread dispatch < 16 ms.
+            AtomicReference<Thread> readThread = new AtomicReference<>();
+            AtomicReference<BackupDocument> parsedDoc = new AtomicReference<>();
+            AtomicReference<Thread> readCallbackThread = new AtomicReference<>();
+
+            long readStartNs = System.nanoTime();
+            boolean readStarted = coordinator.startImportRead(
+                    () -> {
+                        readThread.set(Thread.currentThread());
+                        Thread.sleep(40);
+                        return AlarmBackupCodec.decode(writtenJson.get());
+                    },
+                    () -> true,
+                    new BackupTransferCoordinator.ImportReadCallback<BackupDocument>() {
+                        @Override
+                        public void onSuccess(BackupDocument result) {
+                            readCallbackThread.set(Thread.currentThread());
+                            parsedDoc.set(result);
+                        }
+
+                        @Override
+                        public void onError(Exception error) {
+                            throw new AssertionError("unexpected import read failure", error);
+                        }
+                    });
+            long readDispatchMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - readStartNs);
+            AlarmDeliveryTestSupport.assertTrue(readStarted, "import read transfer accepted");
+            AlarmDeliveryTestSupport.assertTrue(
+                    readDispatchMs < 16,
+                    "main-thread import read dispatch must stay under 16ms (was " + readDispatchMs + "ms)");
+
+            drainOneMainTask(mainQueue);
+            AlarmDeliveryTestSupport.assertEquals(
+                    BACKGROUND_THREAD_NAME,
+                    readThread.get().getName(),
+                    "import read ran on dedicated background thread");
+            AlarmDeliveryTestSupport.assertTrue(
+                    readThread.get() != mainThread, "import read never ran on main thread");
+            AlarmDeliveryTestSupport.assertTrue(
+                    readCallbackThread.get() == mainThread, "import read callback ran on main thread");
+            AlarmDeliveryTestSupport.assertEquals(
+                    50, parsedDoc.get().alarms.size(), "decoded all 50 alarms");
+
+            // 3. Import apply + reconcile runs on background thread with URI memoization (<= 3 checks).
+            InMemoryPersistence persistence = new InMemoryPersistence();
+            SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+            AtomicInteger ringtoneQueryCount = new AtomicInteger();
+            AtomicInteger scheduleCalls = new AtomicInteger();
+            AtomicReference<Thread> applyThread = new AtomicReference<>();
+            AtomicReference<Thread> reconcileThread = new AtomicReference<>();
+            AtomicReference<ReconcileReport> reportRef = new AtomicReference<>();
+            AtomicReference<Thread> applyCallbackThread = new AtomicReference<>();
+
+            AlarmRegistrationGateway gateway = new AlarmRegistrationGateway() {
+                @Override
+                public Registration schedule(StoredAlarm alarm) {
+                    reconcileThread.set(Thread.currentThread());
+                    scheduleCalls.incrementAndGet();
+                    return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs,
+                            RegistrationMode.EXACT_ALARM_CLOCK, 1, "act", "uri", "");
+                }
+                @Override public void cancel(long alarmId) {}
+                @Override public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+                @Override public void cancelAdvanceNotification(long alarmId) {}
+            };
+            AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                    store,
+                    new DefaultNextOccurrenceCalculator(date -> true),
+                    gateway,
+                    () -> 1_750_000_000_000L,
+                    () -> ZoneId.of("UTC"),
+                    alarm -> false);
+
+            long applyStartNs = System.nanoTime();
+            boolean applyStarted = coordinator.startImportApply(
+                    () -> {
+                        applyThread.set(Thread.currentThread());
+                        Map<String, Boolean> availability =
+                                AlarmBackupCodec.resolveRingtoneAvailability(
+                                        parsedDoc.get().alarms,
+                                        uri -> {
+                                            if (Thread.currentThread() == mainThread) {
+                                                throw new AssertionError("ringtone IPC ran on main thread");
+                                            }
+                                            ringtoneQueryCount.incrementAndGet();
+                                            return !"content://media/custom/3".equals(uri);
+                                        });
+                        ImportCommitResult commit = store.applyBackupImportAtomically(
+                                parsedDoc.get().alarms,
+                                ImportMode.REPLACE,
+                                Collections.emptyList(),
+                                uri -> Boolean.TRUE.equals(availability.get(uri)),
+                                "Default Alarm Sound");
+                        if (!commit.committed) {
+                            throw new IllegalStateException("expected clean replace commit");
+                        }
+                        return reconciler.reconcile(ReconcileReason.BACKUP_RESTORED);
+                    },
+                    () -> true,
+                    new BackupTransferCoordinator.ImportApplyCallback<ReconcileReport>() {
+                        @Override
+                        public void onSuccess(ReconcileReport result) {
+                            applyCallbackThread.set(Thread.currentThread());
+                            reportRef.set(result);
+                        }
+
+                        @Override
+                        public void onError(RuntimeException error) {
+                            throw new AssertionError("unexpected import apply failure", error);
+                        }
+                    });
+            long applyDispatchMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - applyStartNs);
+            AlarmDeliveryTestSupport.assertTrue(applyStarted, "import apply transfer accepted");
+            AlarmDeliveryTestSupport.assertTrue(
+                    applyDispatchMs < 16,
+                    "main-thread import apply dispatch must stay under 16ms (was " + applyDispatchMs + "ms)");
+
+            drainOneMainTask(mainQueue);
+            AlarmDeliveryTestSupport.assertEquals(
+                    BACKGROUND_THREAD_NAME,
+                    applyThread.get().getName(),
+                    "import apply ran on dedicated background thread");
+            AlarmDeliveryTestSupport.assertEquals(
+                    BACKGROUND_THREAD_NAME,
+                    reconcileThread.get().getName(),
+                    "reconcile ran on dedicated background thread");
+            AlarmDeliveryTestSupport.assertTrue(
+                    applyCallbackThread.get() == mainThread, "import apply callback ran on main thread");
+            AlarmDeliveryTestSupport.assertEquals(
+                    3,
+                    ringtoneQueryCount.get(),
+                    "50 alarms sharing 3 custom URIs must query ContentResolver at most 3 times");
+            AlarmDeliveryTestSupport.assertEquals(50, store.loadAll().size(), "all 50 alarms stored");
+            AlarmDeliveryTestSupport.assertEquals(50, scheduleCalls.get(), "all 50 enabled alarms reconciled");
+            AlarmDeliveryTestSupport.assertTrue(
+                    reportRef.get() != null && reportRef.get().completed,
+                    "reconcile report delivered on main thread");
+            AlarmDeliveryTestSupport.assertFalse(coordinator.isInFlight(), "inFlight reset after apply");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void concurrentTransferRequestsAreIgnoredWhileInFlightAndObserversNotified()
+            throws Exception {
+        ExecutorService executor = newNamedSingleThreadExecutor();
+        BlockingQueue<Runnable> mainQueue = new LinkedBlockingQueue<>();
+        try {
+            BackupTransferCoordinator coordinator =
+                    new BackupTransferCoordinator(executor, mainQueue::add);
+            List<Boolean> observedStates = new ArrayList<>();
+            Runnable observer = () -> observedStates.add(coordinator.isInFlight());
+            coordinator.observe(observer);
+            AlarmDeliveryTestSupport.assertEquals(
+                    Collections.singletonList(false),
+                    observedStates,
+                    "initial observer sees idle state");
+
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            AtomicInteger secondTaskRuns = new AtomicInteger();
+
+            boolean firstStarted = coordinator.startExport(
+                    () -> {
+                        entered.countDown();
+                        if (!release.await(5, TimeUnit.SECONDS)) {
+                            throw new AssertionError("timed out waiting to release export");
+                        }
+                    },
+                    () -> true,
+                    success -> {});
+            AlarmDeliveryTestSupport.assertTrue(firstStarted, "first transfer starts");
+            AlarmDeliveryTestSupport.assertTrue(coordinator.isInFlight(), "coordinator is in flight");
+            AlarmDeliveryTestSupport.assertTrue(
+                    entered.await(5, TimeUnit.SECONDS), "first transfer entered background worker");
+
+            // All overlapping requests must be rejected without running.
+            AlarmDeliveryTestSupport.assertFalse(
+                    coordinator.startExport(secondTaskRuns::incrementAndGet, () -> true, s -> {}),
+                    "overlapping export rejected");
+            AlarmDeliveryTestSupport.assertFalse(
+                    coordinator.startImportRead(
+                            () -> {
+                                secondTaskRuns.incrementAndGet();
+                                return "ignored";
+                            },
+                            () -> true,
+                            new BackupTransferCoordinator.ImportReadCallback<String>() {
+                                @Override public void onSuccess(String result) {}
+                                @Override public void onError(Exception error) {}
+                            }),
+                    "overlapping import read rejected");
+            AlarmDeliveryTestSupport.assertFalse(
+                    coordinator.startImportApply(
+                            () -> {
+                                secondTaskRuns.incrementAndGet();
+                                return "ignored";
+                            },
+                            () -> true,
+                            new BackupTransferCoordinator.ImportApplyCallback<String>() {
+                                @Override public void onSuccess(String result) {}
+                                @Override public void onError(RuntimeException error) {}
+                            }),
+                    "overlapping import apply rejected");
+
+            release.countDown();
+            drainOneMainTask(mainQueue);
+            AlarmDeliveryTestSupport.assertEquals(
+                    0, secondTaskRuns.get(), "rejected transfers must never execute");
+            AlarmDeliveryTestSupport.assertFalse(
+                    coordinator.isInFlight(), "coordinator returns to idle after completion");
+            AlarmDeliveryTestSupport.assertEquals(
+                    Arrays.asList(false, true, false),
+                    observedStates,
+                    "observer notified on false -> true -> false transitions");
+
+            coordinator.remove(observer);
+
+            // Subsequent transfer after completion must be accepted.
+            AtomicBoolean followUpRan = new AtomicBoolean(false);
+            AlarmDeliveryTestSupport.assertTrue(
+                    coordinator.startExport(() -> followUpRan.set(true), () -> true, s -> {}),
+                    "follow-up transfer accepted once idle");
+            drainOneMainTask(mainQueue);
+            AlarmDeliveryTestSupport.assertTrue(followUpRan.get(), "follow-up transfer executed");
+            AlarmDeliveryTestSupport.assertEquals(
+                    3, observedStates.size(), "removed observer receives no further notifications");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void activityFinishingOrDestroyedAllowsDurableCompletionWithoutUiCallback()
+            throws Exception {
+        ExecutorService executor = newNamedSingleThreadExecutor();
+        BlockingQueue<Runnable> mainQueue = new LinkedBlockingQueue<>();
+        try {
+            BackupTransferCoordinator coordinator =
+                    new BackupTransferCoordinator(executor, mainQueue::add);
+            AtomicBoolean uiActive = new AtomicBoolean(true);
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            AtomicBoolean durableWriteCompleted = new AtomicBoolean(false);
+            AtomicInteger uiCallbackCalls = new AtomicInteger();
+
+            boolean started = coordinator.startImportApply(
+                    () -> {
+                        entered.countDown();
+                        try {
+                            if (!release.await(5, TimeUnit.SECONDS)) {
+                                throw new AssertionError("timed out");
+                            }
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new RuntimeException(interrupted);
+                        }
+                        durableWriteCompleted.set(true);
+                        return "committed";
+                    },
+                    uiActive::get,
+                    new BackupTransferCoordinator.ImportApplyCallback<String>() {
+                        @Override
+                        public void onSuccess(String result) {
+                            uiCallbackCalls.incrementAndGet();
+                        }
+
+                        @Override
+                        public void onError(RuntimeException error) {
+                            uiCallbackCalls.incrementAndGet();
+                        }
+                    });
+            AlarmDeliveryTestSupport.assertTrue(started, "transfer started");
+            AlarmDeliveryTestSupport.assertTrue(entered.await(5, TimeUnit.SECONDS), "entered worker");
+
+            // Activity finishes/destroys while background commit is still running.
+            uiActive.set(false);
+            release.countDown();
+            drainOneMainTask(mainQueue);
+
+            AlarmDeliveryTestSupport.assertTrue(
+                    durableWriteCompleted.get(),
+                    "background durable write completes even after activity finishes");
+            AlarmDeliveryTestSupport.assertEquals(
+                    0,
+                    uiCallbackCalls.get(),
+                    "UI callback skipped when activity is finishing or destroyed");
+            AlarmDeliveryTestSupport.assertFalse(
+                    coordinator.isInFlight(),
+                    "inFlight is cleanly cleared even when UI callback is skipped");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void errorsResetInFlightStateAndDeliverMainThreadCallbacks() throws Exception {
+        ExecutorService executor = newNamedSingleThreadExecutor();
+        BlockingQueue<Runnable> mainQueue = new LinkedBlockingQueue<>();
+        try {
+            BackupTransferCoordinator coordinator =
+                    new BackupTransferCoordinator(executor, mainQueue::add);
+
+            // 1. Export IOException
+            AtomicReference<Boolean> exportOutcome = new AtomicReference<>();
+            coordinator.startExport(
+                    () -> {
+                        throw new IOException("storage provider disconnected");
+                    },
+                    () -> true,
+                    exportOutcome::set);
+            drainOneMainTask(mainQueue);
+            AlarmDeliveryTestSupport.assertEquals(
+                    Boolean.FALSE, exportOutcome.get(), "export error reports failure");
+            AlarmDeliveryTestSupport.assertFalse(coordinator.isInFlight(), "idle after export error");
+
+            // 2. Import read BackupFormatException
+            AtomicReference<Exception> readError = new AtomicReference<>();
+            coordinator.startImportRead(
+                    () -> {
+                        throw new BackupFormatException(
+                                BackupFormatException.Reason.PAYLOAD_TOO_LARGE, "too large");
+                    },
+                    () -> true,
+                    new BackupTransferCoordinator.ImportReadCallback<Object>() {
+                        @Override
+                        public void onSuccess(Object result) {
+                            throw new AssertionError("expected read error");
+                        }
+
+                        @Override
+                        public void onError(Exception error) {
+                            readError.set(error);
+                        }
+                    });
+            drainOneMainTask(mainQueue);
+            AlarmDeliveryTestSupport.assertTrue(
+                    readError.get() instanceof BackupFormatException
+                            && ((BackupFormatException) readError.get()).reason
+                                    == BackupFormatException.Reason.PAYLOAD_TOO_LARGE,
+                    "BackupFormatException propagated to main thread");
+            AlarmDeliveryTestSupport.assertFalse(coordinator.isInFlight(), "idle after read error");
+
+            // 3. Import apply RuntimeException
+            AtomicReference<RuntimeException> applyError = new AtomicReference<>();
+            coordinator.startImportApply(
+                    () -> {
+                        throw new IllegalStateException("commit failed");
+                    },
+                    () -> true,
+                    new BackupTransferCoordinator.ImportApplyCallback<Object>() {
+                        @Override
+                        public void onSuccess(Object result) {
+                            throw new AssertionError("expected apply error");
+                        }
+
+                        @Override
+                        public void onError(RuntimeException error) {
+                            applyError.set(error);
+                        }
+                    });
+            drainOneMainTask(mainQueue);
+            AlarmDeliveryTestSupport.assertTrue(
+                    applyError.get() instanceof IllegalStateException,
+                    "RuntimeException propagated to main thread");
+            AlarmDeliveryTestSupport.assertFalse(coordinator.isInFlight(), "idle after apply error");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static ExecutorService newNamedSingleThreadExecutor() {
+        return Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, BACKGROUND_THREAD_NAME);
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+
+    private static void drainOneMainTask(BlockingQueue<Runnable> mainQueue) throws Exception {
+        Runnable task = mainQueue.poll(5, TimeUnit.SECONDS);
+        AlarmDeliveryTestSupport.assertTrue(task != null, "expected completion posted to main thread");
+        task.run();
+    }
+
+    private static BackupSettings sampleSettings() {
+        List<NapPreset> presets = Arrays.asList(
+                new NapPreset(15, AlarmBackupCodec.UNIT_MINUTES),
+                new NapPreset(30, AlarmBackupCodec.UNIT_MINUTES),
+                new NapPreset(45, AlarmBackupCodec.UNIT_MINUTES),
+                new NapPreset(60, AlarmBackupCodec.UNIT_MINUTES));
+        return new BackupSettings(
+                AlarmBackupCodec.LANG_EN,
+                true,
+                30,
+                10,
+                3,
+                true,
+                true,
+                "https://example.com/holidays.json",
+                presets);
+    }
+
+    private static List<StoredAlarm> buildFiftyAlarmsSharingThreeCustomUris() {
+        String[] customUris = {
+                "content://media/custom/1",
+                "content://media/custom/2",
+                "content://media/custom/3"
+        };
+        List<StoredAlarm> alarms = new ArrayList<>(50);
+        for (int i = 0; i < 50; i++) {
+            String uri;
+            String title;
+            if (i == 0) {
+                uri = null;
+                title = "Default Alarm Sound";
+            } else if (i == 1) {
+                uri = AlarmBackupCodec.SILENT_RINGTONE_URI;
+                title = "Silent";
+            } else {
+                int toneIdx = (i - 2) % customUris.length;
+                uri = customUris[toneIdx];
+                title = "Custom Tone " + (toneIdx + 1);
+            }
+            alarms.add(new StoredAlarm(
+                    1000L + i,
+                    (6 + (i / 4)) % 24,
+                    (i * 7) % 60,
+                    true,
+                    1,
+                    0x7F,
+                    "Alarm " + i,
+                    false,
+                    uri,
+                    title,
+                    true,
+                    Collections.emptySet(),
+                    0L,
+                    0L,
+                    "",
+                    "",
+                    MissedState.NONE,
+                    ""));
+        }
+        return alarms;
+    }
+
+    private static final class InMemoryPersistence
+            implements SynchronizedAlarmScheduleStore.Persistence {
+        private List<StoredAlarm> alarms = new ArrayList<>();
+        private List<MissedAlarmOutcome> outcomes = new ArrayList<>();
+
+        @Override public List<StoredAlarm> readAlarms() { return new ArrayList<>(alarms); }
+        @Override public void writeAlarms(List<StoredAlarm> next) { alarms = new ArrayList<>(next); }
+        @Override public List<MissedAlarmOutcome> readOutcomes() { return new ArrayList<>(outcomes); }
+        @Override public void writeOutcomes(List<MissedAlarmOutcome> next) { outcomes = new ArrayList<>(next); }
+    }
+}
