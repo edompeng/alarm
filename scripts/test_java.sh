@@ -83,6 +83,7 @@ POLICY_SOURCES=(
   "app/src/com/edom/alarm/ui/HolidaySyncCoordinator.java"
   "app/src/com/edom/alarm/ui/HolidaySyncState.java"
   "app/src/com/edom/alarm/ui/RingingSwipeGuard.java"
+  "app/src/com/edom/alarm/ui/RingtonePreviewAudioController.java"
   "app/src/com/edom/alarm/ui/SyncError.java"
   "app/src/com/edom/alarm/ui/UpdateCancellation.java"
   "app/src/com/edom/alarm/ui/UpdateRelease.java"
