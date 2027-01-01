@@ -66,6 +66,8 @@ public class AlarmEditDialog extends AlarmDialog {
     private static final String STATE_VIBRATE_ENABLED = "state_vibrate_enabled";
     private static final String STATE_TARGET_DATE = "target_date";
     private static final String STATE_ANCHOR_DATE = "anchor_date";
+    private static final String STATE_SKIPPED_DATES = "draft_skipped_dates";
+    private static final String STATE_VACATION_DIALOG = "vacation_dialog_state";
     private static final int[] CRESCENDO_OPTIONS_SECONDS = CrescendoPolicy.ALARM_PRESETS_SECONDS;
     private static final VibrationPattern[] VIBRATION_PATTERNS = {
         VibrationPattern.HEARTBEAT,
@@ -89,6 +91,10 @@ public class AlarmEditDialog extends AlarmDialog {
     private EditText mEtIntervalDays;
     private TextView mTvAnchorDate;
     private Button mBtnPickAnchorDate;
+    private LinearLayout mLayoutSkippedDates;
+    private TextView mTvSkippedSummary;
+    private Button mBtnClearSkips;
+    private Button mBtnManageSkips;
     private TextView mPreview;
     private boolean mApplyingPreset;
     private final Runnable mRefreshPreview = this::updatePreview;
@@ -114,10 +120,12 @@ public class AlarmEditDialog extends AlarmDialog {
     private String mSelectedRingtoneTitle;
     private String mSelectedTargetDate = "";
     private String mSelectedAnchorDate = "";
+    private final List<String> mDraftSkippedDates = new ArrayList<>();
     private int mValidationErrorRes = R.string.choose_repeat_days;
     private boolean mPendingLocalRingtoneGrant;
     private AlarmConfirmDialog mDeleteConfirmDialog;
     private DatePickerDialog mDatePickerDialog;
+    private VacationCalendarDialog mVacationDialog;
 
     public AlarmEditDialog(Context context, AlarmListAdapter.AlarmItemModel existingItem,
                            OnAlarmSavedListener listener) {
@@ -152,6 +160,10 @@ public class AlarmEditDialog extends AlarmDialog {
         mTvCrescendoSummary = findViewById(R.id.tv_crescendo_summary);
         mSpCrescendo = findViewById(R.id.sp_crescendo_duration);
         mSwVibrate = findViewById(R.id.sw_alarm_vibrate);
+        mLayoutSkippedDates = findViewById(R.id.layout_edit_skipped_dates);
+        mTvSkippedSummary = findViewById(R.id.tv_edit_skipped_summary);
+        mBtnClearSkips = findViewById(R.id.btn_edit_clear_skips);
+        mBtnManageSkips = findViewById(R.id.btn_edit_manage_skips);
         mSpSnoozeMinutes = findViewById(R.id.sp_alarm_snooze_minutes);
         mSpSnoozeLimit = findViewById(R.id.sp_alarm_snooze_limit);
         mLayoutVibrationOptions = findViewById(R.id.layout_vibration_options);
@@ -229,6 +241,10 @@ public class AlarmEditDialog extends AlarmDialog {
             mSelectedTargetDate = mExistingItem.targetDate == null ? "" : mExistingItem.targetDate;
             mSelectedAnchorDate = (mExistingItem.anchorDate != null && !mExistingItem.anchorDate.isEmpty())
                     ? mExistingItem.anchorDate : todayIso;
+            mDraftSkippedDates.clear();
+            if (mExistingItem.skippedDates != null) {
+                mDraftSkippedDates.addAll(mExistingItem.skippedDates);
+            }
             int initialInterval = mExistingItem.intervalDays >= AlarmDeliveryModels.MIN_INTERVAL_DAYS
                     && mExistingItem.intervalDays <= AlarmDeliveryModels.MAX_INTERVAL_DAYS
                     ? mExistingItem.intervalDays : 3;
@@ -269,6 +285,7 @@ public class AlarmEditDialog extends AlarmDialog {
             mTpTime.setMinute(0);
             mSelectedTargetDate = "";
             mSelectedAnchorDate = todayIso;
+            mDraftSkippedDates.clear();
             mEtIntervalDays.setText("3");
             mRgRepeat.check(R.id.rb_repeat_once);
 
@@ -285,6 +302,14 @@ public class AlarmEditDialog extends AlarmDialog {
 
         updateRepeatSectionVisibility(mRgRepeat.getCheckedRadioButtonId());
         updateDateLabels();
+        updateSkippedDatesUi();
+
+        mBtnManageSkips.setOnClickListener(v -> openSkippedDatesCalendar(null));
+        mBtnClearSkips.setOnClickListener(v -> {
+            mDraftSkippedDates.clear();
+            updateSkippedDatesUi();
+            updatePreview();
+        });
 
         mBtnPickOnceDate.setOnClickListener(v -> showDatePicker(mSelectedTargetDate, true, picked -> {
             mSelectedTargetDate = picked;
@@ -399,6 +424,71 @@ public class AlarmEditDialog extends AlarmDialog {
         mLayoutOnceDate.setVisibility(checkedId == R.id.rb_repeat_once ? View.VISIBLE : View.GONE);
         mLayoutCustomDays.setVisibility(checkedId == R.id.rb_repeat_custom ? View.VISIBLE : View.GONE);
         mLayoutCustomInterval.setVisibility(checkedId == R.id.rb_repeat_interval ? View.VISIBLE : View.GONE);
+        boolean showSkippedDates = checkedId != R.id.rb_repeat_once;
+        if (mLayoutSkippedDates != null) {
+            mLayoutSkippedDates.setVisibility(showSkippedDates ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void updateSkippedDatesUi() {
+        if (mTvSkippedSummary == null || mBtnClearSkips == null) {
+            return;
+        }
+        Context context = getContext();
+        int count = mDraftSkippedDates.size();
+        mTvSkippedSummary.setText(AlarmSkipUiPolicy.formatSkipCount(
+                count,
+                LocalizationManager.getTargetLocale(context),
+                context.getString(R.string.edit_skips_none),
+                context.getString(R.string.edit_skips_one),
+                context.getString(R.string.edit_skips_many)));
+        mBtnClearSkips.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void openSkippedDatesCalendar(Bundle savedCalendarState) {
+        dismissVacationDialog();
+        AlarmListAdapter.AlarmItemModel draft = readDraft();
+        if (draft == null) {
+            int errorRes = mValidationErrorRes != 0
+                    ? mValidationErrorRes : R.string.choose_repeat_days;
+            android.widget.Toast.makeText(getContext(), errorRes,
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!AlarmSkipUiPolicy.supportsSkipControls(draft.repeatMode, draft.isQuickNap)) {
+            return;
+        }
+        VacationCalendarDialog dialog = new VacationCalendarDialog(
+                getContext(),
+                draft,
+                (alarmId, skippedDates, hasFutureRing) -> {
+                    mDraftSkippedDates.clear();
+                    if (skippedDates != null) {
+                        mDraftSkippedDates.addAll(skippedDates);
+                    }
+                    updateSkippedDatesUi();
+                    updatePreview();
+                });
+        mVacationDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (mVacationDialog == d) {
+                mVacationDialog = null;
+            }
+        });
+        dialog.show();
+        if (savedCalendarState != null) {
+            dialog.onRestoreInstanceState(savedCalendarState);
+        }
+    }
+
+    private void dismissVacationDialog() {
+        if (mVacationDialog != null) {
+            VacationCalendarDialog dialog = mVacationDialog;
+            mVacationDialog = null;
+            if (dialog.isShowing()) {
+                dialog.dismiss();
+            }
+        }
     }
 
     private void updateDateLabels() {
@@ -460,6 +550,10 @@ public class AlarmEditDialog extends AlarmDialog {
         state.putString(RingtonePickerActivity.EXTRA_SELECTED_TITLE, mSelectedRingtoneTitle);
         state.putString(STATE_TARGET_DATE, mSelectedTargetDate);
         state.putString(STATE_ANCHOR_DATE, mSelectedAnchorDate);
+        state.putStringArrayList(STATE_SKIPPED_DATES, new ArrayList<>(mDraftSkippedDates));
+        if (mVacationDialog != null && mVacationDialog.isShowing()) {
+            state.putBundle(STATE_VACATION_DIALOG, mVacationDialog.onSaveInstanceState());
+        }
         state.putBoolean(RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT,
                 mPendingLocalRingtoneGrant);
         state.putInt(STATE_TARGET_VOLUME_PERCENT, mSbVolume.getProgress());
@@ -513,11 +607,21 @@ public class AlarmEditDialog extends AlarmDialog {
                         HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY));
         mSelectedTargetDate = state.getString(STATE_TARGET_DATE, "");
         mSelectedAnchorDate = state.getString(STATE_ANCHOR_DATE, LocalDate.now().toString());
+        ArrayList<String> restoredSkips = state.getStringArrayList(STATE_SKIPPED_DATES);
+        if (restoredSkips != null) {
+            mDraftSkippedDates.clear();
+            mDraftSkippedDates.addAll(restoredSkips);
+        }
         updateRepeatSectionVisibility(mRgRepeat.getCheckedRadioButtonId());
         updateDateLabels();
+        updateSkippedDatesUi();
         restoreSpinnerSelection(mSpSnoozeMinutes, state, STATE_SNOOZE_MINUTES_POS);
         restoreSpinnerSelection(mSpSnoozeLimit, state, STATE_SNOOZE_LIMIT_POS);
         updatePreview();
+        Bundle vacationState = state.getBundle(STATE_VACATION_DIALOG);
+        if (vacationState != null) {
+            openSkippedDatesCalendar(vacationState);
+        }
         if (mExistingItem != null && state.getBoolean(STATE_DELETE_CONFIRM_OPEN, false)) {
             showDeleteConfirmation();
         }
@@ -560,6 +664,7 @@ public class AlarmEditDialog extends AlarmDialog {
     @Override
     public void dismiss() {
         dismissDatePicker();
+        dismissVacationDialog();
         dismissDeleteConfirmation();
         super.dismiss();
     }
@@ -573,6 +678,7 @@ public class AlarmEditDialog extends AlarmDialog {
     @Override
     protected void onStop() {
         dismissDatePicker();
+        dismissVacationDialog();
         dismissDeleteConfirmation();
         mPreview.removeCallbacks(mRefreshPreview);
         super.onStop();
@@ -681,7 +787,8 @@ public class AlarmEditDialog extends AlarmDialog {
                 mSbVolume.getProgress(),
                 selectedVibrationPattern(),
                 mSbVibrationIntensity.getProgress(),
-                mExistingItem != null ? mExistingItem.skippedDates : new java.util.ArrayList<>(),
+                repeatMode == AlarmDeliveryModels.REPEAT_ONCE
+                        ? new ArrayList<>() : new ArrayList<>(mDraftSkippedDates),
                 targetDate,
                 intervalDays,
                 anchorDate,
