@@ -2,6 +2,7 @@ package com.edom.alarm.core.scheduler;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Log;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
@@ -25,6 +26,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
     public static final String ALARMS_KEY = "alarms_list";
     public static final String MISSED_OUTCOMES_KEY = AutoBackupRestorePolicy.KEY_MISSED_OUTCOMES;
 
+    private static final String TAG = "SmartAlarm:ScheduleStore";
     private static final String EMPTY_JSON_ARRAY = "[]";
     private static final Object PREFERENCES_LOCK = new Object();
     private static final String[] NON_DURABLE_ALARM_KEYS = {
@@ -163,15 +165,20 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         }
     }
 
-    /** Clears the pending Auto Backup restore reconciliation flag once scheduling succeeds. */
-    public void clearPendingRestoreReconcile() {
+    /**
+     * Attempts to clear the pending Auto Backup restore reconciliation flag once scheduling
+     * succeeds. Returns {@code false} without throwing if the SharedPreferences commit fails so
+     * callers can log and retry on a subsequent lifecycle pass.
+     */
+    public boolean clearPendingRestoreReconcile() {
         synchronized (PREFERENCES_LOCK) {
-            if (!preferences.edit()
+            boolean cleared = preferences.edit()
                     .remove(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE)
-                    .commit()) {
-                throw new IllegalStateException(
-                        "Unable to clear pending restore reconciliation flag");
+                    .commit();
+            if (!cleared) {
+                Log.e(TAG, "Unable to clear pending restore reconciliation flag");
             }
+            return cleared;
         }
     }
 
@@ -179,8 +186,8 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         return new SharedPreferencesAlarmScheduleStore(context).hasPendingRestoreReconcile();
     }
 
-    public static void clearPendingRestoreReconcile(Context context) {
-        new SharedPreferencesAlarmScheduleStore(context).clearPendingRestoreReconcile();
+    public static boolean clearPendingRestoreReconcile(Context context) {
+        return new SharedPreferencesAlarmScheduleStore(context).clearPendingRestoreReconcile();
     }
 
     /**

@@ -55,8 +55,8 @@ public final class AlarmBackupAgent extends BackupAgent {
                         }
 
                         @Override
-                        public void clearPendingRestoreReconcile() {
-                            store.clearPendingRestoreReconcile();
+                        public boolean clearPendingRestoreReconcile() {
+                            return store.clearPendingRestoreReconcile();
                         }
                     };
 
@@ -81,7 +81,9 @@ public final class AlarmBackupAgent extends BackupAgent {
                         alarm -> ExpiredAlarmPolicy.shouldDeleteExpired(context));
             }
             AutoBackupRestorePolicy.finishRestore(
-                    restoreGateway, () -> reconciler.reconcile(ReconcileReason.BACKUP_RESTORED));
+                    restoreGateway,
+                    () -> reconciler.reconcile(ReconcileReason.BACKUP_RESTORED),
+                    message -> Log.e(TAG, message));
         } catch (RuntimeException failure) {
             Log.w(TAG, "Failed to reconcile alarms after Auto Backup restore", failure);
         }

@@ -29,7 +29,10 @@ public final class AutoBackupRestorePolicyTest {
         sanitizesRestoredAlarmsDropsQuickNapsAndPreservesDurableFields();
         finishRestoreRemovesRuntimeKeysPreservesPrefsAndClearsPendingOnSuccess();
         finishRestoreKeepsPendingFlagWhenBackgroundReconcileFailsOrThrows();
+        finishRestoreRecoversWhenClearCommitReturnsFalseAndRetriesOnLaunch();
         firstAppLaunchReconcilesPendingRestoreWithoutMissedOutcomes();
+        lifecycleReconcileRecoversWhenClearCommitReturnsFalseAndRetriesOnNextPass();
+        lifecycleReconcileRecoversWhenClearThrowsAndRetriesOnNextPass();
     }
 
     private static StoredAlarm dirtyAlarm(
@@ -222,6 +225,190 @@ public final class AutoBackupRestorePolicyTest {
                 "pending_restore_reconcile remains true when background scheduling throws");
     }
 
+    private static void finishRestoreRecoversWhenClearCommitReturnsFalseAndRetriesOnLaunch() {
+        FakeRestoredPrefs prefs = new FakeRestoredPrefs();
+        prefs.failNextClearCommitCount = 1;
+        prefs.alarms.add(dirtyAlarm(
+                201L, 7, 45, true, 1, 0x1F, "Commute", false,
+                null, "Default Alarm Sound", true, Collections.emptySet()));
+
+        List<String> errors = new ArrayList<>();
+        ReconcileReport restoreReport = AutoBackupRestorePolicy.finishRestore(
+                prefs,
+                () -> new ReconcileReport(
+                        ReconcileReason.BACKUP_RESTORED,
+                        true,
+                        Collections.emptyList(),
+                        Collections.emptyList(),
+                        1_750_000_000_000L),
+                errors::add);
+
+        AlarmDeliveryTestSupport.assertTrue(restoreReport.completed, "restore reconcile completed");
+        AlarmDeliveryTestSupport.assertEquals(1, errors.size(), "clear commit failure logged");
+        AlarmDeliveryTestSupport.assertEquals(
+                Boolean.TRUE,
+                prefs.entries.get(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE),
+                "pending flag remains set when restore clear commit returns false");
+
+        List<ReconcileReason> seenReasons = new ArrayList<>();
+        ReconcileReport launchReport = AutoBackupRestorePolicy.reconcileForLifecycle(
+                ReconcileReason.APP_LAUNCH,
+                () -> Boolean.TRUE.equals(
+                        prefs.entries.get(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE)),
+                reason -> {
+                    seenReasons.add(reason);
+                    return new ReconcileReport(
+                            reason,
+                            true,
+                            Collections.emptyList(),
+                            Collections.emptyList(),
+                            1_750_000_005_000L);
+                },
+                prefs::clearPendingRestoreReconcile,
+                errors::add);
+
+        AlarmDeliveryTestSupport.assertTrue(launchReport.completed, "launch retry completed");
+        AlarmDeliveryTestSupport.assertEquals(
+                Collections.singletonList(ReconcileReason.BACKUP_RESTORED),
+                seenReasons,
+                "launch retries with BACKUP_RESTORED reason");
+        AlarmDeliveryTestSupport.assertEquals(1, errors.size(), "no new error logged on retry success");
+        AlarmDeliveryTestSupport.assertFalse(
+                prefs.entries.containsKey(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE),
+                "pending flag cleared on launch retry");
+    }
+
+    private static void lifecycleReconcileRecoversWhenClearCommitReturnsFalseAndRetriesOnNextPass() {
+        FakeRestoredPrefs prefs = new FakeRestoredPrefs();
+        prefs.entries.put(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE, Boolean.TRUE);
+        prefs.failNextClearCommitCount = 1;
+
+        List<ReconcileReason> seenReasons = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+
+        ReconcileReport launchReport = AutoBackupRestorePolicy.reconcileForLifecycle(
+                ReconcileReason.APP_LAUNCH,
+                () -> Boolean.TRUE.equals(
+                        prefs.entries.get(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE)),
+                reason -> {
+                    seenReasons.add(reason);
+                    return new ReconcileReport(
+                            reason,
+                            true,
+                            Collections.emptyList(),
+                            Collections.emptyList(),
+                            1_750_000_010_000L);
+                },
+                prefs::clearPendingRestoreReconcile,
+                errors::add);
+
+        AlarmDeliveryTestSupport.assertTrue(launchReport.completed, "launch returns reconcile report");
+        AlarmDeliveryTestSupport.assertEquals(1, errors.size(), "commit=false logged on launch");
+        AlarmDeliveryTestSupport.assertEquals(
+                Boolean.TRUE,
+                prefs.entries.get(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE),
+                "pending flag stays set after commit=false so resume retries");
+
+        ReconcileReport resumeReport = AutoBackupRestorePolicy.reconcileForLifecycle(
+                ReconcileReason.APP_RESUME,
+                () -> Boolean.TRUE.equals(
+                        prefs.entries.get(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE)),
+                reason -> {
+                    seenReasons.add(reason);
+                    return new ReconcileReport(
+                            reason,
+                            true,
+                            Collections.emptyList(),
+                            Collections.emptyList(),
+                            1_750_000_020_000L);
+                },
+                prefs::clearPendingRestoreReconcile,
+                errors::add);
+
+        AlarmDeliveryTestSupport.assertTrue(resumeReport.completed, "resume retry completes");
+        AlarmDeliveryTestSupport.assertFalse(
+                prefs.entries.containsKey(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE),
+                "pending flag cleared on resume retry");
+        AlarmDeliveryTestSupport.assertEquals(1, errors.size(), "no error logged when retry succeeds");
+
+        AutoBackupRestorePolicy.reconcileForLifecycle(
+                ReconcileReason.APP_RESUME,
+                () -> Boolean.TRUE.equals(
+                        prefs.entries.get(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE)),
+                reason -> {
+                    seenReasons.add(reason);
+                    return new ReconcileReport(
+                            reason,
+                            true,
+                            Collections.emptyList(),
+                            Collections.emptyList(),
+                            1_750_000_030_000L);
+                },
+                prefs::clearPendingRestoreReconcile,
+                errors::add);
+
+        AlarmDeliveryTestSupport.assertEquals(
+                Arrays.asList(
+                        ReconcileReason.BACKUP_RESTORED,
+                        ReconcileReason.BACKUP_RESTORED,
+                        ReconcileReason.APP_RESUME),
+                seenReasons,
+                "retries BACKUP_RESTORED until clear succeeds then returns to APP_RESUME");
+    }
+
+    private static void lifecycleReconcileRecoversWhenClearThrowsAndRetriesOnNextPass() {
+        FakeRestoredPrefs prefs = new FakeRestoredPrefs();
+        prefs.entries.put(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE, Boolean.TRUE);
+        boolean[] throwOnClear = {true};
+        List<String> errors = new ArrayList<>();
+
+        ReconcileReport firstReport = AutoBackupRestorePolicy.reconcileForLifecycle(
+                ReconcileReason.APP_LAUNCH,
+                () -> Boolean.TRUE.equals(
+                        prefs.entries.get(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE)),
+                reason -> new ReconcileReport(
+                        reason,
+                        true,
+                        Collections.emptyList(),
+                        Collections.emptyList(),
+                        1_750_000_040_000L),
+                () -> {
+                    if (throwOnClear[0]) {
+                        throwOnClear[0] = false;
+                        throw new IllegalStateException("disk full");
+                    }
+                    return prefs.clearPendingRestoreReconcile();
+                },
+                errors::add);
+
+        AlarmDeliveryTestSupport.assertTrue(firstReport.completed, "does not crash on throw");
+        AlarmDeliveryTestSupport.assertEquals(1, errors.size(), "clear exception logged");
+        AlarmDeliveryTestSupport.assertTrue(
+                errors.get(0).contains("disk full"), "exception detail included in log");
+        AlarmDeliveryTestSupport.assertEquals(
+                Boolean.TRUE,
+                prefs.entries.get(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE),
+                "pending flag remains set after exception");
+
+        ReconcileReport retryReport = AutoBackupRestorePolicy.reconcileForLifecycle(
+                ReconcileReason.APP_RESUME,
+                () -> Boolean.TRUE.equals(
+                        prefs.entries.get(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE)),
+                reason -> new ReconcileReport(
+                        reason,
+                        true,
+                        Collections.emptyList(),
+                        Collections.emptyList(),
+                        1_750_000_050_000L),
+                prefs::clearPendingRestoreReconcile,
+                errors::add);
+
+        AlarmDeliveryTestSupport.assertTrue(retryReport.completed, "retry completes after exception");
+        AlarmDeliveryTestSupport.assertFalse(
+                prefs.entries.containsKey(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE),
+                "pending flag cleared on subsequent retry");
+    }
+
     private static void firstAppLaunchReconcilesPendingRestoreWithoutMissedOutcomes() {
         FakeRestoredPrefs prefs = new FakeRestoredPrefs();
         prefs.entries.put(AutoBackupRestorePolicy.KEY_MISSED_OUTCOMES, "[{\"outcome_id\":\"stale\"}]");
@@ -337,6 +524,7 @@ public final class AutoBackupRestorePolicyTest {
     private static final class FakeRestoredPrefs implements AutoBackupRestorePolicy.RestoreGateway {
         final Map<String, Object> entries = new LinkedHashMap<>();
         final List<StoredAlarm> alarms = new ArrayList<>();
+        int failNextClearCommitCount = 0;
 
         @Override
         public void sanitizeRestoredState() {
@@ -349,8 +537,13 @@ public final class AutoBackupRestorePolicyTest {
         }
 
         @Override
-        public void clearPendingRestoreReconcile() {
+        public boolean clearPendingRestoreReconcile() {
+            if (failNextClearCommitCount > 0) {
+                failNextClearCommitCount--;
+                return false;
+            }
             entries.remove(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE);
+            return true;
         }
     }
 }

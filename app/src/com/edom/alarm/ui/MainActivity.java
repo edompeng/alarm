@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ListView;
@@ -45,6 +46,7 @@ import java.util.List;
  */
 public class MainActivity extends Activity {
 
+    private static final String TAG = "SmartAlarm:MainActivity";
     private static final int REQUEST_CODE_EXPORT_BACKUP = 2002;
     private static final int REQUEST_CODE_IMPORT_BACKUP = 2003;
     private ListView mAlarmListView;
@@ -924,14 +926,12 @@ public class MainActivity extends Activity {
     }
 
     private ReconcileReport reconcileForLifecycle(ReconcileReason defaultReason) {
-        boolean pendingRestore = SharedPreferencesAlarmScheduleStore.hasPendingRestoreReconcile(this);
-        ReconcileReason reason = AutoBackupRestorePolicy.reconcileReasonForLifecycle(
-                pendingRestore, defaultReason);
-        ReconcileReport report = mApplication.reconciler().reconcile(reason);
-        if (pendingRestore && AutoBackupRestorePolicy.shouldClearPendingRestoreReconcile(report)) {
-            SharedPreferencesAlarmScheduleStore.clearPendingRestoreReconcile(this);
-        }
-        return report;
+        return AutoBackupRestorePolicy.reconcileForLifecycle(
+                defaultReason,
+                () -> SharedPreferencesAlarmScheduleStore.hasPendingRestoreReconcile(this),
+                reason -> mApplication.reconciler().reconcile(reason),
+                () -> SharedPreferencesAlarmScheduleStore.clearPendingRestoreReconcile(this),
+                message -> Log.e(TAG, message));
     }
 
     private ReconcileReport reconcileAlarmAndPresent(long alarmId) {
