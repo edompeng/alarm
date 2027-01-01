@@ -9,6 +9,7 @@
         android:id="@+id/tv_confirm_title"
         style="@style/SectionHeading"
         android:layout_width="match_parent"
+        android:accessibilityHeading="true"
         android:layout_marginBottom="10dp" />
 
     <ScrollView

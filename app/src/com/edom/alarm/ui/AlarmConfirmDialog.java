@@ -59,6 +59,7 @@ public final class AlarmConfirmDialog extends AlarmDialog {
             tvTitle.setVisibility(View.GONE);
         } else {
             tvTitle.setText(mTitle);
+            applyDialogTitle(mTitle, tvTitle);
         }
 
         if (TextUtils.isEmpty(mMessage)) {
