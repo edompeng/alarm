@@ -530,24 +530,27 @@ class AndroidResourceTest(unittest.TestCase):
         cal_root = ET.parse(RES / "layout" / "dialog_vacation_calendar.xml").getroot()
         top_children = list(cal_root)
         top_ids = [el.attrib.get(f"{ANDROID_NS}id") for el in top_children]
-        self.assertIn("@+id/layout_calendar_legend", top_ids)
+        expected_legend_texts = {
+            "@string/calendar_ring",
+            "@string/calendar_skip",
+            "@string/calendar_off",
+        }
+        legend_indices = [
+            idx
+            for idx, child in enumerate(top_children)
+            if {
+                el.attrib.get(f"{ANDROID_NS}text")
+                for el in child.iter("TextView")
+            } == expected_legend_texts
+        ]
+        self.assertEqual(len(legend_indices), 1, "Expected a single three-state legend container")
         self.assertIn("@+id/layout_calendar_header", top_ids)
         self.assertLess(
-            top_ids.index("@+id/layout_calendar_legend"),
+            legend_indices[0],
             top_ids.index("@+id/layout_calendar_header"),
             "Three-state legend must appear above layout_calendar_header",
         )
         self.assertIn("@+id/tv_calendar_summary", top_ids)
-
-        legend_elem = top_children[top_ids.index("@+id/layout_calendar_legend")]
-        legend_texts = {
-            el.attrib.get(f"{ANDROID_NS}text")
-            for el in legend_elem.iter("TextView")
-        }
-        self.assertEqual(
-            legend_texts,
-            {"@string/calendar_ring", "@string/calendar_skip", "@string/calendar_off"},
-        )
 
         # 3. AlarmEditDialog layout places inline skipped-dates section above tv_schedule_preview.
         edit_root = ET.parse(RES / "layout" / "dialog_alarm_edit.xml").getroot()
@@ -576,3 +579,66 @@ class AndroidResourceTest(unittest.TestCase):
         self.assertEqual(card_views["@+id/btn_alarm_skip_next"].attrib.get("style"), "@style/AlarmButton")
         self.assertEqual(card_views["@+id/tv_alarm_vacation"].attrib.get(f"{ANDROID_NS}minHeight"), "48dp")
 
+    def test_no_unused_strings_or_layout_ids(self):
+        repo_root = APP.parent
+        declared_strings = set()
+        for folder in ("values", "values-zh-rCN"):
+            for node in ET.parse(RES / folder / "strings.xml").findall("string"):
+                declared_strings.add(node.attrib["name"])
+
+        declared_layout_ids = {}
+        for layout_path in sorted((RES / "layout").glob("*.xml")):
+            for elem in ET.parse(layout_path).getroot().iter():
+                view_id = elem.attrib.get(f"{ANDROID_NS}id", "")
+                if view_id.startswith("@+id/"):
+                    declared_layout_ids.setdefault(
+                        view_id.removeprefix("@+id/"), []
+                    ).append(layout_path.name)
+
+        referenced_strings = set()
+        referenced_ids = set()
+
+        java_roots = (APP / "src", repo_root / "core" / "src")
+        for root_dir in java_roots:
+            for java_file in root_dir.rglob("*.java"):
+                text = java_file.read_text(encoding="utf-8")
+                referenced_strings.update(re.findall(r"\bR\.string\.([A-Za-z0-9_]+)\b", text))
+                referenced_ids.update(re.findall(r"\bR\.id\.([A-Za-z0-9_]+)\b", text))
+
+        xml_files = list(RES.rglob("*.xml")) + [APP / "AndroidManifest.xml"]
+        for xml_file in xml_files:
+            for elem in ET.parse(xml_file).getroot().iter():
+                for attr_name, attr_val in elem.attrib.items():
+                    referenced_strings.update(re.findall(r"@string/([A-Za-z0-9_]+)\b", attr_val))
+                    if attr_name != f"{ANDROID_NS}id":
+                        referenced_ids.update(re.findall(r"@\+?id/([A-Za-z0-9_]+)\b", attr_val))
+                if elem.text:
+                    referenced_strings.update(re.findall(r"@string/([A-Za-z0-9_]+)\b", elem.text))
+                    referenced_ids.update(re.findall(r"@id/([A-Za-z0-9_]+)\b", elem.text))
+
+        # Layout IDs used as UI hierarchy selectors by the emulator verification harness.
+        for script_path in (
+            repo_root / "scripts" / "verification_ui.py",
+            repo_root / "scripts" / "verify_emulator.sh",
+        ):
+            if script_path.is_file():
+                script_text = script_path.read_text(encoding="utf-8")
+                referenced_ids.update(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", script_text))
+
+        unused_strings = sorted(declared_strings - referenced_strings)
+        unused_layout_ids = {
+            view_id: files
+            for view_id, files in sorted(declared_layout_ids.items())
+            if view_id not in referenced_ids
+        }
+
+        self.assertEqual(
+            unused_strings,
+            [],
+            f"Unreferenced string keys found: {unused_strings}",
+        )
+        self.assertEqual(
+            unused_layout_ids,
+            {},
+            f"Unreferenced layout @+id/ declarations found: {unused_layout_ids}",
+        )

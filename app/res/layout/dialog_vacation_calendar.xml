@@ -51,7 +51,6 @@
 
     <!-- Three-State Color Legend -->
     <LinearLayout
-        android:id="@+id/layout_calendar_legend"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
@@ -73,7 +72,6 @@
                 android:background="@drawable/bg_calendar_legend_ring" />
 
             <TextView
-                android:id="@+id/tv_legend_ring"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/calendar_ring"
@@ -93,7 +91,6 @@
             android:textColor="@color/danger" />
 
         <TextView
-            android:id="@+id/tv_legend_off"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"

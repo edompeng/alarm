@@ -6,6 +6,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.ListView;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.edom.alarm.R;
@@ -166,6 +167,7 @@ public class AlarmListAdapter extends BaseAdapter {
     }
 
     private final Context mContext;
+    private final String[] mWeekdayNames;
     private final List<AlarmItemModel> mItems = new ArrayList<>();
     private OnAlarmToggleListener mToggleListener;
     private OnAlarmClickListener mClickListener;
@@ -174,6 +176,15 @@ public class AlarmListAdapter extends BaseAdapter {
 
     public AlarmListAdapter(Context context) {
         mContext = context;
+        mWeekdayNames = new String[] {
+            context.getString(R.string.sun),
+            context.getString(R.string.mon),
+            context.getString(R.string.tue),
+            context.getString(R.string.wed),
+            context.getString(R.string.thu),
+            context.getString(R.string.fri),
+            context.getString(R.string.sat)
+        };
     }
 
     public void setItems(List<AlarmItemModel> items) {
@@ -343,16 +354,7 @@ public class AlarmListAdapter extends BaseAdapter {
 
         holder.layoutActions.setVisibility(canSkipNext || showVacation ? View.VISIBLE : View.GONE);
 
-        if (item.isEnabled && item.nextTriggerAtMs > nowMs) {
-            holder.tvCountdown.setVisibility(View.VISIBLE);
-            holder.tvCountdown.setText(mContext.getString(
-                    R.string.next_ring_summary,
-                    RingCountdownFormatter.date(mContext, nowMs, item.nextTriggerAtMs),
-                    mContext.getString(R.string.ring_in_short,
-                            RingCountdownFormatter.format(mContext, item.nextTriggerAtMs - nowMs))));
-        } else {
-            holder.tvCountdown.setVisibility(View.GONE);
-        }
+        bindCountdown(holder, item, nowMs);
 
         // Avoid triggering listener during view recycling
         holder.swEnabled.setOnCheckedChangeListener(null);
@@ -381,6 +383,47 @@ public class AlarmListAdapter extends BaseAdapter {
         return convertView;
     }
 
+    /**
+     * Refreshes only the countdown text on currently visible alarm rows without
+     * triggering a full {@link #notifyDataSetChanged()} rebind.
+     */
+    public void updateVisibleCountdowns(ListView listView, long nowMs) {
+        if (listView == null) {
+            return;
+        }
+        int firstVisible = listView.getFirstVisiblePosition();
+        int headerCount = listView.getHeaderViewsCount();
+        int childCount = listView.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            int adapterPosition = firstVisible + i - headerCount;
+            if (adapterPosition < 0 || adapterPosition >= mItems.size()) {
+                continue;
+            }
+            View child = listView.getChildAt(i);
+            if (child == null) {
+                continue;
+            }
+            Object tag = child.getTag();
+            if (!(tag instanceof ViewHolder)) {
+                continue;
+            }
+            bindCountdown((ViewHolder) tag, mItems.get(adapterPosition), nowMs);
+        }
+    }
+
+    private void bindCountdown(ViewHolder holder, AlarmItemModel item, long nowMs) {
+        if (item.isEnabled && item.nextTriggerAtMs > nowMs) {
+            holder.tvCountdown.setVisibility(View.VISIBLE);
+            holder.tvCountdown.setText(mContext.getString(
+                    R.string.next_ring_summary,
+                    RingCountdownFormatter.date(mContext, nowMs, item.nextTriggerAtMs),
+                    mContext.getString(R.string.ring_in_short,
+                            RingCountdownFormatter.format(mContext, item.nextTriggerAtMs - nowMs))));
+        } else {
+            holder.tvCountdown.setVisibility(View.GONE);
+        }
+    }
+
     private String formatIsoDate(String isoDate) {
         try {
             LocalDate parsed = LocalDate.parse(isoDate);
@@ -396,23 +439,8 @@ public class AlarmListAdapter extends BaseAdapter {
         if (bitmask == 0x7F) return mContext.getString(R.string.repeat_every_day);
         if (bitmask == 0x3E) return mContext.getString(R.string.repeat_mon_to_fri);
         if (bitmask == 0x41) return mContext.getString(R.string.repeat_weekends);
-        StringBuilder sb = new StringBuilder();
-        String[] days = {
-            mContext.getString(R.string.sun),
-            mContext.getString(R.string.mon),
-            mContext.getString(R.string.tue),
-            mContext.getString(R.string.wed),
-            mContext.getString(R.string.thu),
-            mContext.getString(R.string.fri),
-            mContext.getString(R.string.sat)
-        };
-        for (int i = 0; i < 7; i++) {
-            if ((bitmask & (1 << i)) != 0) {
-                if (sb.length() > 0) sb.append(", ");
-                sb.append(days[i]);
-            }
-        }
-        return sb.length() > 0 ? sb.toString() : mContext.getString(R.string.repeat_once);
+        String custom = AlarmDisplayFormatter.formatCustomDaysBitmask(bitmask, mWeekdayNames);
+        return custom != null ? custom : mContext.getString(R.string.repeat_once);
     }
 
     private static class ViewHolder {

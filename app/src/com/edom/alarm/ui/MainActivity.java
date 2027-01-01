@@ -99,13 +99,23 @@ public class MainActivity extends Activity {
     private final Runnable mCountdownRefresh = new Runnable() {
         @Override
         public void run() {
-            if (mAdapter != null) {
-                refreshNextAlarm();
-                mAdapter.notifyDataSetChanged();
+            if (mAdapter != null && hasEnabledAlarm()) {
+                long nowMs = System.currentTimeMillis();
+                refreshNextAlarm(nowMs);
+                mAdapter.updateVisibleCountdowns(mAlarmListView, nowMs);
             }
             mCountdownHandler.postDelayed(this, COUNTDOWN_REFRESH_INTERVAL_MS);
         }
     };
+
+    private boolean hasEnabledAlarm() {
+        for (AlarmListAdapter.AlarmItemModel alarm : mAlarms) {
+            if (alarm.isEnabled) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private Button mActiveAlarm;
     private final Runnable mRingChanged = this::refreshActiveAlarm;
@@ -1009,7 +1019,10 @@ public class MainActivity extends Activity {
     }
 
     private void refreshNextAlarm() {
-        long now = System.currentTimeMillis();
+        refreshNextAlarm(System.currentTimeMillis());
+    }
+
+    private void refreshNextAlarm(long now) {
         long first = 0L;
         for (AlarmListAdapter.AlarmItemModel alarm : mAlarms) {
             if (alarm.isEnabled && alarm.nextTriggerAtMs > now
