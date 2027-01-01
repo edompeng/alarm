@@ -207,7 +207,8 @@ public class AlarmEditDialog extends AlarmDialog {
             applyDialogTitle(title, tvTitle);
             mTpTime.setHour(mExistingItem.hour);
             mTpTime.setMinute(mExistingItem.minute);
-            mEtLabel.setText(mExistingItem.label);
+            mEtLabel.setText(AlarmUiFormatter.isDefaultAlarmLabel(mExistingItem.label)
+                    ? "" : mExistingItem.label);
             mSelectedTargetDate = mExistingItem.targetDate == null ? "" : mExistingItem.targetDate;
             mSelectedAnchorDate = (mExistingItem.anchorDate != null && !mExistingItem.anchorDate.isEmpty())
                     ? mExistingItem.anchorDate : todayIso;
@@ -594,9 +595,6 @@ public class AlarmEditDialog extends AlarmDialog {
         int hour = mTpTime.getHour();
         int minute = mTpTime.getMinute();
         String label = mEtLabel.getText().toString().trim();
-        if (label.isEmpty()) {
-            label = getContext().getString(R.string.default_alarm_label);
-        }
 
         long id = mExistingItem != null ? mExistingItem.id : System.currentTimeMillis();
         // Editing must not re-enable an alarm the user deliberately switched off.
