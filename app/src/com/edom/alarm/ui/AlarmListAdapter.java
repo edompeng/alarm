@@ -5,15 +5,21 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.Button;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 
 public class AlarmListAdapter extends BaseAdapter {
 
@@ -22,7 +28,8 @@ public class AlarmListAdapter extends BaseAdapter {
         public int hour;
         public int minute;
         public boolean isEnabled;
-        public int repeatMode; // 0=Once, 1=Custom, 2=Statutory Workdays
+        /** 0=Once, 1=Custom Weekdays, 2=Statutory Workdays, 3=Statutory Rest Days, 4=Custom Interval. */
+        public int repeatMode;
         public int daysBitmask;
         public String label;
         public boolean isQuickNap;
@@ -30,19 +37,35 @@ public class AlarmListAdapter extends BaseAdapter {
         public String ringtoneTitle;
         public boolean vibrateEnabled;
         public List<String> skippedDates;
+        /** Optional ISO-8601 date (YYYY-MM-DD) for repeatMode 0; empty when unset. */
+        public String targetDate;
+        /** Optional interval in days (2..365) for repeatMode 4; 0 when unset. */
+        public int intervalDays;
+        /** Optional ISO-8601 anchor date (YYYY-MM-DD) for repeatMode 4; empty when unset. */
+        public String anchorDate;
         /** Durable next trigger; 0 when the alarm has no scheduled occurrence. */
         public long nextTriggerAtMs;
         StoredAlarm original;
 
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
                               int repeatMode, int daysBitmask, String label) {
-            this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, false, null, "Default Alarm Sound", true, new ArrayList<>());
+            this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, false, null,
+                    "Default Alarm Sound", true, new ArrayList<>(), "", 0, "");
         }
 
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
                               int repeatMode, int daysBitmask, String label,
                               boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
                               boolean vibrateEnabled, List<String> skippedDates) {
+            this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
+                    ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates, "", 0, "");
+        }
+
+        public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
+                              int repeatMode, int daysBitmask, String label,
+                              boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
+                              boolean vibrateEnabled, List<String> skippedDates,
+                              String targetDate, int intervalDays, String anchorDate) {
             this.id = id;
             this.hour = hour;
             this.minute = minute;
@@ -55,11 +78,16 @@ public class AlarmListAdapter extends BaseAdapter {
             this.ringtoneTitle = ringtoneTitle != null ? ringtoneTitle : "Default Alarm Sound";
             this.vibrateEnabled = vibrateEnabled;
             this.skippedDates = skippedDates != null ? new ArrayList<>(skippedDates) : new ArrayList<>();
+            this.targetDate = targetDate == null ? "" : targetDate.trim();
+            this.intervalDays = intervalDays;
+            this.anchorDate = anchorDate == null ? "" : anchorDate.trim();
         }
 
         /** Both the editor preview and save path must preserve the same occurrence. */
         StoredAlarm toStoredAlarm() {
             StoredAlarm existing = original;
+            String safeTarget = targetDate == null ? "" : targetDate.trim();
+            String safeAnchor = anchorDate == null ? "" : anchorDate.trim();
             boolean scheduleChanged = existing == null
                     || existing.hour != hour
                     || existing.minute != minute
@@ -67,6 +95,9 @@ public class AlarmListAdapter extends BaseAdapter {
                     || existing.repeatMode != repeatMode
                     || existing.daysBitmask != daysBitmask
                     || existing.quickNap != isQuickNap
+                    || !existing.targetDate.equals(safeTarget)
+                    || existing.intervalDays != intervalDays
+                    || !existing.anchorDate.equals(safeAnchor)
                     || !existing.skippedDates.equals(new LinkedHashSet<>(skippedDates));
             return new StoredAlarm(
                     id,
@@ -86,7 +117,10 @@ public class AlarmListAdapter extends BaseAdapter {
                     scheduleChanged ? "" : existing.occurrenceId,
                     scheduleChanged ? "" : existing.lastClaimedOccurrenceId,
                     existing == null ? MissedState.NONE : existing.missedState,
-                    existing == null ? "" : existing.sourceJson)
+                    existing == null ? "" : existing.sourceJson,
+                    safeTarget,
+                    intervalDays,
+                    safeAnchor)
                     .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount);
         }
     }
@@ -104,11 +138,16 @@ public class AlarmListAdapter extends BaseAdapter {
         void onVacationBadgeClick(AlarmItemModel item);
     }
 
+    public interface OnSkipNextClickListener {
+        void onSkipNext(AlarmItemModel item);
+    }
+
     private final Context mContext;
     private final List<AlarmItemModel> mItems = new ArrayList<>();
     private OnAlarmToggleListener mToggleListener;
     private OnAlarmClickListener mClickListener;
     private OnVacationBadgeClickListener mVacationBadgeClickListener;
+    private OnSkipNextClickListener mSkipNextClickListener;
 
     public AlarmListAdapter(Context context) {
         mContext = context;
@@ -132,6 +171,10 @@ public class AlarmListAdapter extends BaseAdapter {
 
     public void setOnVacationBadgeClickListener(OnVacationBadgeClickListener listener) {
         mVacationBadgeClickListener = listener;
+    }
+
+    public void setOnSkipNextClickListener(OnSkipNextClickListener listener) {
+        mSkipNextClickListener = listener;
     }
 
     @Override
@@ -159,6 +202,8 @@ public class AlarmListAdapter extends BaseAdapter {
             holder.tvTime = convertView.findViewById(R.id.tv_alarm_time);
             holder.tvLabel = convertView.findViewById(R.id.tv_alarm_label);
             holder.tvRepeat = convertView.findViewById(R.id.tv_alarm_repeat);
+            holder.layoutActions = convertView.findViewById(R.id.layout_alarm_actions);
+            holder.btnSkipNext = convertView.findViewById(R.id.btn_alarm_skip_next);
             holder.tvVacation = convertView.findViewById(R.id.tv_alarm_vacation);
             holder.options = convertView.findViewById(R.id.btn_alarm_options);
             holder.tvCountdown = convertView.findViewById(R.id.tv_alarm_countdown);
@@ -205,19 +250,52 @@ public class AlarmListAdapter extends BaseAdapter {
             holder.tvRepeat.setText(mContext.getString(R.string.snoozed_until, time));
         } else if (item.isQuickNap) {
             holder.tvRepeat.setVisibility(View.GONE);
-        } else if (item.repeatMode == 2) {
+        } else if (item.repeatMode == AlarmDeliveryModels.REPEAT_STATUTORY_WORKDAYS) {
             holder.tvRepeat.setText(mContext.getString(R.string.statutory_workdays));
-        } else if (item.repeatMode == 0) {
-            holder.tvRepeat.setText(mContext.getString(R.string.repeat_once));
+        } else if (item.repeatMode == AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS) {
+            holder.tvRepeat.setText(mContext.getString(R.string.statutory_rest_days));
+        } else if (item.repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL) {
+            int interval = Math.max(AlarmDeliveryModels.MIN_INTERVAL_DAYS, item.intervalDays);
+            holder.tvRepeat.setText(mContext.getString(R.string.repeat_every_n_days, interval));
+        } else if (item.repeatMode == AlarmDeliveryModels.REPEAT_ONCE) {
+            if (item.targetDate != null && !item.targetDate.isEmpty()) {
+                holder.tvRepeat.setText(mContext.getString(
+                        R.string.repeat_once_on_date, formatIsoDate(item.targetDate)));
+            } else {
+                holder.tvRepeat.setText(mContext.getString(R.string.repeat_once));
+            }
         } else {
             holder.tvRepeat.setText(formatDaysBitmask(item.daysBitmask));
         }
 
-        // Render Vacation and Nap Badges
-        if (item.skippedDates != null && !item.skippedDates.isEmpty()) {
+        long nowMs = System.currentTimeMillis();
+        boolean canSkipNext = item.isEnabled && !elapsedNap && item.nextTriggerAtMs > nowMs;
+        boolean hasSkippedDates = item.skippedDates != null && !item.skippedDates.isEmpty();
+
+        if (canSkipNext) {
+            holder.btnSkipNext.setVisibility(View.VISIBLE);
+            holder.btnSkipNext.setContentDescription(
+                    mContext.getString(R.string.skip_next_for, time, label));
+            holder.btnSkipNext.setOnClickListener(v -> {
+                if (mSkipNextClickListener != null) {
+                    mSkipNextClickListener.onSkipNext(item);
+                }
+            });
+        } else {
+            holder.btnSkipNext.setVisibility(View.GONE);
+            holder.btnSkipNext.setOnClickListener(null);
+        }
+
+        // Render Vacation Badge
+        if (hasSkippedDates) {
             holder.tvVacation.setVisibility(View.VISIBLE);
             holder.tvVacation.setText(mContext.getString(R.string.vacation_badge_format, item.skippedDates.size()));
             holder.tvVacation.setClickable(true);
+            ViewGroup.MarginLayoutParams lp =
+                    (ViewGroup.MarginLayoutParams) holder.tvVacation.getLayoutParams();
+            lp.setMarginStart(canSkipNext
+                    ? Math.round(10 * mContext.getResources().getDisplayMetrics().density) : 0);
+            holder.tvVacation.setLayoutParams(lp);
             holder.tvVacation.setOnClickListener(v -> {
                 if (mVacationBadgeClickListener != null) {
                     mVacationBadgeClickListener.onVacationBadgeClick(item);
@@ -232,7 +310,8 @@ public class AlarmListAdapter extends BaseAdapter {
             AccessibilityHelper.clearAccessibilityDelegate(holder.tvVacation);
         }
 
-        long nowMs = System.currentTimeMillis();
+        holder.layoutActions.setVisibility(canSkipNext || hasSkippedDates ? View.VISIBLE : View.GONE);
+
         if (item.isEnabled && item.nextTriggerAtMs > nowMs) {
             holder.tvCountdown.setVisibility(View.VISIBLE);
             holder.tvCountdown.setText(mContext.getString(
@@ -271,6 +350,17 @@ public class AlarmListAdapter extends BaseAdapter {
         return convertView;
     }
 
+    private String formatIsoDate(String isoDate) {
+        try {
+            LocalDate parsed = LocalDate.parse(isoDate);
+            Locale locale = LocalizationManager.getTargetLocale(mContext);
+            String pattern = "zh".equals(locale.getLanguage()) ? "yyyy年M月d日" : "MMM d, yyyy";
+            return parsed.format(DateTimeFormatter.ofPattern(pattern, locale));
+        } catch (DateTimeParseException ignored) {
+            return isoDate;
+        }
+    }
+
     private String formatDaysBitmask(int bitmask) {
         if (bitmask == 0x7F) return mContext.getString(R.string.repeat_every_day);
         if (bitmask == 0x3E) return mContext.getString(R.string.repeat_mon_to_fri);
@@ -299,6 +389,8 @@ public class AlarmListAdapter extends BaseAdapter {
         TextView tvTime;
         TextView tvLabel;
         TextView tvRepeat;
+        View layoutActions;
+        Button btnSkipNext;
         TextView tvVacation;
         View options;
         TextView tvCountdown;

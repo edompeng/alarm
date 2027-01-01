@@ -28,8 +28,11 @@ public final class AlarmBackupCodecTest {
 
     private static void run() throws Exception {
         roundTripExportAndImport();
+        roundTripTargetDateAndIntervalAlarmsAndVerifyRestoredNextTrigger();
+        legacyBackupWithoutRecurrenceFieldsRemainsCompatible();
         stripsTransientDeliveryFieldsOnExportAndImport();
         mergeAndReplaceModesWithRingtoneFallback();
+        mergePreservesAndDeduplicatesTargetDateAndIntervalFields();
         rejectsMalformedAndUnsupportedInputs();
         restoredSanitizedAlarmsReconcileWithoutMissedOutcomes();
     }
@@ -238,6 +241,296 @@ public final class AlarmBackupCodecTest {
                 "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"skippedDates\": [\"2026-02-30\"]}]}",
                 BackupFormatException.Reason.INVALID_SCHEMA,
                 "invalid skipped date");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"repeatMode\": 0, \"targetDate\": \"2026-02-30\"}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "invalid targetDate calendar date");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"repeatMode\": 0, \"targetDate\": \"not-a-date\"}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "malformed targetDate");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"repeatMode\": 4, \"intervalDays\": 1, \"anchorDate\": \"2026-06-01\"}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "intervalDays below minimum");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"repeatMode\": 4, \"intervalDays\": 366, \"anchorDate\": \"2026-06-01\"}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "intervalDays above maximum");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"repeatMode\": 4, \"anchorDate\": \"2026-06-01\"}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "missing intervalDays for custom interval alarm");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"repeatMode\": 4, \"intervalDays\": 3}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "missing anchorDate for custom interval alarm");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"repeatMode\": 4, \"intervalDays\": 3, \"anchorDate\": \"2026-02-30\"}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "invalid anchorDate calendar date");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"repeatMode\": 5}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "repeatMode out of range");
+    }
+
+    private static void roundTripTargetDateAndIntervalAlarmsAndVerifyRestoredNextTrigger()
+            throws Exception {
+        StoredAlarm targetDateAlarm = new StoredAlarm(
+                401L,
+                9,
+                30,
+                true,
+                AlarmDeliveryModels.REPEAT_ONCE,
+                0,
+                "Flight",
+                false,
+                "content://media/internal/audio/media/42",
+                "Argon",
+                true,
+                Collections.emptySet(),
+                1_700_000_000_000L,
+                3L,
+                "401:3:1700000000000",
+                "401:3:1700000000000",
+                MissedState.MISSED_ONCE,
+                "{\"stale\":true}",
+                "2026-08-15",
+                0,
+                "").withSnoozeCount(1);
+
+        StoredAlarm intervalAlarm = new StoredAlarm(
+                402L,
+                7,
+                45,
+                true,
+                AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL,
+                0,
+                "Medication",
+                false,
+                "content://media/internal/audio/media/42",
+                "Argon",
+                true,
+                Collections.emptySet(),
+                1_700_000_000_000L,
+                5L,
+                "402:5:1700000000000",
+                "402:5:1700000000000",
+                MissedState.MISSED_RECURRING,
+                "{\"stale\":true}",
+                "",
+                3,
+                "2026-06-01").withSnoozeCount(2);
+
+        StoredAlarm restDaysAlarm = new StoredAlarm(
+                403L,
+                10,
+                0,
+                true,
+                AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS,
+                0,
+                "Sleep In",
+                false,
+                null,
+                "Default Alarm Sound",
+                true,
+                Collections.emptySet(),
+                0L,
+                0L,
+                "",
+                "",
+                MissedState.NONE,
+                "",
+                "",
+                0,
+                "");
+
+        BackupDocument original = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                1_750_000_000_000L,
+                sampleSettings(),
+                Arrays.asList(targetDateAlarm, intervalAlarm, restDaysAlarm));
+
+        String json = AlarmBackupCodec.encode(original);
+        BackupDocument decoded = AlarmBackupCodec.decode(json);
+
+        AlarmDeliveryTestSupport.assertEquals(3, decoded.alarms.size(), "decoded alarm count");
+        StoredAlarm restoredTarget = decoded.alarms.get(0);
+        StoredAlarm restoredInterval = decoded.alarms.get(1);
+        StoredAlarm restoredRestDays = decoded.alarms.get(2);
+
+        AlarmDeliveryTestSupport.assertEquals("2026-08-15", restoredTarget.targetDate, "targetDate preserved");
+        AlarmDeliveryTestSupport.assertEquals(0, restoredTarget.intervalDays, "targetDate intervalDays");
+        AlarmDeliveryTestSupport.assertEquals("", restoredTarget.anchorDate, "targetDate anchorDate");
+        AlarmDeliveryTestSupport.assertEquals(0L, restoredTarget.nextTriggerAtMs, "targetDate runtime cleared");
+        AlarmDeliveryTestSupport.assertEquals(0, restoredTarget.snoozeCount, "targetDate snooze cleared");
+
+        AlarmDeliveryTestSupport.assertEquals(
+                AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL, restoredInterval.repeatMode, "interval repeatMode");
+        AlarmDeliveryTestSupport.assertEquals("", restoredInterval.targetDate, "interval targetDate");
+        AlarmDeliveryTestSupport.assertEquals(3, restoredInterval.intervalDays, "intervalDays preserved");
+        AlarmDeliveryTestSupport.assertEquals("2026-06-01", restoredInterval.anchorDate, "anchorDate preserved");
+        AlarmDeliveryTestSupport.assertEquals(0L, restoredInterval.nextTriggerAtMs, "interval runtime cleared");
+        AlarmDeliveryTestSupport.assertEquals(0, restoredInterval.snoozeCount, "interval snooze cleared");
+
+        AlarmDeliveryTestSupport.assertEquals(
+                AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS, restoredRestDays.repeatMode, "rest days mode");
+
+        // Reconcile restored alarms on 2026-06-02T08:00:00Z (UTC) and verify exact next trigger times.
+        List<StoredAlarm> stored = new ArrayList<>(Arrays.asList(restoredTarget, restoredInterval));
+        List<AlarmDeliveryModels.MissedAlarmOutcome> missed = new ArrayList<>();
+        AlarmScheduleStore fakeStore = new AlarmScheduleStore() {
+            @Override public List<StoredAlarm> loadAll() { return new ArrayList<>(stored); }
+            @Override public StoredAlarm findById(long id) {
+                for (StoredAlarm a : stored) if (a.id == id) return a;
+                return null;
+            }
+            @Override public void save(StoredAlarm alarm) {
+                stored.removeIf(a -> a.id == alarm.id);
+                stored.add(alarm);
+            }
+            @Override public void delete(long id) { stored.removeIf(a -> a.id == id); }
+            @Override public AlarmDeliveryModels.ClaimResult claimOccurrence(
+                    long id, String occ, long trigger, String date) {
+                return AlarmDeliveryModels.ClaimResult.INVALID;
+            }
+            @Override public void applyMissedTransition(
+                    AlarmDeliveryModels.MissedAlarmOutcome outcome, StoredAlarm updated, boolean del) {
+                missed.add(outcome);
+            }
+            @Override public List<AlarmDeliveryModels.MissedAlarmOutcome> loadPendingMissedOutcomes() {
+                return new ArrayList<>(missed);
+            }
+            @Override public void acknowledgeMissedOutcome(String id) {}
+        };
+        AlarmRegistrationGateway fakeGateway = new AlarmRegistrationGateway() {
+            @Override public Registration schedule(StoredAlarm alarm) {
+                return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs,
+                        RegistrationMode.EXACT_ALARM_CLOCK, 1, "act", "uri", "");
+            }
+            @Override public void cancel(long alarmId) {}
+            @Override public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+            @Override public void cancelAdvanceNotification(long alarmId) {}
+        };
+
+        long nowMs = Instant.parse("2026-06-02T08:00:00Z").toEpochMilli();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                fakeStore,
+                new DefaultNextOccurrenceCalculator(date -> true),
+                fakeGateway,
+                () -> nowMs,
+                () -> ZoneId.of("UTC"));
+
+        ReconcileReport report = reconciler.reconcile(ReconcileReason.BACKUP_RESTORED);
+        AlarmDeliveryTestSupport.assertTrue(report.completed, "reconcile completed");
+        AlarmDeliveryTestSupport.assertEquals(0, missed.size(), "no missed outcomes");
+
+        long expectedTargetTrigger = Instant.parse("2026-08-15T09:30:00Z").toEpochMilli();
+        AlarmDeliveryTestSupport.assertEquals(
+                expectedTargetTrigger,
+                fakeStore.findById(401L).nextTriggerAtMs,
+                "targetDate alarm must ring on 2026-08-15, not early");
+
+        long expectedIntervalTrigger = Instant.parse("2026-06-04T07:45:00Z").toEpochMilli();
+        AlarmDeliveryTestSupport.assertEquals(
+                expectedIntervalTrigger,
+                fakeStore.findById(402L).nextTriggerAtMs,
+                "interval alarm must compute next occurrence from anchorDate + intervalDays");
+    }
+
+    private static void legacyBackupWithoutRecurrenceFieldsRemainsCompatible() throws Exception {
+        String legacyJson = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"app\": \"com.edom.alarm\",\n"
+                + "  \"exportedAtMs\": 1700000000000,\n"
+                + "  \"settings\": {},\n"
+                + "  \"alarms\": [{\n"
+                + "    \"id\": 1,\n"
+                + "    \"hour\": 7,\n"
+                + "    \"minute\": 0,\n"
+                + "    \"isEnabled\": true,\n"
+                + "    \"repeatMode\": 0,\n"
+                + "    \"daysBitmask\": 0,\n"
+                + "    \"label\": \"Legacy Once\",\n"
+                + "    \"isQuickNap\": false,\n"
+                + "    \"ringtoneUri\": \"\",\n"
+                + "    \"ringtoneTitle\": \"Default Alarm Sound\",\n"
+                + "    \"vibrateEnabled\": true,\n"
+                + "    \"skippedDates\": []\n"
+                + "  }]\n"
+                + "}";
+        BackupDocument decoded = AlarmBackupCodec.decode(legacyJson);
+        AlarmDeliveryTestSupport.assertEquals(1, decoded.alarms.size(), "legacy alarm decoded");
+        StoredAlarm alarm = decoded.alarms.get(0);
+        AlarmDeliveryTestSupport.assertEquals("", alarm.targetDate, "legacy targetDate defaults empty");
+        AlarmDeliveryTestSupport.assertEquals(0, alarm.intervalDays, "legacy intervalDays defaults 0");
+        AlarmDeliveryTestSupport.assertEquals("", alarm.anchorDate, "legacy anchorDate defaults empty");
+    }
+
+    private static void mergePreservesAndDeduplicatesTargetDateAndIntervalFields() {
+        StoredAlarm existingTarget = new StoredAlarm(
+                50L, 9, 0, true, AlarmDeliveryModels.REPEAT_ONCE, 0, "Dentist", false,
+                "content://media/valid/1", "Valid Tone", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "",
+                "2026-08-10", 0, "");
+        StoredAlarm duplicateTarget = AlarmBackupCodec.sanitizeAlarm(existingTarget);
+        StoredAlarm differentTargetSameIdMissingTone = new StoredAlarm(
+                50L, 9, 0, true, AlarmDeliveryModels.REPEAT_ONCE, 0, "Dentist", false,
+                "content://media/missing/99", "Missing Tone", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "",
+                "2026-08-20", 0, "");
+
+        StoredAlarm existingInterval = new StoredAlarm(
+                60L, 7, 30, true, AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL, 0, "Shift", false,
+                "content://media/valid/1", "Valid Tone", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "",
+                "", 3, "2026-06-01");
+        StoredAlarm duplicateInterval = AlarmBackupCodec.sanitizeAlarm(existingInterval);
+        StoredAlarm differentIntervalSameIdMissingTone = new StoredAlarm(
+                60L, 7, 30, true, AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL, 0, "Shift", false,
+                "content://media/missing/100", "Missing Tone", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "",
+                "", 4, "2026-06-01");
+        StoredAlarm differentAnchorSameId = new StoredAlarm(
+                60L, 7, 30, true, AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL, 0, "Shift", false,
+                "content://media/valid/1", "Valid Tone", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "",
+                "", 3, "2026-06-02");
+
+        List<StoredAlarm> merged = AlarmBackupCodec.mergeAlarms(
+                Arrays.asList(existingTarget, existingInterval),
+                Arrays.asList(
+                        duplicateTarget,
+                        differentTargetSameIdMissingTone,
+                        duplicateInterval,
+                        differentIntervalSameIdMissingTone,
+                        differentAnchorSameId),
+                ImportMode.MERGE,
+                uri -> "content://media/valid/1".equals(uri),
+                "Default Alarm Sound");
+
+        // 2 existing + 3 non-duplicate imported (2 exact duplicates skipped) = 5.
+        AlarmDeliveryTestSupport.assertEquals(5, merged.size(), "merge deduplicates exact matches only");
+
+        StoredAlarm remappedTarget = merged.get(2);
+        AlarmDeliveryTestSupport.assertTrue(remappedTarget.id != 50L, "targetDate alarm ID remapped");
+        AlarmDeliveryTestSupport.assertEquals(null, remappedTarget.ringtoneUri, "targetDate ringtone fell back");
+        AlarmDeliveryTestSupport.assertEquals("2026-08-20", remappedTarget.targetDate,
+                "targetDate preserved across ringtone fallback and ID remap");
+
+        StoredAlarm remappedInterval = merged.get(3);
+        AlarmDeliveryTestSupport.assertTrue(remappedInterval.id != 60L, "interval alarm ID remapped");
+        AlarmDeliveryTestSupport.assertEquals(null, remappedInterval.ringtoneUri, "interval ringtone fell back");
+        AlarmDeliveryTestSupport.assertEquals(4, remappedInterval.intervalDays,
+                "intervalDays preserved across ringtone fallback and ID remap");
+        AlarmDeliveryTestSupport.assertEquals("2026-06-01", remappedInterval.anchorDate,
+                "anchorDate preserved across ringtone fallback and ID remap");
+
+        StoredAlarm remappedAnchor = merged.get(4);
+        AlarmDeliveryTestSupport.assertTrue(remappedAnchor.id != 60L, "different anchorDate not deduplicated");
+        AlarmDeliveryTestSupport.assertEquals(3, remappedAnchor.intervalDays, "intervalDays kept");
+        AlarmDeliveryTestSupport.assertEquals("2026-06-02", remappedAnchor.anchorDate, "anchorDate kept");
     }
 
     private static void assertDecodeFails(
