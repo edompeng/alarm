@@ -1,6 +1,5 @@
 package com.edom.alarm.ui;
 
-import android.app.Activity;
 import android.app.LocaleManager;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -67,6 +66,10 @@ public class LocalizationManager {
         } else if (LANG_EN.equals(lang)) {
             targetLocale = Locale.ENGLISH;
         } else {
+            LocaleList systemLocales = Resources.getSystem().getConfiguration().getLocales();
+            if (systemLocales != null && !systemLocales.isEmpty()) {
+                Locale.setDefault(systemLocales.get(0));
+            }
             return context;
         }
 
@@ -75,27 +78,5 @@ public class LocalizationManager {
         config.setLocale(targetLocale);
         config.setLocales(new LocaleList(targetLocale));
         return context.createConfigurationContext(config);
-    }
-
-    public static void updateActivityLocale(Activity activity) {
-        String lang = getLanguage(activity);
-        Locale targetLocale;
-        if (LANG_ZH.equals(lang)) {
-            targetLocale = Locale.SIMPLIFIED_CHINESE;
-        } else if (LANG_EN.equals(lang)) {
-            targetLocale = Locale.ENGLISH;
-        } else {
-            targetLocale = Resources.getSystem().getConfiguration().locale;
-            if (targetLocale == null) {
-                targetLocale = Locale.getDefault();
-            }
-        }
-
-        Locale.setDefault(targetLocale);
-        Resources res = activity.getResources();
-        Configuration config = new Configuration(res.getConfiguration());
-        config.setLocale(targetLocale);
-        config.setLocales(new LocaleList(targetLocale));
-        res.updateConfiguration(config, res.getDisplayMetrics());
     }
 }

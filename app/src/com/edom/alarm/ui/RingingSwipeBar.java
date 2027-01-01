@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.AttributeSet;
+import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewParent;
@@ -86,7 +87,6 @@ public final class RingingSwipeBar extends View {
     public RingingSwipeBar(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         density = getResources().getDisplayMetrics().density;
-        float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
 
         trackBorderWidthPx = dp(1f);
         thumbInsetPx = dp(6f);
@@ -118,7 +118,8 @@ public final class RingingSwipeBar extends View {
         chevronPaint.setStrokeCap(Paint.Cap.ROUND);
         chevronPaint.setStrokeJoin(Paint.Join.ROUND);
 
-        float textSizePx = 13f * scaledDensity;
+        float textSizePx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, 13f, getResources().getDisplayMetrics());
         snoozeTextPaint.setColor(COLOR_SNOOZE_TEXT);
         snoozeTextPaint.setTextSize(textSizePx);
         snoozeTextPaint.setFakeBoldText(true);
