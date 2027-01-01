@@ -1,19 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#70DDCA</color>
+    <color name="primary">#7BE3D0</color>
     <color name="primary_dark">#174E4B</color>
     <color name="accent">#64D9C6</color>
     <color name="background">#101919</color>
     <color name="card_background">#1C2929</color>
     <color name="text_primary">#E6F3F1</color>
     <color name="text_secondary">#AEC5C6</color>
-    <color name="surface_tint">#254441</color>
-    <color name="outline">#2C3F3F</color>
+    <color name="surface_tint">#213D3A</color>
+    <color name="ringtone_selected_bg">#80213D3A</color>
+    <color name="outline">#749090</color>
     <color name="warning">#483421</color>
     <color name="warning_text">#FFD6AA</color>
-    <color name="danger">#FFACAB</color>
-    <color name="primary_button">#136C63</color>
-    <color name="ripple">#3364D9C6</color>
-    <color name="focus_ring_outer">#70DDCA</color>
+    <color name="warning_border">#C48A4E</color>
+    <color name="danger">#FFB4B3</color>
+    <color name="primary_button">#198076</color>
+    <color name="ripple">#267BE3D0</color>
+    <color name="ripple_on_primary">#26000000</color>
+    <color name="focus_ring">#7BE3D0</color>
+    <color name="focus_ring_outer">#7BE3D0</color>
     <color name="focus_ring_inner">#101919</color>
 </resources>

@@ -5,8 +5,12 @@ import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupSettings;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportCommitResult;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.MergeResult;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.NapPreset;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
@@ -14,13 +18,24 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.RegistrationMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class AlarmBackupCodecTest {
     public static void main(String[] args) {
@@ -34,10 +49,18 @@ public final class AlarmBackupCodecTest {
         legacyBackupWithoutRecurrenceFieldsRemainsCompatible();
         invalidVolumeAndMathSettingsFallBackToDefaults();
         stripsTransientDeliveryFieldsOnExportAndImport();
+        excludesQuickNapAlarmsOnExportAndImport();
         mergeAndReplaceModesWithRingtoneFallback();
+        silentSentinelRoundTripAndMergePreservation();
+        dateAndIntervalFieldsRoundTripValidationAndReconcile();
         mergePreservesAndDeduplicatesTargetDateAndIntervalFields();
         rejectsMalformedAndUnsupportedInputs();
         restoredSanitizedAlarmsReconcileWithoutMissedOutcomes();
+        concurrentMergePreservesAdditionsEditsClaimsAndOutcomes();
+        concurrentReplaceDetectsConflictAndRequiresReconfirmation();
+        concurrentCleanInstallReplaceDetectsNewlyAddedAlarm();
+        multiThreadedWritersAndMergeImportsLoseNoAlarms();
+        audioHapticsRoundTripDeduplicationAndSnapshotComparison();
     }
 
     private static BackupSettings sampleSettings() {
@@ -58,7 +81,9 @@ public final class AlarmBackupCodecTest {
                 MathChallenge.DIFFICULTY_MEDIUM,
                 false,
                 "https://example.com/holidays.json",
-                presets);
+                presets,
+                new LinkedHashSet<>(Arrays.asList("2026-01-01", "2026-10-01")),
+                new LinkedHashSet<>(Collections.singletonList("2026-02-14")));
     }
 
     private static StoredAlarm alarmWithTransientState(long id, int hour, int minute, String label) {
@@ -121,6 +146,14 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(2, decoded.settings.quickNapPresets.get(2).value, "nap slot 3 val");
         AlarmDeliveryTestSupport.assertEquals(
                 AlarmBackupCodec.UNIT_HOURS, decoded.settings.quickNapPresets.get(2).unit, "nap slot 3 unit");
+        AlarmDeliveryTestSupport.assertEquals(
+                2, decoded.settings.cachedHolidayDates.size(), "cached holiday count");
+        AlarmDeliveryTestSupport.assertTrue(
+                decoded.settings.cachedHolidayDates.contains("2026-01-01"), "cached holiday 1");
+        AlarmDeliveryTestSupport.assertEquals(
+                1, decoded.settings.cachedWorkdayDates.size(), "cached workday count");
+        AlarmDeliveryTestSupport.assertTrue(
+                decoded.settings.cachedWorkdayDates.contains("2026-02-14"), "cached workday 1");
 
         AlarmDeliveryTestSupport.assertEquals(1, decoded.alarms.size(), "alarm count");
         StoredAlarm restored = decoded.alarms.get(0);
@@ -216,6 +249,39 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(MissedState.NONE, clean.missedState, "missedState reset");
     }
 
+    private static void excludesQuickNapAlarmsOnExportAndImport() throws Exception {
+        StoredAlarm regular = alarmWithTransientState(1L, 7, 0, "Workday");
+        StoredAlarm quickNap = new StoredAlarm(
+                2L, 14, 30, true, 0, 0, "Quick Nap (30m)", true,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 1_750_000_000_000L, 1L, "2:1:1750000000000", "",
+                MissedState.NONE, "");
+
+        BackupDocument document = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                1000L,
+                sampleSettings(),
+                Arrays.asList(regular, quickNap));
+        AlarmDeliveryTestSupport.assertEquals(1, document.alarms.size(), "quick nap excluded from document");
+        AlarmDeliveryTestSupport.assertEquals(1L, document.alarms.get(0).id, "regular alarm kept");
+
+        String encoded = AlarmBackupCodec.encode(document);
+        AlarmDeliveryTestSupport.assertFalse(
+                encoded.contains("Quick Nap (30m)"), "export omits quick-nap timer");
+
+        String importedWithQuickNap = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"settings\": {},\n"
+                + "  \"alarms\": [\n"
+                + "    {\"id\": 1, \"hour\": 7, \"minute\": 0, \"isEnabled\": true, \"repeatMode\": 0, \"isQuickNap\": false},\n"
+                + "    {\"id\": 2, \"hour\": 14, \"minute\": 30, \"isEnabled\": true, \"repeatMode\": 0, \"isQuickNap\": true}\n"
+                + "  ]\n"
+                + "}";
+        BackupDocument decoded = AlarmBackupCodec.decode(importedWithQuickNap);
+        AlarmDeliveryTestSupport.assertEquals(1, decoded.alarms.size(), "quick nap excluded on decode");
+        AlarmDeliveryTestSupport.assertEquals(1L, decoded.alarms.get(0).id, "non-nap alarm kept on decode");
+    }
+
     private static void mergeAndReplaceModesWithRingtoneFallback() {
         StoredAlarm existing1 = AlarmBackupCodec.sanitizeAlarm(
                 alarmWithTransientState(10L, 7, 0, "Existing Morning"));
@@ -228,13 +294,15 @@ public final class AlarmBackupCodecTest {
                 "content://media/missing/999", "Missing Tone", true,
                 Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
 
-        List<StoredAlarm> merged = AlarmBackupCodec.mergeAlarms(
+        MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
                 Collections.singletonList(existing1),
                 Arrays.asList(importedSame, importedCollision, importedUnavailableTone),
                 ImportMode.MERGE,
                 uri -> "content://media/internal/audio/media/42".equals(uri),
                 "Default Alarm Sound");
+        List<StoredAlarm> merged = mergeResult.alarms;
 
+        AlarmDeliveryTestSupport.assertEquals(1, mergeResult.ringtoneFallbackCount, "merge fallback count");
         AlarmDeliveryTestSupport.assertEquals(3, merged.size(), "merge keeps existing, skips duplicate, adds 2");
         AlarmDeliveryTestSupport.assertEquals(10L, merged.get(0).id, "existing ID preserved");
         AlarmDeliveryTestSupport.assertTrue(merged.get(1).id != 10L, "colliding ID remapped");
@@ -245,12 +313,14 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(
                 "Default Alarm Sound", merged.get(2).ringtoneTitle, "fallback ringtone title");
 
-        List<StoredAlarm> replaced = AlarmBackupCodec.mergeAlarms(
+        MergeResult replaceResult = AlarmBackupCodec.mergeAlarmsWithReport(
                 Collections.singletonList(existing1),
                 Collections.singletonList(importedUnavailableTone),
                 ImportMode.REPLACE,
                 uri -> false,
                 "Default Alarm Sound");
+        List<StoredAlarm> replaced = replaceResult.alarms;
+        AlarmDeliveryTestSupport.assertEquals(1, replaceResult.ringtoneFallbackCount, "replace fallback count");
         AlarmDeliveryTestSupport.assertEquals(1, replaced.size(), "replace discards previous alarms");
         AlarmDeliveryTestSupport.assertEquals(20L, replaced.get(0).id, "replaced alarm id");
         AlarmDeliveryTestSupport.assertEquals(null, replaced.get(0).ringtoneUri, "replaced ringtone fallback");
@@ -288,6 +358,24 @@ public final class AlarmBackupCodecTest {
                 "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"skippedDates\": [\"2026-02-30\"]}]}",
                 BackupFormatException.Reason.INVALID_SCHEMA,
                 "invalid skipped date");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {\"cachedHolidayDates\": [\"2026-02-30\"]}, \"alarms\": []}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "invalid cached holiday date");
+        assertDecodeFails(
+                "{\"schemaVersion\": 1, \"settings\": {\"cachedHolidayDates\": [\"2026-05-01\"], \"cachedWorkdayDates\": [\"2026-05-01\"]}, \"alarms\": []}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "overlapping cached holiday and workday date");
+        StringBuilder huge = new StringBuilder(AlarmBackupCodec.MAX_BACKUP_BYTES + 128);
+        huge.append("{\"schemaVersion\":1,\"settings\":{},\"alarms\":[],\"pad\":\"");
+        while (huge.length() <= AlarmBackupCodec.MAX_BACKUP_BYTES + 16) {
+            huge.append('a');
+        }
+        huge.append("\"}");
+        assertDecodeFails(
+                huge.toString(),
+                BackupFormatException.Reason.PAYLOAD_TOO_LARGE,
+                "payload exceeds 2 MiB limit");
         assertDecodeFails(
                 "{\"schemaVersion\": 1, \"settings\": {}, \"alarms\": [{\"hour\": 8, \"minute\": 0, \"repeatMode\": 0, \"targetDate\": \"2026-02-30\"}]}",
                 BackupFormatException.Reason.INVALID_SCHEMA,
@@ -756,7 +844,530 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(0, missed.size(), "no stale missed outcomes recorded");
         AlarmDeliveryTestSupport.assertEquals(1, scheduledIds.size(), "restored alarm scheduled");
         AlarmDeliveryTestSupport.assertEquals(303L, scheduledIds.get(0).longValue(), "scheduled alarm id");
+        AlarmDeliveryTestSupport.assertEquals(
+                fakeStore.findById(303L).nextTriggerAtMs > nowMs, true, "scheduled in future");
+    }
+
+    private static void silentSentinelRoundTripAndMergePreservation() throws Exception {
+        StoredAlarm silentAlarm = new StoredAlarm(
+                401L, 6, 30, true, AlarmDeliveryModels.REPEAT_ONCE, 0, "Silent Wake", false,
+                AlarmBackupCodec.SILENT_RINGTONE_URI, "Silent", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
+        BackupDocument original = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                1_750_000_000_000L,
+                sampleSettings(),
+                Collections.singletonList(silentAlarm));
+        String json = AlarmBackupCodec.encode(original);
+        BackupDocument decoded = AlarmBackupCodec.decode(json);
+        AlarmDeliveryTestSupport.assertEquals(1, decoded.alarms.size(), "silent alarm decoded");
+        AlarmDeliveryTestSupport.assertEquals(
+                AlarmBackupCodec.SILENT_RINGTONE_URI,
+                decoded.alarms.get(0).ringtoneUri,
+                "silent sentinel survives encode/decode round-trip");
+
+        AtomicInteger availabilityChecks = new AtomicInteger();
+        Map<String, Boolean> preResolved = AlarmBackupCodec.resolveRingtoneAvailability(
+                decoded.alarms, uri -> {
+                    availabilityChecks.incrementAndGet();
+                    return false;
+                });
+        AlarmDeliveryTestSupport.assertEquals(
+                0, availabilityChecks.get(), "silent sentinel skips external availability I/O");
+        AlarmDeliveryTestSupport.assertTrue(preResolved.isEmpty(), "no external URI checked for silent");
+
+        StoredAlarm existingDefault = new StoredAlarm(
+                401L, 6, 30, true, AlarmDeliveryModels.REPEAT_ONCE, 0, "Silent Wake", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
+        MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
+                Collections.singletonList(existingDefault),
+                decoded.alarms,
+                ImportMode.MERGE,
+                uri -> {
+                    availabilityChecks.incrementAndGet();
+                    return false;
+                },
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertEquals(
+                0, availabilityChecks.get(), "merge skips availability check for silent sentinel");
+        AlarmDeliveryTestSupport.assertEquals(
+                0, mergeResult.ringtoneFallbackCount, "silent sentinel does not count as fallback");
+        AlarmDeliveryTestSupport.assertEquals(
+                2, mergeResult.alarms.size(), "silent alarm not falsely deduped against default alarm");
+        AlarmDeliveryTestSupport.assertEquals(
+                AlarmBackupCodec.SILENT_RINGTONE_URI,
+                mergeResult.alarms.get(1).ringtoneUri,
+                "silent sentinel preserved after merge and ID remap");
+    }
+
+    private static void dateAndIntervalFieldsRoundTripValidationAndReconcile() throws Exception {
+        StoredAlarm targetDateAlarm = new StoredAlarm(
+                501L, 8, 15, true, AlarmDeliveryModels.REPEAT_ONCE, 0, "Flight", false,
+                "content://media/missing/1", "Missing", true,
+                Collections.emptySet(), 1_700_000_000_000L, 3L, "501:3:1700000000000", "",
+                MissedState.MISSED_ONCE, "", "2026-07-10", 0, "");
+        StoredAlarm restDayAlarm = new StoredAlarm(
+                502L, 9, 30, true, AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS, 0, "Rest", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "", "", 0, "");
+        StoredAlarm intervalAlarm = new StoredAlarm(
+                503L, 7, 45, true, AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL, 0, "Med", false,
+                "content://media/missing/2", "Missing", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "", "", 3, "2026-06-01");
+
+        BackupDocument doc = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                1_750_000_000_000L,
+                sampleSettings(),
+                Arrays.asList(targetDateAlarm, restDayAlarm, intervalAlarm));
+        String encoded = AlarmBackupCodec.encode(doc);
+        BackupDocument decoded = AlarmBackupCodec.decode(encoded);
+        AlarmDeliveryTestSupport.assertEquals(3, decoded.alarms.size(), "all 3 recurrence alarms decoded");
+        AlarmDeliveryTestSupport.assertEquals("2026-07-10", decoded.alarms.get(0).targetDate, "targetDate round-trip");
+        AlarmDeliveryTestSupport.assertEquals(
+                AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS,
+                decoded.alarms.get(1).repeatMode,
+                "rest day repeatMode round-trip");
+        AlarmDeliveryTestSupport.assertEquals(
+                AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL,
+                decoded.alarms.get(2).repeatMode,
+                "interval repeatMode round-trip");
+        AlarmDeliveryTestSupport.assertEquals(3, decoded.alarms.get(2).intervalDays, "intervalDays round-trip");
+        AlarmDeliveryTestSupport.assertEquals("2026-06-01", decoded.alarms.get(2).anchorDate, "anchorDate round-trip");
+
+        // Verify ID collision remap, ringtone fallback, and dedupe preserve/distinguish date & interval fields.
+        StoredAlarm existingSameIdDifferentDate = new StoredAlarm(
+                501L, 8, 15, true, AlarmDeliveryModels.REPEAT_ONCE, 0, "Flight", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "", "2026-07-11", 0, "");
+        MergeResult merged = AlarmBackupCodec.mergeAlarmsWithReport(
+                Collections.singletonList(existingSameIdDifferentDate),
+                decoded.alarms,
+                ImportMode.MERGE,
+                uri -> false,
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertEquals(4, merged.alarms.size(), "different targetDate not deduped");
+        AlarmDeliveryTestSupport.assertEquals(2, merged.ringtoneFallbackCount, "2 missing tones fell back");
+        AlarmDeliveryTestSupport.assertTrue(merged.alarms.get(1).id != 501L, "colliding targetDate alarm remapped");
+        AlarmDeliveryTestSupport.assertEquals(
+                "2026-07-10", merged.alarms.get(1).targetDate, "targetDate preserved across fallback and remap");
+        AlarmDeliveryTestSupport.assertEquals(
+                3, merged.alarms.get(3).intervalDays, "intervalDays preserved across fallback");
+        AlarmDeliveryTestSupport.assertEquals(
+                "2026-06-01", merged.alarms.get(3).anchorDate, "anchorDate preserved across fallback");
+
+        // Legacy v1 JSON without targetDate/intervalDays/anchorDate decodes cleanly.
+        String legacyJson = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"settings\": {},\n"
+                + "  \"alarms\": [{\"id\": 1, \"hour\": 7, \"minute\": 0, \"isEnabled\": true, \"repeatMode\": 0}]\n"
+                + "}";
+        BackupDocument legacyDecoded = AlarmBackupCodec.decode(legacyJson);
+        AlarmDeliveryTestSupport.assertEquals("", legacyDecoded.alarms.get(0).targetDate, "legacy targetDate default");
+        AlarmDeliveryTestSupport.assertEquals(0, legacyDecoded.alarms.get(0).intervalDays, "legacy intervalDays default");
+        AlarmDeliveryTestSupport.assertEquals("", legacyDecoded.alarms.get(0).anchorDate, "legacy anchorDate default");
+
+        // Validation rejects invalid date/interval fields.
+        assertDecodeFails(
+                "{\"schemaVersion\":1,\"settings\":{},\"alarms\":[{\"hour\":8,\"minute\":0,\"targetDate\":\"2026-02-30\"}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "invalid targetDate");
+        assertDecodeFails(
+                "{\"schemaVersion\":1,\"settings\":{},\"alarms\":[{\"hour\":8,\"minute\":0,\"repeatMode\":4,\"intervalDays\":1,\"anchorDate\":\"2026-06-01\"}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "intervalDays below minimum");
+        assertDecodeFails(
+                "{\"schemaVersion\":1,\"settings\":{},\"alarms\":[{\"hour\":8,\"minute\":0,\"repeatMode\":4,\"intervalDays\":3}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "missing anchorDate for interval alarm");
+        assertDecodeFails(
+                "{\"schemaVersion\":1,\"settings\":{},\"alarms\":[{\"hour\":8,\"minute\":0,\"repeatMode\":5}]}",
+                BackupFormatException.Reason.INVALID_SCHEMA,
+                "repeatMode out of range");
+
+        // Verify post-restore reconciliation schedules exact nextTriggerAtMs for targetDate & interval alarms.
+        InMemoryPersistence persistence = new InMemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+        store.applyBackupImportAtomically(
+                decoded.alarms, ImportMode.REPLACE, Collections.emptyList(), uri -> true, "Default Alarm Sound");
+
+        ZoneId utc = ZoneId.of("UTC");
+        long nowMs = Instant.parse("2026-06-02T09:00:00Z").toEpochMilli();
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store,
+                new DefaultNextOccurrenceCalculator(date -> date.getDayOfWeek().getValue() <= 5),
+                noopGateway(),
+                () -> nowMs,
+                () -> utc);
+        ReconcileReport report = reconciler.reconcile(ReconcileReason.BACKUP_RESTORED);
+        AlarmDeliveryTestSupport.assertTrue(report.completed, "reconcile completed for #29 alarms");
+
+        long expectedTargetMs = ZonedDateTime.of(
+                LocalDateTime.of(LocalDate.of(2026, 7, 10), LocalTime.of(8, 15)), utc)
+                .toInstant().toEpochMilli();
+        long expectedIntervalMs = ZonedDateTime.of(
+                LocalDateTime.of(LocalDate.of(2026, 6, 4), LocalTime.of(7, 45)), utc)
+                .toInstant().toEpochMilli();
+        AlarmDeliveryTestSupport.assertEquals(
+                expectedTargetMs,
+                store.findById(501L).nextTriggerAtMs,
+                "restored targetDate alarm scheduled on exact target date");
+        AlarmDeliveryTestSupport.assertEquals(
+                expectedIntervalMs,
+                store.findById(503L).nextTriggerAtMs,
+                "restored custom interval alarm scheduled on anchor + intervalDays");
+    }
+
+    private static void concurrentMergePreservesAdditionsEditsClaimsAndOutcomes() throws Exception {
+        InMemoryPersistence persistence = new InMemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+
+        StoredAlarm existingToEdit = new StoredAlarm(
+                10L, 7, 0, true, 0, 0, "Original", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 1_800_000_000_000L, 1L, "10:1:1800000000000", "",
+                MissedState.NONE, "");
+        StoredAlarm existingToClaim = new StoredAlarm(
+                11L, 8, 0, true, 1, 0x3E, "Ringing", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 1_800_000_060_000L, 2L, "11:2:1800000060000", "",
+                MissedState.NONE, "");
+        store.save(existingToEdit);
+        store.save(existingToClaim);
+        MissedAlarmOutcome pendingOutcome = MissedAlarmOutcome.create(
+                existingToEdit, MissedState.MISSED_ONCE, 1_800_000_000_500L);
+        store.applyMissedTransition(pendingOutcome, null, false);
+
+        StoredAlarm imported = new StoredAlarm(
+                10L, 6, 15, true, 0, 0, "Imported", false,
+                "content://media/custom/1", "Custom", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
+
+        CountDownLatch inRingtoneIo = new CountDownLatch(1);
+        CountDownLatch concurrentWritesDone = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<ImportCommitResult> importFuture = executor.submit(() -> {
+                // External ringtone I/O runs outside the store lock.
+                Map<String, Boolean> availability = AlarmBackupCodec.resolveRingtoneAvailability(
+                        Collections.singletonList(imported), uri -> {
+                            inRingtoneIo.countDown();
+                            try {
+                                concurrentWritesDone.await(5, TimeUnit.SECONDS);
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                            }
+                            return true;
+                        });
+                return store.applyBackupImportAtomically(
+                        Collections.singletonList(imported),
+                        ImportMode.MERGE,
+                        null,
+                        uri -> Boolean.TRUE.equals(availability.get(uri)),
+                        "Default Alarm Sound");
+            });
+
+            AlarmDeliveryTestSupport.assertTrue(
+                    inRingtoneIo.await(5, TimeUnit.SECONDS), "ringtone I/O started outside lock");
+
+            // While ringtone I/O is blocked outside the lock, concurrent writers must NOT block
+            // and their mutations must survive the MERGE commit.
+            StoredAlarm edited = new StoredAlarm(
+                    10L, 7, 45, true, 0, 0, "Edited Concurrently", false,
+                    null, "Default Alarm Sound", true,
+                    Collections.emptySet(), 1_800_000_120_000L, 2L, "10:2:1800000120000", "",
+                    MissedState.NONE, "");
+            StoredAlarm added = new StoredAlarm(
+                    500L, 21, 0, true, 0, 0, "Added Concurrently", false,
+                    null, "Default Alarm Sound", true,
+                    Collections.emptySet(), 1_800_000_180_000L, 1L, "500:1:1800000180000", "",
+                    MissedState.NONE, "");
+            store.save(edited);
+            store.save(added);
+            ClaimResult claimResult = store.claimOccurrence(
+                    11L, "11:2:1800000060000", 1_800_000_060_000L, "2026-06-01");
+            AlarmDeliveryTestSupport.assertEquals(ClaimResult.CLAIMED, claimResult, "concurrent claim succeeded");
+            concurrentWritesDone.countDown();
+
+            ImportCommitResult commitResult = importFuture.get(5, TimeUnit.SECONDS);
+            AlarmDeliveryTestSupport.assertTrue(commitResult.committed, "merge committed");
+            AlarmDeliveryTestSupport.assertFalse(commitResult.conflictDetected, "merge never conflicts");
+
+            List<StoredAlarm> finalAlarms = store.loadAll();
+            AlarmDeliveryTestSupport.assertEquals(4, finalAlarms.size(), "3 concurrent/existing + 1 imported");
+            AlarmDeliveryTestSupport.assertEquals(
+                    "Edited Concurrently", store.findById(10L).label, "concurrent edit preserved");
+            AlarmDeliveryTestSupport.assertEquals(
+                    45, store.findById(10L).minute, "concurrent edit time preserved");
+            AlarmDeliveryTestSupport.assertEquals(
+                    "11:2:1800000060000",
+                    store.findById(11L).lastClaimedOccurrenceId,
+                    "concurrent claim preserved");
+            AlarmDeliveryTestSupport.assertEquals(
+                    "Added Concurrently", store.findById(500L).label, "concurrently added alarm preserved");
+            AlarmDeliveryTestSupport.assertEquals(
+                    1, store.loadPendingMissedOutcomes().size(), "merge preserves pending missed outcomes");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void concurrentReplaceDetectsConflictAndRequiresReconfirmation() {
+        InMemoryPersistence persistence = new InMemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+
+        StoredAlarm initial = new StoredAlarm(
+                10L, 7, 0, true, 0, 0, "Initial", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 1_800_000_000_000L, 1L, "10:1:1800000000000", "",
+                MissedState.NONE, "");
+        store.save(initial);
+        List<StoredAlarm> confirmedSnapshot = store.loadAll();
+
+        // Concurrently add another alarm after user opened Replace prompt.
+        StoredAlarm concurrentAdd = new StoredAlarm(
+                20L, 9, 0, true, 0, 0, "Concurrent New", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 1_800_000_060_000L, 1L, "20:1:1800000060000", "",
+                MissedState.NONE, "");
+        store.save(concurrentAdd);
+        store.applyMissedTransition(
+                MissedAlarmOutcome.create(initial, MissedState.MISSED_ONCE, 1_800_000_000_500L),
+                null, false);
+
+        StoredAlarm imported = new StoredAlarm(
+                99L, 6, 0, true, 0, 0, "Backup Alarm", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
+
+        ImportCommitResult firstAttempt = store.applyBackupImportAtomically(
+                Collections.singletonList(imported),
+                ImportMode.REPLACE,
+                confirmedSnapshot,
+                uri -> true,
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertTrue(firstAttempt.conflictDetected, "replace detects concurrent add");
+        AlarmDeliveryTestSupport.assertFalse(firstAttempt.committed, "conflicting replace does not commit");
+        AlarmDeliveryTestSupport.assertEquals(2, store.loadAll().size(), "existing alarms untouched on conflict");
+        AlarmDeliveryTestSupport.assertEquals(
+                1, store.loadPendingMissedOutcomes().size(), "missed outcomes untouched on conflict");
+        AlarmDeliveryTestSupport.assertEquals(
+                2, firstAttempt.previousAlarms.size(), "conflict returns refreshed snapshot");
+
+        // User re-confirms Replace with the refreshed snapshot.
+        ImportCommitResult secondAttempt = store.applyBackupImportAtomically(
+                Collections.singletonList(imported),
+                ImportMode.REPLACE,
+                firstAttempt.previousAlarms,
+                uri -> true,
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertTrue(secondAttempt.committed, "re-confirmed replace commits");
+        AlarmDeliveryTestSupport.assertFalse(secondAttempt.conflictDetected, "no conflict on fresh snapshot");
+        AlarmDeliveryTestSupport.assertEquals(1, store.loadAll().size(), "store now has only imported alarm");
+        AlarmDeliveryTestSupport.assertEquals(99L, store.loadAll().get(0).id, "imported alarm stored");
+        AlarmDeliveryTestSupport.assertEquals(
+                0, store.loadPendingMissedOutcomes().size(), "replace clears missed outcomes on commit");
+    }
+
+    private static void concurrentCleanInstallReplaceDetectsNewlyAddedAlarm() {
+        InMemoryPersistence persistence = new InMemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+        List<StoredAlarm> emptySnapshot = store.loadAll();
+
+        // A new alarm is added before the clean-install direct REPLACE executes.
+        StoredAlarm newlyAdded = new StoredAlarm(
+                77L, 10, 0, true, 0, 0, "Added While Importing", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
+        store.save(newlyAdded);
+
+        StoredAlarm imported = new StoredAlarm(
+                88L, 6, 30, true, 0, 0, "Backup Alarm", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
+
+        ImportCommitResult result = store.applyBackupImportAtomically(
+                Collections.singletonList(imported),
+                ImportMode.REPLACE,
+                emptySnapshot,
+                uri -> true,
+                "Default Alarm Sound");
         AlarmDeliveryTestSupport.assertTrue(
-                fakeStore.findById(303L).nextTriggerAtMs > nowMs, "scheduled in future");
+                result.conflictDetected, "clean-install replace detects concurrently added alarm");
+        AlarmDeliveryTestSupport.assertFalse(result.committed, "clean-install replace aborts on conflict");
+        AlarmDeliveryTestSupport.assertEquals(
+                1, store.loadAll().size(), "concurrently added alarm is not overwritten");
+        AlarmDeliveryTestSupport.assertEquals(77L, store.loadAll().get(0).id, "added alarm retained");
+    }
+
+    private static void multiThreadedWritersAndMergeImportsLoseNoAlarms() throws Exception {
+        InMemoryPersistence persistence = new InMemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+        int writerCount = 20;
+        int importCount = 10;
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            Future<?> writerFuture = pool.submit(() -> {
+                try {
+                    start.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                for (int i = 1; i <= writerCount; i++) {
+                    store.save(new StoredAlarm(
+                            1000L + i, i % 24, i % 60, true, 0, 0, "Writer " + i, false,
+                            null, "Default Alarm Sound", true,
+                            Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, ""));
+                }
+            });
+            Future<?> importerFuture = pool.submit(() -> {
+                try {
+                    start.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                for (int i = 1; i <= importCount; i++) {
+                    StoredAlarm imported = new StoredAlarm(
+                            2000L + i, (i + 5) % 24, i % 60, true, 0, 0, "Imported " + i, false,
+                            null, "Default Alarm Sound", true,
+                            Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
+                    ImportCommitResult res = store.applyBackupImportAtomically(
+                            Collections.singletonList(imported),
+                            ImportMode.MERGE,
+                            null,
+                            uri -> true,
+                            "Default Alarm Sound");
+                    if (!res.committed) {
+                        throw new AssertionError("MERGE import failed to commit");
+                    }
+                }
+            });
+            start.countDown();
+            writerFuture.get(10, TimeUnit.SECONDS);
+            importerFuture.get(10, TimeUnit.SECONDS);
+
+            List<StoredAlarm> all = store.loadAll();
+            AlarmDeliveryTestSupport.assertEquals(
+                    writerCount + importCount, all.size(), "zero alarms lost under concurrent writes and MERGE");
+            for (int i = 1; i <= writerCount; i++) {
+                AlarmDeliveryTestSupport.assertTrue(
+                        store.findById(1000L + i) != null, "writer alarm " + i + " survived");
+            }
+            for (int i = 1; i <= importCount; i++) {
+                AlarmDeliveryTestSupport.assertTrue(
+                        store.findById(2000L + i) != null, "imported alarm " + i + " survived");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static void audioHapticsRoundTripDeduplicationAndSnapshotComparison() throws Exception {
+        StoredAlarm base = new StoredAlarm(
+                501L, 7, 15, true, 1, 0x1F, "Crescendo Alarm", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "")
+                .withAudioHaptics(30, 80, "HEARTBEAT", 70);
+
+        // 1. Round-trip encode/decode preserves all four audio/haptics parameters.
+        BackupDocument encodedDoc = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                1_750_000_000_000L,
+                sampleSettings(),
+                Collections.singletonList(base));
+        BackupDocument decodedDoc = AlarmBackupCodec.decode(AlarmBackupCodec.encode(encodedDoc));
+        AlarmDeliveryTestSupport.assertEquals(1, decodedDoc.alarms.size(), "decoded audio/haptics count");
+        StoredAlarm decoded = decodedDoc.alarms.get(0);
+        AlarmDeliveryTestSupport.assertEquals(30, decoded.crescendoSeconds, "decoded crescendoSeconds");
+        AlarmDeliveryTestSupport.assertEquals(80, decoded.targetVolumePercent, "decoded targetVolumePercent");
+        AlarmDeliveryTestSupport.assertEquals("HEARTBEAT", decoded.vibrationPattern, "decoded vibrationPattern");
+        AlarmDeliveryTestSupport.assertEquals(70, decoded.vibrationIntensity, "decoded vibrationIntensity");
+
+        // 2. MERGE deduplicates exact match (including all four audio/haptics fields).
+        MergeResult exactMerge = AlarmBackupCodec.mergeAlarmsWithReport(
+                Collections.singletonList(base),
+                Collections.singletonList(decoded),
+                ImportMode.MERGE,
+                uri -> true,
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertEquals(
+                1, exactMerge.alarms.size(), "identical audio/haptics alarm is deduplicated");
+
+        // 3. Differing in any of the four audio/haptics parameters must NOT be deduplicated
+        //    and must be detected by hasSameAlarmState / REPLACE conflict detection.
+        StoredAlarm diffCrescendo = base.withAudioHaptics(60, 80, "HEARTBEAT", 70);
+        StoredAlarm diffVolume = base.withAudioHaptics(30, 95, "HEARTBEAT", 70);
+        StoredAlarm diffPattern = base.withAudioHaptics(30, 80, "WAVE", 70);
+        StoredAlarm diffIntensity = base.withAudioHaptics(30, 80, "HEARTBEAT", 40);
+
+        List<StoredAlarm> variants = Arrays.asList(diffCrescendo, diffVolume, diffPattern, diffIntensity);
+        String[] variantNames = {"crescendoSeconds", "targetVolumePercent", "vibrationPattern", "vibrationIntensity"};
+        for (int i = 0; i < variants.size(); i++) {
+            StoredAlarm variant = variants.get(i);
+            String name = variantNames[i];
+
+            MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
+                    Collections.singletonList(base),
+                    Collections.singletonList(variant),
+                    ImportMode.MERGE,
+                    uri -> true,
+                    "Default Alarm Sound");
+            AlarmDeliveryTestSupport.assertEquals(
+                    2, mergeResult.alarms.size(),
+                    "MERGE must not deduplicate when " + name + " differs");
+            AlarmDeliveryTestSupport.assertTrue(
+                    mergeResult.alarms.get(1).id != base.id,
+                    "non-duplicate variant with differing " + name + " receives new ID");
+
+            AlarmDeliveryTestSupport.assertFalse(
+                    AlarmBackupCodec.hasSameAlarmState(
+                            Collections.singletonList(base),
+                            Collections.singletonList(variant)),
+                    "hasSameAlarmState must detect change in " + name);
+
+            InMemoryPersistence persistence = new InMemoryPersistence();
+            SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+            store.save(base);
+            List<StoredAlarm> confirmedSnapshot = store.loadAll();
+            // Concurrent edit changes only this single audio/haptic parameter.
+            store.save(variant);
+
+            ImportCommitResult conflictResult = store.applyBackupImportAtomically(
+                    Collections.singletonList(base),
+                    ImportMode.REPLACE,
+                    confirmedSnapshot,
+                    uri -> true,
+                    "Default Alarm Sound");
+            AlarmDeliveryTestSupport.assertTrue(
+                    conflictResult.conflictDetected,
+                    "REPLACE must detect concurrent edit to " + name);
+            AlarmDeliveryTestSupport.assertFalse(
+                    conflictResult.committed,
+                    "REPLACE must not commit when " + name + " changed concurrently");
+        }
+    }
+
+    private static AlarmRegistrationGateway noopGateway() {
+        return new AlarmRegistrationGateway() {
+            @Override public Registration schedule(StoredAlarm alarm) {
+                return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs,
+                        RegistrationMode.EXACT_ALARM_CLOCK, 1, "act", "uri", "");
+            }
+            @Override public void cancel(long alarmId) {}
+            @Override public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+            @Override public void cancelAdvanceNotification(long alarmId) {}
+        };
+    }
+
+    private static final class InMemoryPersistence implements SynchronizedAlarmScheduleStore.Persistence {
+        private List<StoredAlarm> alarms = new ArrayList<>();
+        private List<MissedAlarmOutcome> outcomes = new ArrayList<>();
+
+        @Override public List<StoredAlarm> readAlarms() { return new ArrayList<>(alarms); }
+        @Override public void writeAlarms(List<StoredAlarm> next) { alarms = new ArrayList<>(next); }
+        @Override public List<MissedAlarmOutcome> readOutcomes() { return new ArrayList<>(outcomes); }
+        @Override public void writeOutcomes(List<MissedAlarmOutcome> next) { outcomes = new ArrayList<>(next); }
     }
 }

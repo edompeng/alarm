@@ -40,7 +40,6 @@
             android:padding="20dp"
             android:visibility="gone">
             <TextView
-                android:id="@+id/tv_math_prompt"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"
@@ -54,6 +53,7 @@
                 android:layout_marginTop="8dp"
                 android:gravity="center"
                 android:fontFeatureSettings="tnum"
+                android:labelFor="@id/et_math_answer"
                 android:textSize="32sp"
                 android:textStyle="bold"
                 android:textColor="#FFFFFF" />
@@ -81,6 +81,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:gravity="center"
+                android:accessibilityLiveRegion="polite"
                 android:textSize="13sp"
                 android:textColor="#FFB4AB"
                 android:visibility="gone" />
