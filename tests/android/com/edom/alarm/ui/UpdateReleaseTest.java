@@ -76,6 +76,41 @@ public final class UpdateReleaseTest {
         } catch (InterruptedIOException expected) {
             assertTrue(Thread.interrupted(), "the caller can still see the cancellation");
         }
+
+        release.verifyStream(input("abc"));
+        for (String input : List.of("", "ab", "abcd", "abd")) {
+            invalid(() -> release.verifyStream(input(input)));
+        }
+        byte[] multiChunk = new byte[40 * 1024];
+        for (int i = 0; i < multiChunk.length; i++) {
+            multiChunk[i] = (byte) (i * 31 + 7);
+        }
+        UpdateRelease multiChunkRelease = new UpdateRelease(
+                APP, VERSION, 100, (long) multiChunk.length, sha256(multiChunk));
+        multiChunkRelease.verifyStream(new ByteArrayInputStream(multiChunk));
+        byte[] tamperedChunk = multiChunk.clone();
+        tamperedChunk[multiChunk.length - 1] ^= 0x01;
+        invalid(() -> multiChunkRelease.verifyStream(new ByteArrayInputStream(tamperedChunk)));
+        byte[] oversizedChunk = new byte[multiChunk.length + 1];
+        System.arraycopy(multiChunk, 0, oversizedChunk, 0, multiChunk.length);
+        invalid(() -> multiChunkRelease.verifyStream(new ByteArrayInputStream(oversizedChunk)));
+        Thread.currentThread().interrupt();
+        try {
+            release.verifyStream(input("abc"));
+            throw new AssertionError("cancelled stream verification must stop");
+        } catch (InterruptedIOException expected) {
+            assertTrue(Thread.interrupted(), "the caller can still see the cancellation");
+        }
+    }
+
+    private static String sha256(byte[] body) {
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            return String.format(java.util.Locale.ROOT, "%064x",
+                    new java.math.BigInteger(1, digest.digest(body)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static ByteArrayInputStream input(String body) {
