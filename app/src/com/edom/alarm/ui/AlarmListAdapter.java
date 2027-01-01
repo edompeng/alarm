@@ -45,6 +45,8 @@ public class AlarmListAdapter extends BaseAdapter {
         public String vibrationPattern;
         public int vibrationIntensity;
         public List<String> skippedDates;
+        public Integer snoozeIntervalMinutes;
+        public Integer snoozeMaxCount;
         /** Optional ISO-8601 date (YYYY-MM-DD) for repeatMode 0; empty when unset. */
         public String targetDate;
         /** Optional interval in days (2..365) for repeatMode 4; 0 when unset. */
@@ -58,7 +60,7 @@ public class AlarmListAdapter extends BaseAdapter {
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
                               int repeatMode, int daysBitmask, String label) {
             this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, false, null,
-                    "Default Alarm Sound", true, new ArrayList<>());
+                    null, true, new ArrayList<>());
         }
 
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
@@ -71,7 +73,7 @@ public class AlarmListAdapter extends BaseAdapter {
                     AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
                     HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
                     HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY,
-                    skippedDates, "", 0, "");
+                    skippedDates, "", 0, "", null, null);
         }
 
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
@@ -81,6 +83,36 @@ public class AlarmListAdapter extends BaseAdapter {
                               int targetVolumePercent, String vibrationPattern,
                               int vibrationIntensity, List<String> skippedDates,
                               String targetDate, int intervalDays, String anchorDate) {
+            this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
+                    ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
+                    targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
+                    targetDate, intervalDays, anchorDate, null, null);
+        }
+
+        public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
+                              int repeatMode, int daysBitmask, String label,
+                              boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
+                              boolean vibrateEnabled, List<String> skippedDates,
+                              String targetDate, int intervalDays, String anchorDate,
+                              Integer snoozeIntervalMinutes, Integer snoozeMaxCount) {
+            this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
+                    ringtoneUri, ringtoneTitle, vibrateEnabled,
+                    AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
+                    HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
+                    HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY,
+                    skippedDates, targetDate, intervalDays, anchorDate,
+                    snoozeIntervalMinutes, snoozeMaxCount);
+        }
+
+        public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
+                              int repeatMode, int daysBitmask, String label,
+                              boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
+                              boolean vibrateEnabled, int crescendoSeconds,
+                              int targetVolumePercent, String vibrationPattern,
+                              int vibrationIntensity, List<String> skippedDates,
+                              String targetDate, int intervalDays, String anchorDate,
+                              Integer snoozeIntervalMinutes, Integer snoozeMaxCount) {
             this.id = id;
             this.hour = hour;
             this.minute = minute;
@@ -90,13 +122,15 @@ public class AlarmListAdapter extends BaseAdapter {
             this.label = label;
             this.isQuickNap = isQuickNap;
             this.ringtoneUri = ringtoneUri;
-            this.ringtoneTitle = ringtoneTitle != null ? ringtoneTitle : "Default Alarm Sound";
+            this.ringtoneTitle = ringtoneTitle;
             this.vibrateEnabled = vibrateEnabled;
             this.crescendoSeconds = CrescendoPolicy.normalizeAlarmOverrideSeconds(crescendoSeconds);
             this.targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent);
             this.vibrationPattern = HapticWaveformFactory.normalizePatternName(vibrationPattern);
             this.vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(vibrationIntensity);
             this.skippedDates = skippedDates != null ? new ArrayList<>(skippedDates) : new ArrayList<>();
+            this.snoozeIntervalMinutes = snoozeIntervalMinutes;
+            this.snoozeMaxCount = snoozeMaxCount;
             this.targetDate = targetDate == null ? "" : targetDate.trim();
             this.intervalDays = intervalDays;
             this.anchorDate = anchorDate == null ? "" : anchorDate.trim();
@@ -141,6 +175,7 @@ public class AlarmListAdapter extends BaseAdapter {
                     intervalDays,
                     safeAnchor)
                     .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount)
+                    .withSnoozeOverrides(snoozeIntervalMinutes, snoozeMaxCount)
                     .withAudioHaptics(
                             crescendoSeconds,
                             targetVolumePercent,
@@ -255,14 +290,14 @@ public class AlarmListAdapter extends BaseAdapter {
         boolean snoozed = item.original != null && item.original.isSnoozed();
         String time = (item.isQuickNap || snoozed) && item.nextTriggerAtMs > 0
                 ? RingCountdownFormatter.time(mContext, item.nextTriggerAtMs)
-                : String.format("%02d:%02d", item.hour, item.minute);
-        String label = item.label == null || item.label.isEmpty()
-                ? mContext.getString(R.string.default_alarm_label) : item.label;
+                : AlarmUiFormatter.formatClockTime(item.hour, item.minute);
+        boolean automaticLabel = AlarmUiFormatter.isDefaultAlarmLabel(item.label);
+        String label = AlarmUiFormatter.resolveDisplayLabel(
+                item.label, mContext.getString(R.string.default_alarm_label));
         holder.tvTime.setText(time);
         holder.tvTime.setTextColor(mContext.getColor(
                 item.isEnabled ? R.color.text_primary : R.color.text_secondary));
         holder.tvLabel.setText(label);
-        boolean automaticLabel = "Alarm".equals(label) || "闹钟".equals(label);
         holder.tvLabel.setVisibility(automaticLabel && !item.isQuickNap ? View.GONE : View.VISIBLE);
         holder.swEnabled.setContentDescription(mContext.getString(R.string.alarm_switch, time, label));
         holder.options.setContentDescription(mContext.getString(R.string.alarm_options_for, time, label));
@@ -428,11 +463,14 @@ public class AlarmListAdapter extends BaseAdapter {
     }
 
     private String formatDaysBitmask(int bitmask) {
-        if (bitmask == 0x7F) return mContext.getString(R.string.repeat_every_day);
-        if (bitmask == 0x3E) return mContext.getString(R.string.repeat_mon_to_fri);
-        if (bitmask == 0x41) return mContext.getString(R.string.repeat_weekends);
-        String custom = AlarmDisplayFormatter.formatCustomDaysBitmask(bitmask, mWeekdayNames);
-        return custom != null ? custom : mContext.getString(R.string.repeat_once);
+        return AlarmUiFormatter.formatCustomDays(
+                bitmask,
+                mWeekdayNames,
+                mContext.getString(R.string.day_list_separator),
+                mContext.getString(R.string.repeat_every_day),
+                mContext.getString(R.string.repeat_mon_to_fri),
+                mContext.getString(R.string.repeat_weekends),
+                mContext.getString(R.string.repeat_once));
     }
 
     private static class ViewHolder {

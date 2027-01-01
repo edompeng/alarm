@@ -113,6 +113,7 @@
 
             <Switch
                 android:id="@id/sw_advance_notification"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -199,6 +200,7 @@
 
             <Switch
                 android:id="@id/sw_power_button_dismiss"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -237,6 +239,7 @@
 
             <Switch
                 android:id="@id/sw_delete_expired_alarms"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -303,6 +306,33 @@
 
             <Spinner
                 android:id="@id/sp_crescendo_default"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp" />
+        </LinearLayout>
+
+        <!-- Ring Auto-Stop Timeout -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="18dp"
+            android:orientation="vertical">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/ring_timeout_duration"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:textColor="@color/text_primary"
+                android:labelFor="@+id/sp_ring_timeout_minutes" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/ring_timeout_summary"
+                android:textSize="12sp"
+                android:textColor="@color/text_secondary" />
+            <Spinner
+                android:id="@id/sp_ring_timeout_minutes"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp" />

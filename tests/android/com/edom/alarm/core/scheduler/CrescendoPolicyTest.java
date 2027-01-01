@@ -162,7 +162,8 @@ public final class CrescendoPolicyTest {
                 .withAudioHaptics(0, 100, "CONTINUOUS", 100);
 
         BackupSettings settings = new BackupSettings(
-                AlarmBackupCodec.LANG_EN, true, 30, 10, 3, 60, true, true, "",
+                AlarmBackupCodec.LANG_EN, true, 30, 10, 3,
+                RingTimeoutPolicy.DEFAULT_MINUTES, 60, true, true, "",
                 AlarmBackupCodec.defaultNapPresets(),
                 Collections.emptySet(), Collections.emptySet());
         String encoded = AlarmBackupCodec.encode(new BackupDocument(

@@ -126,7 +126,7 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         try {
             AlarmManager manager = app.getSystemService(AlarmManager.class);
             PendingIntent timeout = claimTimeout(app, id, occurrence, PendingIntent.FLAG_UPDATE_CURRENT);
-            long deadline = SystemClock.elapsedRealtime() + AlarmRingingService.SAFETY_TIMEOUT_MS;
+            long deadline = SystemClock.elapsedRealtime() + RingTimeoutPolicy.timeoutMs(app);
             if (app.capabilityEvaluator().evaluate().exactAlarmAvailable) {
                 try {
                     manager.setExact(AlarmManager.ELAPSED_REALTIME, deadline, timeout);
