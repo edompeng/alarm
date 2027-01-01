@@ -58,6 +58,7 @@ public final class AlarmBackupCodecTest {
         concurrentCleanInstallReplaceDetectsNewlyAddedAlarm();
         multiThreadedWritersAndMergeImportsLoseNoAlarms();
         audioHapticsRoundTripDeduplicationAndSnapshotComparison();
+        resolveRingtoneAvailabilityMemoizesFiftyAlarmsAcrossThreeCustomUris();
     }
 
     private static BackupSettings sampleSettings() {
@@ -1193,6 +1194,81 @@ public final class AlarmBackupCodecTest {
                     conflictResult.committed,
                     "REPLACE must not commit when " + name + " changed concurrently");
         }
+    }
+
+    private static void resolveRingtoneAvailabilityMemoizesFiftyAlarmsAcrossThreeCustomUris() {
+        String[] customUris = {
+                "content://media/external/audio/media/101",
+                "content://media/external/audio/media/102",
+                "content://media/external/audio/media/103"
+        };
+        List<StoredAlarm> imported = new ArrayList<>(50);
+        int unavailableExpected = 0;
+        for (int i = 0; i < 50; i++) {
+            String uri;
+            if (i == 0) {
+                uri = null;
+            } else if (i == 1) {
+                uri = AlarmBackupCodec.SILENT_RINGTONE_URI;
+            } else {
+                uri = customUris[(i - 2) % customUris.length];
+                if (customUris[2].equals(uri)) {
+                    unavailableExpected++;
+                }
+            }
+            imported.add(new StoredAlarm(
+                    5000L + i,
+                    (7 + (i / 5)) % 24,
+                    (i * 3) % 60,
+                    true,
+                    1,
+                    0x1F,
+                    "Memoized " + i,
+                    false,
+                    uri,
+                    "Tone " + i,
+                    true,
+                    Collections.emptySet(),
+                    0L,
+                    0L,
+                    "",
+                    "",
+                    MissedState.NONE,
+                    ""));
+        }
+
+        AtomicInteger resolverCalls = new AtomicInteger();
+        Map<String, Boolean> availability = AlarmBackupCodec.resolveRingtoneAvailability(
+                imported,
+                uri -> {
+                    resolverCalls.incrementAndGet();
+                    return !customUris[2].equals(uri);
+                });
+
+        AlarmDeliveryTestSupport.assertEquals(
+                3,
+                resolverCalls.get(),
+                "50 alarms sharing 3 custom URIs must invoke ringtone availability check exactly 3 times");
+        AlarmDeliveryTestSupport.assertEquals(
+                3, availability.size(), "memoized availability map has 3 entries");
+        AlarmDeliveryTestSupport.assertTrue(
+                Boolean.TRUE.equals(availability.get(customUris[0])), "uri 1 available");
+        AlarmDeliveryTestSupport.assertTrue(
+                Boolean.TRUE.equals(availability.get(customUris[1])), "uri 2 available");
+        AlarmDeliveryTestSupport.assertTrue(
+                Boolean.FALSE.equals(availability.get(customUris[2])), "uri 3 unavailable");
+
+        MergeResult merged = AlarmBackupCodec.mergeAlarmsWithReport(
+                Collections.emptyList(),
+                imported,
+                ImportMode.REPLACE,
+                uri -> Boolean.TRUE.equals(availability.get(uri)),
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertEquals(50, merged.alarms.size(), "all 50 alarms merged");
+        AlarmDeliveryTestSupport.assertEquals(
+                unavailableExpected,
+                merged.ringtoneFallbackCount,
+                "fallback count matches alarms referencing unavailable custom URI");
     }
 
     private static AlarmRegistrationGateway noopGateway() {

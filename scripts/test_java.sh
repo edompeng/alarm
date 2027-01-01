@@ -75,6 +75,7 @@ POLICY_SOURCES=(
   "core/src/com/edom/alarm/core/scheduler/NapDuration.java"
   "core/src/com/edom/alarm/core/scheduler/SnoozePolicy.java"
   "app/src/com/edom/alarm/ui/AlarmDisplayFormatter.java"
+  "app/src/com/edom/alarm/ui/BackupTransferCoordinator.java"
   "app/src/com/edom/alarm/ui/CustomRingtoneResolver.java"
   "app/src/com/edom/alarm/ui/HolidayRules.java"
   "app/src/com/edom/alarm/ui/HolidaySyncCoordinator.java"
