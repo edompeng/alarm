@@ -87,6 +87,8 @@ public final class AlarmDeliveryModels {
         public final MissedState missedState;
         public final String sourceJson;
         public final int snoozeCount;
+        public final Integer snoozeIntervalMinutes;
+        public final Integer snoozeMaxCount;
         /** Optional ISO-8601 target date (YYYY-MM-DD) for repeatMode 0; empty when unset. */
         public final String targetDate;
         /** Optional interval in days (2..365) for repeatMode 4; 0 when unset. */
@@ -146,7 +148,7 @@ public final class AlarmDeliveryModels {
                     HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
                     HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY, skippedDates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
-                    missedState, sourceJson, 0, targetDate, intervalDays, anchorDate);
+                    missedState, sourceJson, 0, null, null, targetDate, intervalDays, anchorDate);
         }
 
         private StoredAlarm(
@@ -156,7 +158,8 @@ public final class AlarmDeliveryModels {
                 String vibrationPattern, int vibrationIntensity, Set<String> skippedDates,
                 long nextTriggerAtMs, long occurrenceGeneration, String occurrenceId,
                 String lastClaimedOccurrenceId, MissedState missedState, String sourceJson,
-                int snoozeCount, String targetDate, int intervalDays, String anchorDate) {
+                int snoozeCount, Integer snoozeIntervalMinutes, Integer snoozeMaxCount,
+                String targetDate, int intervalDays, String anchorDate) {
             if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
                 throw new IllegalArgumentException("Invalid alarm time");
             }
@@ -192,6 +195,8 @@ public final class AlarmDeliveryModels {
             this.missedState = missedState == null ? MissedState.NONE : missedState;
             this.sourceJson = sourceJson == null ? "" : sourceJson;
             this.snoozeCount = Math.max(0, snoozeCount);
+            this.snoozeIntervalMinutes = snoozeIntervalMinutes;
+            this.snoozeMaxCount = snoozeMaxCount;
             this.targetDate = normalizeDateField(targetDate);
             this.intervalDays = intervalDays;
             this.anchorDate = normalizeDateField(anchorDate);
@@ -215,7 +220,17 @@ public final class AlarmDeliveryModels {
                     quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
                     targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
-                    missedState, sourceJson, count, targetDate, intervalDays, anchorDate);
+                    missedState, sourceJson, count, snoozeIntervalMinutes, snoozeMaxCount,
+                    targetDate, intervalDays, anchorDate);
+        }
+
+        public StoredAlarm withSnoozeOverrides(Integer intervalMinutes, Integer maxCount) {
+            return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
+                    targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
+                    nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
+                    missedState, sourceJson, snoozeCount, intervalMinutes, maxCount,
+                    targetDate, intervalDays, anchorDate);
         }
 
         public StoredAlarm withSkippedDates(Set<String> dates) {
@@ -223,7 +238,8 @@ public final class AlarmDeliveryModels {
                     quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
                     targetVolumePercent, vibrationPattern, vibrationIntensity, dates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
-                    missedState, sourceJson, snoozeCount, targetDate, intervalDays, anchorDate);
+                    missedState, sourceJson, snoozeCount, snoozeIntervalMinutes, snoozeMaxCount,
+                    targetDate, intervalDays, anchorDate);
         }
 
         public StoredAlarm withTargetDate(String nextTargetDate) {
@@ -231,7 +247,8 @@ public final class AlarmDeliveryModels {
                     quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
                     targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
-                    missedState, sourceJson, snoozeCount, nextTargetDate, intervalDays, anchorDate);
+                    missedState, sourceJson, snoozeCount, snoozeIntervalMinutes, snoozeMaxCount,
+                    nextTargetDate, intervalDays, anchorDate);
         }
 
         public StoredAlarm withIntervalSchedule(int nextIntervalDays, String nextAnchorDate) {
@@ -239,7 +256,8 @@ public final class AlarmDeliveryModels {
                     quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
                     targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
-                    missedState, sourceJson, snoozeCount, targetDate, nextIntervalDays, nextAnchorDate);
+                    missedState, sourceJson, snoozeCount, snoozeIntervalMinutes, snoozeMaxCount,
+                    targetDate, nextIntervalDays, nextAnchorDate);
         }
 
         public StoredAlarm withAudioHaptics(
@@ -251,8 +269,8 @@ public final class AlarmDeliveryModels {
                     quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, nextCrescendoSeconds,
                     nextTargetVolumePercent, nextVibrationPattern, nextVibrationIntensity,
                     skippedDates, nextTriggerAtMs, occurrenceGeneration, occurrenceId,
-                    lastClaimedOccurrenceId, missedState, sourceJson, snoozeCount, targetDate,
-                    intervalDays, anchorDate);
+                    lastClaimedOccurrenceId, missedState, sourceJson, snoozeCount,
+                    snoozeIntervalMinutes, snoozeMaxCount, targetDate, intervalDays, anchorDate);
         }
 
         public StoredAlarm withEnabled(boolean value) {
@@ -286,7 +304,8 @@ public final class AlarmDeliveryModels {
                     quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
                     targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
                     nextTrigger, nextGeneration, nextOccurrence, nextClaimed, nextMissed,
-                    sourceJson, snoozeCount, targetDate, intervalDays, anchorDate);
+                    sourceJson, snoozeCount, snoozeIntervalMinutes, snoozeMaxCount, targetDate,
+                    intervalDays, anchorDate);
         }
     }
 
