@@ -25,21 +25,38 @@ public class LocalizationManager {
     public static final String LANG_ZH = "zh";
     public static final String LANG_EN = "en";
 
+    private static volatile String sCachedLanguage;
+
     public static String getLanguage(Context context) {
+        String cached = sCachedLanguage;
+        if (cached != null) {
+            return cached;
+        }
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        return prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM);
+        String loaded = prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM);
+        if (loaded == null) {
+            loaded = LANG_SYSTEM;
+        }
+        sCachedLanguage = loaded;
+        return loaded;
+    }
+
+    public static void invalidateCache() {
+        sCachedLanguage = null;
     }
 
     public static void setLanguage(Context context, String langCode) {
+        String normalized = langCode != null ? langCode : LANG_SYSTEM;
+        sCachedLanguage = normalized;
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        prefs.edit().putString(KEY_APP_LANGUAGE, langCode).apply();
+        prefs.edit().putString(KEY_APP_LANGUAGE, normalized).apply();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             LocaleManager lm = context.getSystemService(LocaleManager.class);
             if (lm != null) {
-                if (LANG_ZH.equals(langCode)) {
+                if (LANG_ZH.equals(normalized)) {
                     lm.setApplicationLocales(new LocaleList(Locale.SIMPLIFIED_CHINESE));
-                } else if (LANG_EN.equals(langCode)) {
+                } else if (LANG_EN.equals(normalized)) {
                     lm.setApplicationLocales(new LocaleList(Locale.ENGLISH));
                 } else {
                     lm.setApplicationLocales(LocaleList.getEmptyLocaleList());
