@@ -119,6 +119,11 @@
     <string name="choose_ringtone">选择</string>
     <string name="alarm_volume">闹钟音量</string>
     <string name="crescendo_duration">音量渐强</string>
+    <string name="gradual_volume">音量渐强</string>
+    <string name="gradual_volume_summary">响铃时由轻渐强，平稳过渡到目标音量</string>
+    <string name="crescendo_use_global_default">跟随全局默认</string>
+    <string name="crescendo_using_global_default">当前跟随全局默认（%1$s）</string>
+    <string name="crescendo_overrides_global_default">已覆盖全局默认（%1$s）</string>
     <string name="crescendo_off">关闭</string>
     <string name="crescendo_seconds">%1$d 秒</string>
     <string name="vibrate_on_ring">响铃时振动</string>
