@@ -80,6 +80,7 @@ POLICY_SOURCES=(
   "app/src/com/edom/alarm/ui/VacationCalendarAccessibilityHelper.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmDeliveryModels.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmScheduleStore.java"
+  "core/src/com/edom/alarm/core/scheduler/AlarmSnapshotCache.java"
   "core/src/com/edom/alarm/core/scheduler/SynchronizedAlarmScheduleStore.java"
   "core/src/com/edom/alarm/core/scheduler/NextOccurrenceCalculator.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmRegistrationGateway.java"
