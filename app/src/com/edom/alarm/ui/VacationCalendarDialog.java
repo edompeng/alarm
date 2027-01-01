@@ -518,7 +518,10 @@ public class VacationCalendarDialog extends AlarmDialog {
                 "",
                 "",
                 MissedState.NONE,
-                "");
+                "",
+                mAlarm.targetDate,
+                mAlarm.intervalDays,
+                mAlarm.anchorDate);
     }
 
     private class CalendarGridAdapter extends BaseAdapter {
