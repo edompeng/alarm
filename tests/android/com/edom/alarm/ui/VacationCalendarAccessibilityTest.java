@@ -7,7 +7,12 @@ import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertTrue;
 import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
 import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.CellState;
 import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.CellStatus;
+import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.MonthMetadata;
+import java.text.SimpleDateFormat;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
+import java.util.Calendar;
 import java.util.Locale;
 
 public final class VacationCalendarAccessibilityTest {
@@ -160,5 +165,106 @@ public final class VacationCalendarAccessibilityTest {
                         "已清除 1 个跳过日期",
                         "已清除 %1$d 个跳过日期"),
                 "Chinese clear many announcement");
+
+        // 6. Cached formatter reuse and prebuilt-formatter overloads
+        DateTimeFormatter cachedEn = VacationCalendarAccessibilityHelper.fullDateFormatter(Locale.ENGLISH);
+        DateTimeFormatter cachedEnSecond = VacationCalendarAccessibilityHelper.fullDateFormatter(Locale.ENGLISH);
+        assertTrue(cachedEn == cachedEnSecond, "fullDateFormatter should reuse cached English instance");
+
+        DateTimeFormatter cachedZh =
+                VacationCalendarAccessibilityHelper.fullDateFormatter(Locale.SIMPLIFIED_CHINESE);
+        DateTimeFormatter cachedZhSecond =
+                VacationCalendarAccessibilityHelper.fullDateFormatter(Locale.SIMPLIFIED_CHINESE);
+        assertTrue(cachedZh == cachedZhSecond, "fullDateFormatter should reuse cached Chinese instance");
+
+        DateTimeFormatter baselineEn = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
+                .withLocale(Locale.ENGLISH);
+        DateTimeFormatter baselineZh = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
+                .withLocale(Locale.SIMPLIFIED_CHINESE);
+        for (int day = 1; day <= 31; day++) {
+            LocalDate date = LocalDate.of(2027, 1, day);
+            String expectedEn = date.format(baselineEn);
+            String expectedZh = date.format(baselineZh);
+            assertEquals(expectedEn,
+                    VacationCalendarAccessibilityHelper.formatAccessibleDate(date, Locale.ENGLISH),
+                    "Cached English date formatting must match baseline for " + date);
+            assertEquals(expectedEn,
+                    VacationCalendarAccessibilityHelper.formatAccessibleDate(date, cachedEn),
+                    "Prebuilt English formatter overload must match baseline for " + date);
+            assertEquals(expectedZh,
+                    VacationCalendarAccessibilityHelper.formatAccessibleDate(date, Locale.SIMPLIFIED_CHINESE),
+                    "Cached Chinese date formatting must match baseline for " + date);
+            assertEquals(expectedZh,
+                    VacationCalendarAccessibilityHelper.formatAccessibleDate(date, cachedZh),
+                    "Prebuilt Chinese formatter overload must match baseline for " + date);
+            assertEquals(
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.ENGLISH, day == 15, "Today"),
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.ENGLISH, cachedEn, day == 15, "Today"),
+                    "Prebuilt English cell description overload must match baseline for " + date);
+            assertEquals(
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.SIMPLIFIED_CHINESE, day == 15, "今天"),
+                    VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                            date, Locale.SIMPLIFIED_CHINESE, cachedZh, day == 15, "今天"),
+                    "Prebuilt Chinese cell description overload must match baseline for " + date);
+        }
+
+        // 7. Month header formatting matches SimpleDateFormat baseline across locales
+        int[][] sampleMonths = {
+                {2026, 2}, // 28-day month
+                {2028, 2}, // 29-day leap-year month
+                {2026, 4}, // 30-day month
+                {2027, 1}  // 31-day month
+        };
+        for (int[] ym : sampleMonths) {
+            int year = ym[0];
+            int month = ym[1];
+            Calendar cal = Calendar.getInstance();
+            cal.clear();
+            cal.set(year, month - 1, 1);
+
+            String expectedEnHeader = new SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(cal.getTime());
+            String expectedZhHeader = new SimpleDateFormat("yyyy年M月", Locale.SIMPLIFIED_CHINESE)
+                    .format(cal.getTime());
+            assertEquals(expectedEnHeader,
+                    VacationCalendarAccessibilityHelper.formatMonthHeader(year, month, Locale.ENGLISH),
+                    "English month header must match SimpleDateFormat for " + year + "-" + month);
+            assertEquals(expectedZhHeader,
+                    VacationCalendarAccessibilityHelper.formatMonthHeader(year, month, Locale.SIMPLIFIED_CHINESE),
+                    "Chinese month header must match SimpleDateFormat for " + year + "-" + month);
+
+            // 8. MonthMetadata matches Calendar-based offset, day count, dates, and item IDs
+            int expectedOffset = (cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY + 7) % 7;
+            int expectedDays = cal.getActualMaximum(Calendar.DAY_OF_MONTH);
+            MonthMetadata metadata = VacationCalendarAccessibilityHelper.buildMonthMetadata(year, month);
+            assertEquals(year, metadata.year, "metadata year");
+            assertEquals(month, metadata.month, "metadata month");
+            assertEquals(expectedOffset, metadata.firstDayOffset, "firstDayOffset for " + year + "-" + month);
+            assertEquals(expectedDays, metadata.daysInMonth, "daysInMonth for " + year + "-" + month);
+            assertEquals(expectedOffset + expectedDays, metadata.cellCount(),
+                    "cellCount for " + year + "-" + month);
+            assertEquals(expectedDays, metadata.dates.length, "dates length for " + year + "-" + month);
+
+            for (int pos = 0; pos < metadata.cellCount(); pos++) {
+                if (pos < expectedOffset) {
+                    assertTrue(metadata.isBlankPosition(pos), "position " + pos + " should be blank");
+                    assertTrue(metadata.dateForPosition(pos) == null, "blank date should be null");
+                    assertEquals(-1L - pos, metadata.itemIdForPosition(pos),
+                            "blank item ID at position " + pos);
+                } else {
+                    int expectedDay = pos - expectedOffset + 1;
+                    LocalDate expectedDate = LocalDate.of(year, month, expectedDay);
+                    long expectedItemId = year * 10000L + month * 100L + expectedDay;
+                    assertFalse(metadata.isBlankPosition(pos), "position " + pos + " should not be blank");
+                    assertEquals(expectedDay, metadata.dayForPosition(pos), "dayForPosition at " + pos);
+                    assertEquals(expectedDate, metadata.dateForPosition(pos), "dateForPosition at " + pos);
+                    assertEquals(expectedDate, metadata.dates[expectedDay - 1], "dates[] entry");
+                    assertEquals(expectedItemId, metadata.itemIdForPosition(pos),
+                            "itemIdForPosition at " + pos);
+                }
+            }
+        }
     }
 }
