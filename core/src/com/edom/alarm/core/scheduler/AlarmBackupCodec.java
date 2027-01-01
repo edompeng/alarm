@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Predicate;
 
 /**
@@ -36,8 +37,13 @@ public final class AlarmBackupCodec {
     public static final String LANG_ZH = "zh";
     public static final String LANG_EN = "en";
     public static final int NAP_PRESET_COUNT = 4;
+    public static final String SILENT_RINGTONE_URI = AlarmRingtoneMode.SILENT_RINGTONE_URI;
 
     private AlarmBackupCodec() {}
+
+    public static boolean isSilentRingtone(String ringtoneUri) {
+        return AlarmRingtoneMode.isSilent(ringtoneUri);
+    }
 
     public enum ImportMode {
         MERGE,
@@ -87,6 +93,8 @@ public final class AlarmBackupCodec {
         public final boolean deleteExpiredAlarmsEnabled;
         public final String holidaySyncUrl;
         public final List<NapPreset> quickNapPresets;
+        public final Set<String> cachedHolidayDates;
+        public final Set<String> cachedWorkdayDates;
 
         public BackupSettings(
                 String language,
@@ -98,6 +106,32 @@ public final class AlarmBackupCodec {
                 boolean deleteExpiredAlarmsEnabled,
                 String holidaySyncUrl,
                 List<NapPreset> quickNapPresets) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    powerButtonDismissEnabled,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    Collections.emptySet(),
+                    Collections.emptySet());
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                boolean powerButtonDismissEnabled,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates) {
             this.language = validateLanguage(language);
             this.advanceNotificationEnabled = advanceNotificationEnabled;
             this.advanceNotificationMinutes = validateAdvanceMinutes(advanceNotificationMinutes);
@@ -114,6 +148,62 @@ public final class AlarmBackupCodec {
                 copy.add(Objects.requireNonNull(preset, "preset"));
             }
             this.quickNapPresets = Collections.unmodifiableList(copy);
+            Set<String> holidays = validateIsoDateSet(cachedHolidayDates, "cachedHolidayDates");
+            Set<String> workdays = validateIsoDateSet(cachedWorkdayDates, "cachedWorkdayDates");
+            for (String date : holidays) {
+                if (workdays.contains(date)) {
+                    throw new IllegalArgumentException(
+                            "Overlapping date between cachedHolidayDates and cachedWorkdayDates: " + date);
+                }
+            }
+            this.cachedHolidayDates = holidays;
+            this.cachedWorkdayDates = workdays;
+        }
+    }
+
+    public static final class MergeResult {
+        public final List<StoredAlarm> alarms;
+        public final int ringtoneFallbackCount;
+
+        public MergeResult(List<StoredAlarm> alarms, int ringtoneFallbackCount) {
+            this.alarms = Collections.unmodifiableList(new ArrayList<>(Objects.requireNonNull(alarms, "alarms")));
+            this.ringtoneFallbackCount = Math.max(0, ringtoneFallbackCount);
+        }
+    }
+
+    public static final class ImportCommitResult {
+        public final boolean committed;
+        public final boolean conflictDetected;
+        public final List<StoredAlarm> previousAlarms;
+        public final List<StoredAlarm> committedAlarms;
+        public final int ringtoneFallbackCount;
+
+        private ImportCommitResult(
+                boolean committed,
+                boolean conflictDetected,
+                List<StoredAlarm> previousAlarms,
+                List<StoredAlarm> committedAlarms,
+                int ringtoneFallbackCount) {
+            this.committed = committed;
+            this.conflictDetected = conflictDetected;
+            this.previousAlarms = Collections.unmodifiableList(
+                    new ArrayList<>(Objects.requireNonNull(previousAlarms, "previousAlarms")));
+            this.committedAlarms = Collections.unmodifiableList(
+                    new ArrayList<>(Objects.requireNonNull(committedAlarms, "committedAlarms")));
+            this.ringtoneFallbackCount = Math.max(0, ringtoneFallbackCount);
+        }
+
+        public static ImportCommitResult committed(
+                List<StoredAlarm> previousAlarms,
+                List<StoredAlarm> committedAlarms,
+                int ringtoneFallbackCount) {
+            return new ImportCommitResult(
+                    true, false, previousAlarms, committedAlarms, ringtoneFallbackCount);
+        }
+
+        public static ImportCommitResult conflict(List<StoredAlarm> currentAlarms) {
+            return new ImportCommitResult(
+                    false, true, currentAlarms, currentAlarms, 0);
         }
     }
 
@@ -137,7 +227,11 @@ public final class AlarmBackupCodec {
             Objects.requireNonNull(alarms, "alarms");
             List<StoredAlarm> sanitized = new ArrayList<>(alarms.size());
             for (StoredAlarm alarm : alarms) {
-                sanitized.add(sanitizeAlarm(Objects.requireNonNull(alarm, "alarm")));
+                StoredAlarm nonNull = Objects.requireNonNull(alarm, "alarm");
+                if (nonNull.quickNap) {
+                    continue;
+                }
+                sanitized.add(sanitizeAlarm(nonNull));
             }
             this.alarms = Collections.unmodifiableList(sanitized);
         }
@@ -187,10 +281,94 @@ public final class AlarmBackupCodec {
     }
 
     /**
+     * Pre-resolves ringtone availability outside the schedule store's critical section so
+     * external I/O never runs under the store lock.
+     */
+    public static Map<String, Boolean> resolveRingtoneAvailability(
+            List<StoredAlarm> imported, Predicate<String> isRingtoneAvailable) {
+        Objects.requireNonNull(imported, "imported");
+        Objects.requireNonNull(isRingtoneAvailable, "isRingtoneAvailable");
+        Map<String, Boolean> availability = new LinkedHashMap<>();
+        for (StoredAlarm alarm : imported) {
+            if (alarm == null || alarm.quickNap) {
+                continue;
+            }
+            String uri = alarm.ringtoneUri;
+            if (uri == null || uri.trim().isEmpty() || isSilentRingtone(uri)) {
+                continue;
+            }
+            if (!availability.containsKey(uri)) {
+                availability.put(uri, isRingtoneAvailable.test(uri));
+            }
+        }
+        return Collections.unmodifiableMap(availability);
+    }
+
+    /**
+     * Returns true when both alarm snapshots contain identical durable and runtime alarm state.
+     * Used in REPLACE mode to detect concurrent additions, edits, deletions, or triggers.
+     */
+    public static boolean hasSameAlarmState(List<StoredAlarm> expected, List<StoredAlarm> actual) {
+        Objects.requireNonNull(expected, "expected");
+        Objects.requireNonNull(actual, "actual");
+        if (expected.size() != actual.size()) {
+            return false;
+        }
+        for (int i = 0; i < expected.size(); i++) {
+            if (!sameAlarmState(expected.get(i), actual.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameAlarmState(StoredAlarm a, StoredAlarm b) {
+        return a.id == b.id
+                && a.hour == b.hour
+                && a.minute == b.minute
+                && a.enabled == b.enabled
+                && a.repeatMode == b.repeatMode
+                && a.daysBitmask == b.daysBitmask
+                && a.quickNap == b.quickNap
+                && a.vibrateEnabled == b.vibrateEnabled
+                && a.crescendoSeconds == b.crescendoSeconds
+                && a.targetVolumePercent == b.targetVolumePercent
+                && Objects.equals(a.vibrationPattern, b.vibrationPattern)
+                && a.vibrationIntensity == b.vibrationIntensity
+                && a.intervalDays == b.intervalDays
+                && a.nextTriggerAtMs == b.nextTriggerAtMs
+                && a.occurrenceGeneration == b.occurrenceGeneration
+                && a.snoozeCount == b.snoozeCount
+                && a.missedState == b.missedState
+                && Objects.equals(a.label, b.label)
+                && Objects.equals(a.ringtoneUri, b.ringtoneUri)
+                && Objects.equals(a.ringtoneTitle, b.ringtoneTitle)
+                && Objects.equals(a.skippedDates, b.skippedDates)
+                && Objects.equals(a.targetDate, b.targetDate)
+                && Objects.equals(a.anchorDate, b.anchorDate)
+                && Objects.equals(a.occurrenceId, b.occurrenceId)
+                && Objects.equals(a.lastClaimedOccurrenceId, b.lastClaimedOccurrenceId);
+    }
+
+    /**
      * Merges or replaces existing alarms with sanitized imported alarms, falling back to the
      * default alarm sound when an imported {@code ringtoneUri} is unavailable on the device.
      */
     public static List<StoredAlarm> mergeAlarms(
+            List<StoredAlarm> existing,
+            List<StoredAlarm> imported,
+            ImportMode mode,
+            Predicate<String> isRingtoneAvailable,
+            String defaultRingtoneTitle) {
+        return mergeAlarmsWithReport(
+                existing, imported, mode, isRingtoneAvailable, defaultRingtoneTitle).alarms;
+    }
+
+    /**
+     * Merges or replaces existing alarms with sanitized imported alarms and reports how many
+     * imported alarms fell back to the default alarm sound.
+     */
+    public static MergeResult mergeAlarmsWithReport(
             List<StoredAlarm> existing,
             List<StoredAlarm> imported,
             ImportMode mode,
@@ -206,6 +384,7 @@ public final class AlarmBackupCodec {
         List<StoredAlarm> result = new ArrayList<>();
         Set<Long> usedIds = new HashSet<>();
         long maxId = 0L;
+        int ringtoneFallbackCount = 0;
 
         if (mode == ImportMode.MERGE) {
             for (StoredAlarm alarm : existing) {
@@ -218,11 +397,24 @@ public final class AlarmBackupCodec {
         }
 
         for (StoredAlarm candidate : imported) {
-            StoredAlarm resolved = resolveRingtone(
-                    sanitizeAlarm(candidate), isRingtoneAvailable, fallbackTitle);
+            if (candidate.quickNap) {
+                continue;
+            }
+            StoredAlarm sanitized = sanitizeAlarm(candidate);
+            boolean fellBack = sanitized.ringtoneUri != null
+                    && !sanitized.ringtoneUri.isEmpty()
+                    && !isSilentRingtone(sanitized.ringtoneUri)
+                    && !isRingtoneAvailable.test(sanitized.ringtoneUri);
+            StoredAlarm resolved = fellBack
+                    ? fallbackRingtone(sanitized, fallbackTitle)
+                    : sanitized;
 
             if (mode == ImportMode.MERGE && hasEquivalentAlarm(result, resolved)) {
                 continue;
+            }
+
+            if (fellBack) {
+                ringtoneFallbackCount++;
             }
 
             long targetId = resolved.id;
@@ -240,18 +432,10 @@ public final class AlarmBackupCodec {
             result.add(resolved);
         }
 
-        return Collections.unmodifiableList(result);
+        return new MergeResult(result, ringtoneFallbackCount);
     }
 
-    private static StoredAlarm resolveRingtone(
-            StoredAlarm alarm, Predicate<String> isRingtoneAvailable, String defaultRingtoneTitle) {
-        if (alarm.ringtoneUri == null || alarm.ringtoneUri.isEmpty()
-                || AlarmRingtoneMode.isSilent(alarm.ringtoneUri)) {
-            return alarm;
-        }
-        if (isRingtoneAvailable.test(alarm.ringtoneUri)) {
-            return alarm;
-        }
+    private static StoredAlarm fallbackRingtone(StoredAlarm alarm, String defaultRingtoneTitle) {
         return new StoredAlarm(
                 alarm.id,
                 alarm.hour,
@@ -327,10 +511,11 @@ public final class AlarmBackupCodec {
                     && alarm.targetVolumePercent == candidate.targetVolumePercent
                     && Objects.equals(alarm.vibrationPattern, candidate.vibrationPattern)
                     && alarm.vibrationIntensity == candidate.vibrationIntensity
+                    && alarm.intervalDays == candidate.intervalDays
                     && Objects.equals(alarm.label, candidate.label)
+                    && Objects.equals(alarm.ringtoneUri, candidate.ringtoneUri)
                     && Objects.equals(alarm.skippedDates, candidate.skippedDates)
                     && Objects.equals(alarm.targetDate, candidate.targetDate)
-                    && alarm.intervalDays == candidate.intervalDays
                     && Objects.equals(alarm.anchorDate, candidate.anchorDate)) {
                 return true;
             }
@@ -370,7 +555,9 @@ public final class AlarmBackupCodec {
             }
             out.append('\n');
         }
-        out.append("    ]\n");
+        out.append("    ],\n");
+        appendStringArrayField(out, 4, "cachedHolidayDates", s.cachedHolidayDates, true);
+        appendStringArrayField(out, 4, "cachedWorkdayDates", s.cachedWorkdayDates, false);
         out.append("  },\n");
 
         // Alarms
@@ -531,6 +718,11 @@ public final class AlarmBackupCodec {
                 presets = defaultNapPresets();
             }
 
+            Set<String> cachedHolidayDates = decodeIsoDateArray(
+                    map, "cachedHolidayDates", "settings.cachedHolidayDates");
+            Set<String> cachedWorkdayDates = decodeIsoDateArray(
+                    map, "cachedWorkdayDates", "settings.cachedWorkdayDates");
+
             return new BackupSettings(
                     language,
                     advEnabled,
@@ -540,7 +732,9 @@ public final class AlarmBackupCodec {
                     powerDismiss,
                     deleteExpired,
                     holidayUrl,
-                    presets);
+                    presets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates);
         } catch (IllegalArgumentException invalid) {
             throw new BackupFormatException(
                     BackupFormatException.Reason.INVALID_SCHEMA, invalid.getMessage());
@@ -613,7 +807,6 @@ public final class AlarmBackupCodec {
             if (!targetDate.isEmpty()) {
                 validateIsoDate(targetDate, prefix + ".targetDate");
             }
-
             int intervalDays = map.containsKey("intervalDays") && map.get("intervalDays") != null
                     ? requireInt(map.get("intervalDays"), prefix + ".intervalDays") : 0;
             if (intervalDays != 0
@@ -743,6 +936,39 @@ public final class AlarmBackupCodec {
         throw new IllegalArgumentException("Invalid holidaySyncUrl: must be HTTPS without credentials");
     }
 
+    private static Set<String> decodeIsoDateArray(
+            Map<String, Object> map, String key, String field) throws BackupFormatException {
+        Set<String> dates = new LinkedHashSet<>();
+        if (map.containsKey(key) && map.get(key) != null) {
+            List<Object> rawDates = requireArray(map.get(key), field);
+            for (int i = 0; i < rawDates.size(); i++) {
+                String date = requireString(rawDates.get(i), field + "[" + i + "]");
+                validateIsoDate(date, field + "[" + i + "]");
+                dates.add(date);
+            }
+        }
+        return dates;
+    }
+
+    private static Set<String> validateIsoDateSet(Set<String> dates, String field) {
+        if (dates == null || dates.isEmpty()) {
+            return Collections.emptySet();
+        }
+        TreeSet<String> sorted = new TreeSet<>();
+        for (String date : dates) {
+            if (date == null || !date.matches("^\\d{4}-\\d{2}-\\d{2}$")) {
+                throw new IllegalArgumentException("Invalid date in " + field + ": " + date);
+            }
+            try {
+                LocalDate.parse(date);
+            } catch (DateTimeParseException invalid) {
+                throw new IllegalArgumentException("Invalid calendar date in " + field + ": " + date);
+            }
+            sorted.add(date);
+        }
+        return Collections.unmodifiableSet(new LinkedHashSet<>(sorted));
+    }
+
     private static void validateIsoDate(String value, String field) throws BackupFormatException {
         if (!value.matches("^\\d{4}-\\d{2}-\\d{2}$")) {
             throw new BackupFormatException(BackupFormatException.Reason.INVALID_SCHEMA,
@@ -839,6 +1065,23 @@ public final class AlarmBackupCodec {
         appendJsonString(out, key);
         out.append(": ");
         appendJsonString(out, value == null ? "" : value);
+        if (comma) out.append(',');
+        out.append('\n');
+    }
+
+    private static void appendStringArrayField(
+            StringBuilder out, int indent, String key, Set<String> values, boolean comma) {
+        appendIndent(out, indent);
+        appendJsonString(out, key);
+        out.append(": [");
+        int idx = 0;
+        for (String value : values) {
+            if (idx++ > 0) {
+                out.append(", ");
+            }
+            appendJsonString(out, value);
+        }
+        out.append(']');
         if (comma) out.append(',');
         out.append('\n');
     }

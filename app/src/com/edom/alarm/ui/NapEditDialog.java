@@ -43,7 +43,9 @@ public class NapEditDialog extends AlarmDialog {
         setContentView(R.layout.dialog_nap_edit);
 
         TextView tvTitle = findViewById(R.id.tv_nap_edit_title);
-        tvTitle.setText(getContext().getString(R.string.nap_title_number, mSlotIndex));
+        String title = getContext().getString(R.string.nap_title_number, mSlotIndex);
+        tvTitle.setText(title);
+        applyDialogTitle(title, tvTitle);
 
         mEtDuration = findViewById(R.id.et_nap_duration);
         mEtDuration.setText(String.valueOf(mCurrentVal));

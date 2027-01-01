@@ -8,6 +8,7 @@
     <color name="text_primary">#E6F3F1</color>
     <color name="text_secondary">#AEC5C6</color>
     <color name="surface_tint">#213D3A</color>
+    <color name="ringtone_selected_bg">#80213D3A</color>
     <color name="outline">#749090</color>
     <color name="warning">#483421</color>
     <color name="warning_text">#FFD6AA</color>

@@ -102,6 +102,16 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
      * Used by manual JSON backup import.
      */
     public void replaceAll(List<StoredAlarm> alarms) {
+        replaceAllAtomically(alarms, null);
+    }
+
+    /**
+     * Replaces all persisted alarms, clears pending missed-alarm outcomes, and applies optional
+     * preference edits in a single atomic {@link SharedPreferences.Editor#commit()} transaction.
+     */
+    public void replaceAllAtomically(
+            List<StoredAlarm> alarms,
+            java.util.function.Consumer<SharedPreferences.Editor> additionalEdits) {
         Objects.requireNonNull(alarms, "alarms");
         synchronized (PREFERENCES_LOCK) {
             JSONArray encoded = new JSONArray();
@@ -116,14 +126,84 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 }
             }
             String serialized = encoded.toString();
-            if (!preferences.edit()
+            SharedPreferences.Editor editor = preferences.edit()
                     .putString(ALARMS_KEY, serialized)
-                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY)
-                    .commit()) {
+                    .putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY);
+            if (additionalEdits != null) {
+                additionalEdits.accept(editor);
+            }
+            if (!editor.commit()) {
                 snapshotCache.invalidate();
                 throw new IllegalStateException("Unable to durably write restored alarm state");
             }
             snapshotCache.update(serialized, encoded, decoded);
+        }
+    }
+
+    @Override
+    public AlarmBackupCodec.ImportCommitResult applyBackupImportAtomically(
+            List<StoredAlarm> importedAlarms,
+            AlarmBackupCodec.ImportMode mode,
+            List<StoredAlarm> expectedExisting,
+            java.util.function.Predicate<String> isRingtoneAvailable,
+            String defaultRingtoneTitle) {
+        return applyBackupImportAtomically(
+                importedAlarms, mode, expectedExisting, isRingtoneAvailable, defaultRingtoneTitle, null);
+    }
+
+    /**
+     * Re-reads current alarms, verifies REPLACE snapshot consistency, merges imported alarms using
+     * pre-resolved ringtone availability (no external I/O), and commits alarms plus optional
+     * preference edits in a single atomic {@link SharedPreferences.Editor#commit()} under
+     * {@code PREFERENCES_LOCK}.
+     */
+    public AlarmBackupCodec.ImportCommitResult applyBackupImportAtomically(
+            List<StoredAlarm> importedAlarms,
+            AlarmBackupCodec.ImportMode mode,
+            List<StoredAlarm> expectedExisting,
+            java.util.function.Predicate<String> isRingtoneAvailable,
+            String defaultRingtoneTitle,
+            java.util.function.Consumer<SharedPreferences.Editor> additionalEdits) {
+        Objects.requireNonNull(importedAlarms, "importedAlarms");
+        Objects.requireNonNull(mode, "mode");
+        Objects.requireNonNull(isRingtoneAvailable, "isRingtoneAvailable");
+        synchronized (PREFERENCES_LOCK) {
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+            List<StoredAlarm> currentExisting = snapshot.copyAlarms();
+            if (mode == AlarmBackupCodec.ImportMode.REPLACE
+                    && expectedExisting != null
+                    && !AlarmBackupCodec.hasSameAlarmState(expectedExisting, currentExisting)) {
+                return AlarmBackupCodec.ImportCommitResult.conflict(currentExisting);
+            }
+            AlarmBackupCodec.MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
+                    currentExisting, importedAlarms, mode, isRingtoneAvailable, defaultRingtoneTitle);
+            JSONArray encoded = new JSONArray();
+            List<StoredAlarm> decoded = new ArrayList<>(mergeResult.alarms.size());
+            for (StoredAlarm alarm : mergeResult.alarms) {
+                JSONObject encodedAlarm = encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null);
+                encoded.put(encodedAlarm);
+                try {
+                    decoded.add(decodeAlarm(encodedAlarm));
+                } catch (JSONException exception) {
+                    throw invalidStoredJson(ALARMS_KEY, exception);
+                }
+            }
+            String serialized = encoded.toString();
+            SharedPreferences.Editor editor = preferences.edit()
+                    .putString(ALARMS_KEY, serialized);
+            if (mode == AlarmBackupCodec.ImportMode.REPLACE) {
+                editor.putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY);
+            }
+            if (additionalEdits != null) {
+                additionalEdits.accept(editor);
+            }
+            if (!editor.commit()) {
+                snapshotCache.invalidate();
+                throw new IllegalStateException("Unable to durably write restored alarm state");
+            }
+            snapshotCache.update(serialized, encoded, decoded);
+            return AlarmBackupCodec.ImportCommitResult.committed(
+                    currentExisting, decoded, mergeResult.ringtoneFallbackCount);
         }
     }
 
