@@ -124,7 +124,7 @@ public class AlarmListAdapter extends BaseAdapter {
             this.ringtoneUri = ringtoneUri;
             this.ringtoneTitle = ringtoneTitle;
             this.vibrateEnabled = vibrateEnabled;
-            this.crescendoSeconds = CrescendoPolicy.normalizeAlarmOverrideSeconds(crescendoSeconds);
+            this.crescendoSeconds = CrescendoPolicy.normalizeAlarmOverride(crescendoSeconds);
             this.targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent);
             this.vibrationPattern = HapticWaveformFactory.normalizePatternName(vibrationPattern);
             this.vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(vibrationIntensity);

@@ -2,101 +2,91 @@ package com.edom.alarm.core.scheduler;
 
 import com.edom.alarm.core.audio.AlarmAudioCrescendo;
 
-/** One source for gradual volume (crescendo) resolution, presets, and perceptual volume curve. */
+/** One source for gradual volume increase (crescendo) defaults, overrides, and perceptual ramping. */
 public final class CrescendoPolicy {
     public static final int USE_GLOBAL_DEFAULT = -1;
     public static final int OFF_SECONDS = 0;
     public static final int DEFAULT_SECONDS = 15;
     public static final int MAX_SECONDS = AlarmAudioCrescendo.MAX_CRESCENDO_SECONDS;
-    public static final String KEY_SECONDS = "crescendo_seconds";
 
-    /** Supported global preset durations in seconds (0 = Off). */
     public static final int[] GLOBAL_PRESETS_SECONDS = {0, 5, 10, 15, 30, 60};
+    public static final int[] ALARM_PRESETS_SECONDS = {-1, 0, 5, 10, 15, 30, 60};
 
-    /** Supported per-alarm preset durations in seconds (-1 = Use global default, 0 = Off). */
-    public static final int[] ALARM_PRESETS_SECONDS = {USE_GLOBAL_DEFAULT, 0, 5, 10, 15, 30, 60};
+    public static final String KEY_CRESCENDO_SECONDS = "crescendo_seconds";
 
-    /** Interval between {@code MediaPlayer.setVolume} ramp ticks on the main looper. */
-    public static final long RAMP_STEP_MS = 100L;
+    /** Interval between {@code MediaPlayer.setVolume} ramp updates on the main looper. */
+    public static final long RAMP_INTERVAL_MS = 100L;
 
-    /** Minimum audible volume scalar so ramping alarms are heard immediately on start. */
-    public static final float MIN_AUDIBLE_FLOOR = 0.05f;
+    /** Minimum audible volume scalar so alarms are heard immediately at ramp start. */
+    public static final float AUDIBLE_FLOOR = 0.05f;
 
     public final int alarmOverrideSeconds;
-    public final int globalSeconds;
+    public final int globalDefaultSeconds;
     public final int effectiveSeconds;
 
-    public CrescendoPolicy(int alarmOverrideSeconds, int globalSeconds) {
-        this.alarmOverrideSeconds = normalizeAlarmOverrideSeconds(alarmOverrideSeconds);
-        this.globalSeconds = normalizeGlobalSeconds(globalSeconds);
+    public CrescendoPolicy(int alarmOverrideSeconds, int globalDefaultSeconds) {
+        this.alarmOverrideSeconds = normalizeAlarmOverride(alarmOverrideSeconds);
+        this.globalDefaultSeconds = normalizeGlobalDefault(globalDefaultSeconds);
         this.effectiveSeconds = this.alarmOverrideSeconds == USE_GLOBAL_DEFAULT
-                ? this.globalSeconds
+                ? this.globalDefaultSeconds
                 : this.alarmOverrideSeconds;
     }
 
     public boolean enabled() {
-        return effectiveSeconds > 0;
+        return effectiveSeconds > OFF_SECONDS;
     }
 
-    public boolean usesGlobalDefault() {
-        return alarmOverrideSeconds == USE_GLOBAL_DEFAULT;
-    }
-
-    public static int normalizeGlobalSeconds(int seconds) {
-        if (seconds < OFF_SECONDS) {
-            return DEFAULT_SECONDS;
-        }
-        return Math.min(seconds, MAX_SECONDS);
-    }
-
-    public static int normalizeAlarmOverrideSeconds(int seconds) {
-        if (seconds < OFF_SECONDS) {
-            return USE_GLOBAL_DEFAULT;
-        }
-        return Math.min(seconds, MAX_SECONDS);
-    }
-
-    public static int resolveEffectiveSeconds(int alarmOverrideSeconds, int globalSeconds) {
-        return new CrescendoPolicy(alarmOverrideSeconds, globalSeconds).effectiveSeconds;
+    public long effectiveDurationMs() {
+        return effectiveSeconds * 1000L;
     }
 
     /**
-     * Computes a perceptual (logarithmic-dB / exponential amplitude) volume scalar from
-     * {@link #MIN_AUDIBLE_FLOOR} up to {@code 1.0f} for the given elapsed milliseconds and
-     * crescendo duration.
+     * Computes the perceptual volume scalar in {@code [AUDIBLE_FLOOR, 1.0f]} (or {@code 1.0f}
+     * immediately when disabled) for the given elapsed wall-clock milliseconds.
      */
-    public static float calculatePerceptualVolume(long elapsedMs, int durationSeconds) {
-        return calculatePerceptualVolume(
-                elapsedMs, durationSeconds, AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT);
+    public float volumeAtElapsedMs(long elapsedMs) {
+        return volumeAtElapsedMs(elapsedMs, AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT);
     }
 
     /**
-     * Computes a perceptual volume scalar from {@code min(MIN_AUDIBLE_FLOOR, maxScalar)} up to
-     * {@code maxScalar} for the given elapsed milliseconds, crescendo duration, and target volume
-     * percentage.
+     * Computes the perceptual volume scalar scaled by {@code targetVolumePercent} in
+     * {@code [0, 100]} for the given elapsed wall-clock milliseconds.
      */
-    public static float calculatePerceptualVolume(
-            long elapsedMs, int durationSeconds, int targetVolumePercent) {
+    public float volumeAtElapsedMs(long elapsedMs, int targetVolumePercent) {
         float maxScalar = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent) / 100.0f;
         if (maxScalar <= 0.0f) {
             return 0.0f;
         }
-        if (durationSeconds <= 0) {
+        if (effectiveSeconds <= OFF_SECONDS) {
             return maxScalar;
         }
-        long totalMs = durationSeconds * 1000L;
+        long durationMs = effectiveDurationMs();
         if (elapsedMs <= 0L) {
-            return Math.min(MIN_AUDIBLE_FLOOR, maxScalar);
+            return AUDIBLE_FLOOR * maxScalar;
         }
-        if (elapsedMs >= totalMs) {
+        if (elapsedMs >= durationMs) {
             return maxScalar;
         }
-        float floor = Math.min(MIN_AUDIBLE_FLOOR, maxScalar);
-        double progress = (double) elapsedMs / (double) totalMs;
-        float volume = (float) (floor * Math.pow(maxScalar / floor, progress));
-        if (Float.isNaN(volume) || volume < floor) {
-            return floor;
+        float progress = (float) elapsedMs / (float) durationMs;
+        float curved = AUDIBLE_FLOOR + (1.0f - AUDIBLE_FLOOR) * progress * progress;
+        return Math.min(maxScalar, curved * maxScalar);
+    }
+
+    public static int resolveDurationSeconds(int alarmOverrideSeconds, int globalDefaultSeconds) {
+        return new CrescendoPolicy(alarmOverrideSeconds, globalDefaultSeconds).effectiveSeconds;
+    }
+
+    public static int normalizeAlarmOverride(int seconds) {
+        if (seconds < OFF_SECONDS) {
+            return USE_GLOBAL_DEFAULT;
         }
-        return Math.min(volume, maxScalar);
+        return Math.min(MAX_SECONDS, seconds);
+    }
+
+    public static int normalizeGlobalDefault(int seconds) {
+        if (seconds < OFF_SECONDS) {
+            return DEFAULT_SECONDS;
+        }
+        return Math.min(MAX_SECONDS, seconds);
     }
 }

@@ -131,8 +131,9 @@ public final class AlarmAudioHapticTest {
                 1L, 7, 30, true, 0, 0, "Wake", false,
                 null, "Default Alarm Sound", true,
                 Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
-        AlarmDeliveryTestSupport.assertEquals(CrescendoPolicy.USE_GLOBAL_DEFAULT,
-                legacy.crescendoSeconds, "default crescendoSeconds");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT, legacy.crescendoSeconds,
+                "default crescendoSeconds inherits global default");
         AlarmDeliveryTestSupport.assertEquals(100L, legacy.targetVolumePercent, "default targetVolumePercent");
         AlarmDeliveryTestSupport.assertEquals("CONTINUOUS", legacy.vibrationPattern, "default vibrationPattern");
         AlarmDeliveryTestSupport.assertEquals(100L, legacy.vibrationIntensity, "default vibrationIntensity");
@@ -174,9 +175,9 @@ public final class AlarmAudioHapticTest {
                 + "}";
         BackupDocument legacyDoc = AlarmBackupCodec.decode(legacyJson);
         StoredAlarm decodedLegacy = legacyDoc.alarms.get(0);
-        AlarmDeliveryTestSupport.assertEquals(CrescendoPolicy.USE_GLOBAL_DEFAULT,
-                decodedLegacy.crescendoSeconds,
-                "legacy JSON defaults crescendoSeconds to -1 (use global)");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT, decodedLegacy.crescendoSeconds,
+                "legacy JSON defaults crescendoSeconds to -1 (global default)");
         AlarmDeliveryTestSupport.assertEquals(100L, decodedLegacy.targetVolumePercent,
                 "legacy JSON defaults targetVolumePercent to 100");
         AlarmDeliveryTestSupport.assertEquals("CONTINUOUS", decodedLegacy.vibrationPattern,

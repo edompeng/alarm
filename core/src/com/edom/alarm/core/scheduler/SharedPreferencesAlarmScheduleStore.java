@@ -704,7 +704,7 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 getNullableInt(json, SnoozePolicy.KEY_MINUTES, "snoozeIntervalMinutes");
         Integer snoozeMaxCount =
                 getNullableInt(json, SnoozePolicy.KEY_LIMIT, "snoozeMaxCount");
-        int crescendoSeconds = CrescendoPolicy.normalizeAlarmOverrideSeconds(
+        int crescendoSeconds = CrescendoPolicy.normalizeAlarmOverride(
                 json.optInt("crescendoSeconds",
                         json.optInt("crescendo_seconds",
                                 CrescendoPolicy.USE_GLOBAL_DEFAULT)));
@@ -802,6 +802,15 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         return new SnoozePolicy(minutes, max, alarm.snoozeCount);
     }
 
+    public static CrescendoPolicy crescendoPolicy(Context context, StoredAlarm alarm) {
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
+        int globalSeconds = prefs.getInt(
+                CrescendoPolicy.KEY_CRESCENDO_SECONDS, CrescendoPolicy.DEFAULT_SECONDS);
+        int overrideSeconds = alarm == null
+                ? CrescendoPolicy.USE_GLOBAL_DEFAULT : alarm.crescendoSeconds;
+        return new CrescendoPolicy(overrideSeconds, globalSeconds);
+    }
+
     private static SnoozePolicy snoozePolicy(SharedPreferences prefs, JSONObject source, int count) {
         // Retain per-alarm settings written by previous releases. Global settings
         // control alarms without a per-alarm override.
@@ -810,20 +819,6 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         int max = source.optInt(SnoozePolicy.KEY_LIMIT, source.optInt("snoozeMaxCount",
                 prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT)));
         return new SnoozePolicy(minutes, max, count);
-    }
-
-    public static CrescendoPolicy crescendoPolicy(Context context, StoredAlarm alarm) {
-        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        return crescendoPolicy(prefs, alarm);
-    }
-
-    static CrescendoPolicy crescendoPolicy(SharedPreferences prefs, StoredAlarm alarm) {
-        int globalSeconds = prefs.getInt(
-                CrescendoPolicy.KEY_SECONDS, CrescendoPolicy.DEFAULT_SECONDS);
-        int alarmOverride = alarm == null
-                ? CrescendoPolicy.USE_GLOBAL_DEFAULT
-                : alarm.crescendoSeconds;
-        return new CrescendoPolicy(alarmOverride, globalSeconds);
     }
 
     private static MissedState parseMissedState(String value) {

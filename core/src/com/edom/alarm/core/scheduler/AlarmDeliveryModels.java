@@ -181,7 +181,7 @@ public final class AlarmDeliveryModels {
             this.ringtoneUri = ringtoneUri;
             this.ringtoneTitle = ringtoneTitle == null ? "Default Alarm Sound" : ringtoneTitle;
             this.vibrateEnabled = vibrateEnabled;
-            this.crescendoSeconds = CrescendoPolicy.normalizeAlarmOverrideSeconds(crescendoSeconds);
+            this.crescendoSeconds = CrescendoPolicy.normalizeAlarmOverride(crescendoSeconds);
             this.targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent);
             this.vibrationPattern = HapticWaveformFactory.normalizePatternName(vibrationPattern);
             this.vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(vibrationIntensity);

@@ -200,9 +200,9 @@ final class AlarmBackupStorage {
                     .putInt(SnoozePolicy.KEY_MINUTES, settings.snoozeIntervalMinutes)
                     .putInt(SnoozePolicy.KEY_LIMIT, settings.snoozeMaxCount)
                     .putInt(RingTimeoutPolicy.KEY_MINUTES, settings.ringTimeoutMinutes)
-                    .putInt(CrescendoPolicy.KEY_SECONDS, settings.crescendoSeconds)
                     .putBoolean(SettingsDialog.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
                     .putBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
+                    .putInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS, settings.crescendoSeconds)
                     .putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
                     .putString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, presets.get(0).unit)
                     .putInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, presets.get(1).value)
@@ -327,8 +327,6 @@ final class AlarmBackupStorage {
         }
         int ringTimeoutMinutes = RingTimeoutPolicy.clampMinutes(
                 prefs.getInt(RingTimeoutPolicy.KEY_MINUTES, RingTimeoutPolicy.DEFAULT_MINUTES));
-        int crescendoSeconds = CrescendoPolicy.normalizeGlobalSeconds(
-                prefs.getInt(CrescendoPolicy.KEY_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         boolean powerDismiss = prefs.getBoolean(
                 SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS);
         boolean deleteExpired = prefs.getBoolean(
@@ -349,6 +347,8 @@ final class AlarmBackupStorage {
         presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_4_VAL,
                 SettingsDialog.KEY_NAP_SLOT_4_UNIT, 60));
 
+        int crescendoSeconds = CrescendoPolicy.normalizeGlobalDefault(
+                prefs.getInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         HolidayRules holidayRules = HolidaySyncManager.rules(context);
         return new BackupSettings(
                 language,
@@ -357,13 +357,13 @@ final class AlarmBackupStorage {
                 snoozeMinutes,
                 snoozeLimit,
                 ringTimeoutMinutes,
-                crescendoSeconds,
                 powerDismiss,
                 deleteExpired,
                 holidayUrl,
                 presets,
                 holidayRules.holidays,
-                holidayRules.workdays);
+                holidayRules.workdays,
+                crescendoSeconds);
     }
 
     private static NapPreset readPreset(

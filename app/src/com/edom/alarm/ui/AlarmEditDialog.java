@@ -97,7 +97,7 @@ public class AlarmEditDialog extends AlarmDialog {
     private Button mBtnPickRingtone;
     private SeekBar mSbVolume;
     private TextView mTvVolumeValue;
-    private TextView mTvCrescendoGlobalHint;
+    private TextView mTvCrescendoSummary;
     private Spinner mSpCrescendo;
     private int mGlobalCrescendoSeconds = CrescendoPolicy.DEFAULT_SECONDS;
     private android.widget.Switch mSwVibrate;
@@ -150,11 +150,8 @@ public class AlarmEditDialog extends AlarmDialog {
         mBtnPickRingtone = findViewById(R.id.btn_pick_ringtone);
         mSbVolume = findViewById(R.id.sb_alarm_volume);
         mTvVolumeValue = findViewById(R.id.tv_alarm_volume_value);
-        mTvCrescendoGlobalHint = findViewById(R.id.tv_crescendo_global_hint);
+        mTvCrescendoSummary = findViewById(R.id.tv_crescendo_summary);
         mSpCrescendo = findViewById(R.id.sp_crescendo_duration);
-        mGlobalCrescendoSeconds = CrescendoPolicy.normalizeGlobalSeconds(
-                DirectBootStorage.alarmPreferences(getContext())
-                        .getInt(CrescendoPolicy.KEY_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         mSwVibrate = findViewById(R.id.sw_alarm_vibrate);
         mSpSnoozeMinutes = findViewById(R.id.sp_alarm_snooze_minutes);
         mSpSnoozeLimit = findViewById(R.id.sp_alarm_snooze_limit);
@@ -163,7 +160,19 @@ public class AlarmEditDialog extends AlarmDialog {
         mSbVibrationIntensity = findViewById(R.id.sb_vibration_intensity);
         mTvVibrationIntensityValue = findViewById(R.id.tv_vibration_intensity_value);
 
+        mGlobalCrescendoSeconds = CrescendoPolicy.normalizeGlobalDefault(
+                DirectBootStorage.alarmPreferences(getContext()).getInt(
+                        CrescendoPolicy.KEY_CRESCENDO_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         setupAudioHapticSpinners();
+        mSpCrescendo.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                updateCrescendoSummary(selectedCrescendoSeconds());
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
         mSbVolume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
@@ -823,24 +832,13 @@ public class AlarmEditDialog extends AlarmDialog {
             } else if (seconds == CrescendoPolicy.OFF_SECONDS) {
                 crescendoLabels[i] = getContext().getString(R.string.crescendo_off);
             } else {
-                crescendoLabels[i] = getContext().getString(R.string.crescendo_sec_short, seconds);
+                crescendoLabels[i] = getContext().getString(R.string.crescendo_seconds, seconds);
             }
         }
         ArrayAdapter<String> crescendoAdapter = new ArrayAdapter<>(
                 getContext(), android.R.layout.simple_spinner_item, crescendoLabels);
         crescendoAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         mSpCrescendo.setAdapter(crescendoAdapter);
-        mSpCrescendo.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                updateCrescendoGlobalHint(selectedCrescendoSeconds());
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-                updateCrescendoGlobalHint(CrescendoPolicy.USE_GLOBAL_DEFAULT);
-            }
-        });
 
         String[] patternLabels = new String[] {
             getContext().getString(R.string.vibration_pattern_heartbeat),
@@ -864,8 +862,9 @@ public class AlarmEditDialog extends AlarmDialog {
         mSbVolume.setProgress(clampedVolume);
         updatePercentText(mTvVolumeValue, clampedVolume);
 
-        mSpCrescendo.setSelection(crescendoIndexFor(crescendoSeconds));
-        updateCrescendoGlobalHint(CrescendoPolicy.normalizeAlarmOverrideSeconds(crescendoSeconds));
+        int normalizedCrescendo = CrescendoPolicy.normalizeAlarmOverride(crescendoSeconds);
+        mSpCrescendo.setSelection(crescendoIndexFor(normalizedCrescendo));
+        updateCrescendoSummary(normalizedCrescendo);
 
         mSwVibrate.setChecked(vibrateEnabled);
         updateVibrationControlsEnabled(vibrateEnabled);
@@ -887,17 +886,20 @@ public class AlarmEditDialog extends AlarmDialog {
         view.setText(getContext().getString(R.string.percent_format, percent));
     }
 
-    private void updateCrescendoGlobalHint(int alarmOverrideSeconds) {
-        if (mTvCrescendoGlobalHint == null) {
+    private void updateCrescendoSummary(int selectedSeconds) {
+        if (mTvCrescendoSummary == null) {
             return;
         }
         String globalLabel = mGlobalCrescendoSeconds == CrescendoPolicy.OFF_SECONDS
                 ? getContext().getString(R.string.crescendo_off)
-                : getContext().getString(R.string.crescendo_sec_short, mGlobalCrescendoSeconds);
-        int textRes = alarmOverrideSeconds == CrescendoPolicy.USE_GLOBAL_DEFAULT
-                ? R.string.crescendo_using_global_default
-                : R.string.crescendo_overrides_global_default;
-        mTvCrescendoGlobalHint.setText(getContext().getString(textRes, globalLabel));
+                : getContext().getString(R.string.crescendo_seconds, mGlobalCrescendoSeconds);
+        if (selectedSeconds == CrescendoPolicy.USE_GLOBAL_DEFAULT) {
+            mTvCrescendoSummary.setText(getContext().getString(
+                    R.string.crescendo_using_global_default, globalLabel));
+        } else {
+            mTvCrescendoSummary.setText(getContext().getString(
+                    R.string.crescendo_overrides_global_default, globalLabel));
+        }
     }
 
     private int selectedCrescendoSeconds() {
@@ -917,7 +919,7 @@ public class AlarmEditDialog extends AlarmDialog {
     }
 
     private static int crescendoIndexFor(int seconds) {
-        int normalized = CrescendoPolicy.normalizeAlarmOverrideSeconds(seconds);
+        int normalized = CrescendoPolicy.normalizeAlarmOverride(seconds);
         if (normalized == CrescendoPolicy.USE_GLOBAL_DEFAULT) {
             return 0;
         }

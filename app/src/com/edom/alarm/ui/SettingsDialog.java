@@ -78,7 +78,7 @@ public class SettingsDialog extends AlarmDialog {
     private static final String STATE_DELETE_EXPIRED = "delete_expired";
     private static final String STATE_SNOOZE_MINUTES_POS = "snooze_minutes_pos";
     private static final String STATE_SNOOZE_LIMIT_POS = "snooze_limit_pos";
-    private static final String STATE_CRESCENDO_DEFAULT_POS = "crescendo_default_pos";
+    private static final String STATE_CRESCENDO_POS = "crescendo_pos";
     private static final String STATE_RING_TIMEOUT_POS = "ring_timeout_pos";
     private static final String[] STATE_NAP_VAL_KEYS = {
             "nap_1_val", "nap_2_val", "nap_3_val", "nap_4_val"
@@ -207,6 +207,10 @@ public class SettingsDialog extends AlarmDialog {
 
         int[] intervals = {1, 5, 10, 15, 20, 30, 60};
         int[] limits = {0, 1, 2, 3, 5, -1};
+        int[] crescendoPresets = CrescendoPolicy.GLOBAL_PRESETS_SECONDS;
+        mSpCrescendoDefault = findViewById(R.id.sp_crescendo_default);
+        populateCrescendo(mSpCrescendoDefault, crescendoPresets,
+                prefs.getInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         mSpSnoozeMinutes = findViewById(R.id.sp_snooze_minutes);
         mSpSnoozeLimit = findViewById(R.id.sp_snooze_limit);
         mSpRingTimeout = findViewById(R.id.sp_ring_timeout_minutes);
@@ -214,10 +218,6 @@ public class SettingsDialog extends AlarmDialog {
                 prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES));
         populateSnooze(mSpSnoozeLimit, limits, false,
                 prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT));
-        mSpCrescendoDefault = findViewById(R.id.sp_crescendo_default);
-        populateCrescendoDefault(mSpCrescendoDefault,
-                CrescendoPolicy.normalizeGlobalSeconds(
-                        prefs.getInt(CrescendoPolicy.KEY_SECONDS, CrescendoPolicy.DEFAULT_SECONDS)));
         populateRingTimeout(RingTimeoutPolicy.clampMinutes(
                 prefs.getInt(RingTimeoutPolicy.KEY_MINUTES, RingTimeoutPolicy.DEFAULT_MINUTES)));
         mSwAdvance.setOnCheckedChangeListener((view, checked) ->
@@ -360,10 +360,10 @@ public class SettingsDialog extends AlarmDialog {
             SharedPreferences.Editor editor = prefs.edit()
                     .putBoolean(KEY_ADVANCE_ENABLED, mSwAdvance.isChecked())
                     .putInt(KEY_ADVANCE_MINUTES, selectedAdvMinutes)
+                    .putInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS,
+                            crescendoPresets[mSpCrescendoDefault.getSelectedItemPosition()])
                     .putInt(SnoozePolicy.KEY_MINUTES, intervals[mSpSnoozeMinutes.getSelectedItemPosition()])
                     .putInt(SnoozePolicy.KEY_LIMIT, limits[mSpSnoozeLimit.getSelectedItemPosition()])
-                    .putInt(CrescendoPolicy.KEY_SECONDS,
-                            CrescendoPolicy.GLOBAL_PRESETS_SECONDS[mSpCrescendoDefault.getSelectedItemPosition()])
                     .putInt(RingTimeoutPolicy.KEY_MINUTES, selectedRingTimeoutMinutes())
                     .putBoolean(KEY_POWER_DISMISS, mSwPowerDismiss.isChecked())
                     .putBoolean(KEY_DELETE_EXPIRED_ALARMS, mSwDeleteExpired.isChecked());
@@ -433,7 +433,7 @@ public class SettingsDialog extends AlarmDialog {
             state.putInt(STATE_SNOOZE_LIMIT_POS, mSpSnoozeLimit.getSelectedItemPosition());
         }
         if (mSpCrescendoDefault != null) {
-            state.putInt(STATE_CRESCENDO_DEFAULT_POS, mSpCrescendoDefault.getSelectedItemPosition());
+            state.putInt(STATE_CRESCENDO_POS, mSpCrescendoDefault.getSelectedItemPosition());
         }
         if (mSpRingTimeout != null) {
             state.putInt(STATE_RING_TIMEOUT_POS, mSpRingTimeout.getSelectedItemPosition());
@@ -481,7 +481,7 @@ public class SettingsDialog extends AlarmDialog {
         }
         restoreSpinnerSelection(mSpSnoozeMinutes, state, STATE_SNOOZE_MINUTES_POS);
         restoreSpinnerSelection(mSpSnoozeLimit, state, STATE_SNOOZE_LIMIT_POS);
-        restoreSpinnerSelection(mSpCrescendoDefault, state, STATE_CRESCENDO_DEFAULT_POS);
+        restoreSpinnerSelection(mSpCrescendoDefault, state, STATE_CRESCENDO_POS);
         restoreSpinnerSelection(mSpRingTimeout, state, STATE_RING_TIMEOUT_POS);
         for (int i = 0; i < NAP_SLOT_COUNT; i++) {
             restoreNapSlotState(state, mEtSlotVals[i], mSpSlotUnits[i], STATE_NAP_VAL_KEYS[i], STATE_NAP_UNIT_KEYS[i]);
@@ -610,21 +610,21 @@ public class SettingsDialog extends AlarmDialog {
         spinner.setSelection(index);
     }
 
-    private void populateCrescendoDefault(Spinner spinner, int selectedSeconds) {
-        int[] presets = CrescendoPolicy.GLOBAL_PRESETS_SECONDS;
-        String[] labels = new String[presets.length];
+    private void populateCrescendo(Spinner spinner, int[] values, int selected) {
+        int normalized = CrescendoPolicy.normalizeGlobalDefault(selected);
+        String[] labels = new String[values.length];
         int index = 0;
         int bestDiff = Integer.MAX_VALUE;
-        for (int i = 0; i < presets.length; i++) {
-            int seconds = presets[i];
-            labels[i] = seconds == CrescendoPolicy.OFF_SECONDS
-                    ? mActivity.getString(R.string.crescendo_off)
-                    : mActivity.getString(R.string.crescendo_seconds, seconds);
-            int diff = Math.abs(seconds - selectedSeconds);
+        for (int i = 0; i < values.length; i++) {
+            int value = values[i];
+            int diff = Math.abs(value - normalized);
             if (diff < bestDiff) {
                 bestDiff = diff;
                 index = i;
             }
+            labels[i] = value == CrescendoPolicy.OFF_SECONDS
+                    ? mActivity.getString(R.string.crescendo_off)
+                    : mActivity.getString(R.string.crescendo_seconds, value);
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 mActivity, android.R.layout.simple_spinner_item, labels);
