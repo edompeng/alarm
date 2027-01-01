@@ -16,6 +16,7 @@ import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import com.edom.alarm.core.scheduler.AlarmSystemScheduler;
 import com.edom.alarm.core.scheduler.AlarmTriggerReceiver;
 import com.edom.alarm.core.scheduler.AndroidRingtoneUriPermissionGateway;
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.DefaultNextOccurrenceCalculator;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.DirectBootStoragePolicy;
@@ -185,6 +186,7 @@ public final class AlarmApplication extends Application {
     }
 
     private Intent createRingingIntent(StoredAlarm alarm) {
+        CrescendoPolicy crescendo = SharedPreferencesAlarmScheduleStore.crescendoPolicy(this, alarm);
         return new Intent(this, AlarmRingingService.class)
                 .setAction(AlarmRingingService.ACTION_START)
                 .putExtra(AlarmRingingService.EXTRA_ALARM_ID, alarm.id)
@@ -192,7 +194,7 @@ public final class AlarmApplication extends Application {
                 .putExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS, alarm.nextTriggerAtMs)
                 .putExtra(AlarmRingingService.EXTRA_RINGTONE_URI, alarm.ringtoneUri)
                 .putExtra(AlarmRingingService.EXTRA_VIBRATE_ENABLED, alarm.vibrateEnabled)
-                .putExtra(AlarmRingingService.EXTRA_CRESCENDO_SECONDS, alarm.crescendoSeconds)
+                .putExtra(AlarmRingingService.EXTRA_CRESCENDO_SECONDS, crescendo.effectiveSeconds)
                 .putExtra(AlarmRingingService.EXTRA_TARGET_VOLUME_PERCENT, alarm.targetVolumePercent)
                 .putExtra(AlarmRingingService.EXTRA_VIBRATION_PATTERN, alarm.vibrationPattern)
                 .putExtra(AlarmRingingService.EXTRA_VIBRATION_INTENSITY, alarm.vibrationIntensity);
