@@ -79,6 +79,7 @@ POLICY_SOURCES=(
   "core/src/com/edom/alarm/core/scheduler/RingTimeoutPolicy.java"
   "core/src/com/edom/alarm/core/scheduler/SnoozePolicy.java"
   "app/src/com/edom/alarm/ui/AlarmDisplayFormatter.java"
+  "app/src/com/edom/alarm/ui/AlarmSkipUiPolicy.java"
   "app/src/com/edom/alarm/ui/AlarmUiFormatter.java"
   "app/src/com/edom/alarm/ui/BackupTransferCoordinator.java"
   "app/src/com/edom/alarm/ui/CustomRingtoneResolver.java"

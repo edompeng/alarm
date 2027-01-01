@@ -4,8 +4,10 @@
     <string name="statutory_workdays">Statutory Workdays</string>
     <string name="statutory_rest_days">Statutory Rest Days</string>
     <string name="quick_nap">Quick Nap</string>
+    <string name="skip_today">Skip Today</string>
     <string name="quick_nap_label">Quick Nap (%1$s)</string>
     <string name="skip_next">Skip Next</string>
+    <string name="vacation_short">Vacation</string>
     <string name="vacation_mode">Vacation Mode (Skip Multiple Days)</string>
     <string name="alarm_options">Alarm Options</string>
     <string name="settings">Settings</string>
@@ -88,6 +90,7 @@
     <string name="oem_settings_samsung_btn">Allow Background Activity &amp; Never Sleep</string>
     <string name="alarm_protection_open_settings_failed">Unable to open system settings page</string>
     <string name="clear_skips">Clear all</string>
+    <string name="clear_skips_confirm">Clear all skipped dates for this alarm?</string>
     <string name="alarm_ringing">Alarm ringing</string>
     <string name="dismiss_alarm">Dismiss alarm</string>
     <string name="alarm_notification_channel">Alarm ringing</string>
@@ -171,10 +174,9 @@
     <string name="day_list_separator">", "</string>
     <string name="repeat_once_on_date">Ring Once · %1$s</string>
     <string name="repeat_every_n_days">Every %1$d days</string>
-    <string name="skip_next_for">Skip next ring for %1$s, %2$s</string>
+    <string name="skip_today_for">Skip Today for %1$s, %2$s</string>
+    <string name="skip_next_for">Skip Next for %1$s, %2$s</string>
     <string name="toast_skip_next_rescheduled">Skipped. Next ring: %1$s</string>
-    <string name="toast_skip_next_disabled">Skipped next ring; one-time alarm switched off</string>
-    <string name="toast_skip_next_deleted">Skipped next ring; one-time alarm removed</string>
     <string name="vacation_badge_format">Vacation (%1$d skipped)</string>
 
     <!-- Skip Confirmation Dialog -->
@@ -235,6 +237,12 @@
     <string name="calendar_status_cleared_one">Cleared 1 skipped date</string>
     <string name="calendar_status_cleared_many">Cleared %1$d skipped dates</string>
     <string name="calendar_status_cleared_none">No skipped dates to clear</string>
+    <string name="manage_skips">Manage skips</string>
+    <string name="edit_skips_none">No skipped dates</string>
+    <string name="edit_skips_one">1 skipped date</string>
+    <string name="edit_skips_many">%1$d skipped dates</string>
+    <string name="calendar_summary_with_next">%1$s · Next ring: %2$s</string>
+    <string name="calendar_summary_no_next">%1$s · No upcoming ring</string>
     <string name="ring_in_days_minutes">%1$d d %2$d min</string>
     <string name="snooze_duration">Snooze length</string>
     <string name="snooze_max">Snooze limit</string>
