@@ -121,24 +121,22 @@ public class OemPermissionHelper {
      */
     @SuppressLint("BatteryLife")
     public static void requestIgnoreBatteryOptimizations(Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            boolean alreadyIgnored = false;
-            try {
-                PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-                alreadyIgnored = pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
-            } catch (Exception ignored) {
-            }
-            if (alreadyIgnored) {
-                return;
-            }
-            Intent[] intents = new Intent[] {
-                new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:" + context.getPackageName())),
-                new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:" + context.getPackageName()))
-            };
-            launchFirstResolvable(context, intents);
+        boolean alreadyIgnored = false;
+        try {
+            PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            alreadyIgnored = pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
+        } catch (Exception ignored) {
         }
+        if (alreadyIgnored) {
+            return;
+        }
+        Intent[] intents = new Intent[] {
+            new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + context.getPackageName())),
+            new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + context.getPackageName()))
+        };
+        launchFirstResolvable(context, intents);
     }
 }
