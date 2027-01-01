@@ -26,6 +26,8 @@ import android.util.Log;
 import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.challenge.MathChallenge;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.ui.LocalizationManager;
@@ -43,6 +45,7 @@ public final class AlarmRingingService extends Service {
     public static final String EXTRA_OCCURRENCE_ID = "extra_occurrence_id";
     public static final String EXTRA_RINGTONE_URI = "extra_ringtone_uri";
     public static final String EXTRA_VIBRATE_ENABLED = "extra_vibrate_enabled";
+    public static final String EXTRA_CHALLENGE_SOLVED = "extra_challenge_solved";
     public static final String SILENT_RINGTONE_URI = AlarmRingtoneMode.SILENT_RINGTONE_URI;
 
     static final String CHANNEL_ID = "channel_smart_alarm_high_priority";
@@ -98,6 +101,10 @@ public final class AlarmRingingService extends Service {
                     return START_NOT_STICKY;
                 }
                 if (ACTION_DISMISS.equals(intent.getAction())) {
+                    if (requiresChallengeForDismiss(intent)) {
+                        openChallengeActivity(activeAlarmId, activeOccurrenceId, activeTriggerAtMs);
+                        return START_NOT_STICKY;
+                    }
                     completeActiveOccurrence(activeAlarmId, activeOccurrenceId);
                 }
                 stopSelf();
@@ -206,14 +213,8 @@ public final class AlarmRingingService extends Service {
             StoredAlarm alarm, String occurrence, long trigger, PendingIntent onFallbackDismiss,
             boolean audioFailed) {
         Context localized = LocalizationManager.wrapContext(context);
-        Intent presentation = new Intent(context, RingingActivity.class)
-                .setAction(ACTION_START)
-                .setData(new Uri.Builder().scheme("alarm").authority("show")
-                        .appendPath(occurrence).build())
-                .putExtra(EXTRA_ALARM_ID, alarm.id)
-                .putExtra(EXTRA_OCCURRENCE_ID, occurrence)
-                .putExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS, trigger)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent presentation = createRingingActivityIntent(
+                context, alarm.id, occurrence, trigger, false);
         PendingIntent fullScreen = PendingIntent.getActivity(context,
                 AlarmDeliveryPolicy.deterministicRequestCode(alarm.id), presentation,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -256,9 +257,61 @@ public final class AlarmRingingService extends Service {
                     localized.getString(R.string.snooze_action, policy.minutes),
                     android.R.drawable.ic_lock_idle_alarm));
         }
-        return builder.addAction(commandAction(context, alarm.id, occurrence, ACTION_DISMISS,
-                localized.getString(R.string.dismiss_alarm),
-                android.R.drawable.ic_menu_close_clear_cancel)).build();
+        Notification.Action dismissAction;
+        if (RingingKeyPolicy.resolveNotificationDismiss(isMathChallengeEnabled(context))
+                == RingingKeyPolicy.ActionOutcome.OPEN_CHALLENGE) {
+            Intent challengeIntent = createRingingActivityIntent(
+                    context, alarm.id, occurrence, trigger, true);
+            PendingIntent challengePending = PendingIntent.getActivity(context,
+                    AlarmDeliveryPolicy.deterministicRequestCode(alarm.id), challengeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            dismissAction = new Notification.Action.Builder(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    localized.getString(R.string.dismiss_alarm),
+                    challengePending).build();
+        } else {
+            dismissAction = commandAction(context, alarm.id, occurrence, ACTION_DISMISS,
+                    localized.getString(R.string.dismiss_alarm),
+                    android.R.drawable.ic_menu_close_clear_cancel);
+        }
+        return builder.addAction(dismissAction).build();
+    }
+
+    private static boolean isMathChallengeEnabled(Context context) {
+        return DirectBootStorage.alarmPreferences(context).getBoolean(
+                MathChallenge.KEY_ENABLED, MathChallenge.DEFAULT_ENABLED);
+    }
+
+    private boolean requiresChallengeForDismiss(Intent intent) {
+        return !intent.getBooleanExtra(EXTRA_CHALLENGE_SOLVED, false)
+                && RingingKeyPolicy.resolveDismissRequest(isMathChallengeEnabled(this))
+                        == RingingKeyPolicy.ActionOutcome.OPEN_CHALLENGE;
+    }
+
+    private void openChallengeActivity(long alarmId, String occurrenceId, long triggerAtMs) {
+        try {
+            startActivity(createRingingActivityIntent(
+                    this, alarmId, occurrenceId, triggerAtMs, true));
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "Unable to open math challenge activity", failure);
+        }
+    }
+
+    private static Intent createRingingActivityIntent(Context context, long alarmId,
+            String occurrence, long trigger, boolean openChallenge) {
+        Intent intent = new Intent(context, RingingActivity.class)
+                .setAction(ACTION_START)
+                .setData(new Uri.Builder().scheme("alarm")
+                        .authority(openChallenge ? "challenge" : "show")
+                        .appendPath(occurrence).build())
+                .putExtra(EXTRA_ALARM_ID, alarmId)
+                .putExtra(EXTRA_OCCURRENCE_ID, occurrence)
+                .putExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS, trigger)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (openChallenge) {
+            intent.putExtra(RingingActivity.EXTRA_OPEN_CHALLENGE, true);
+        }
+        return intent;
     }
 
     private static Notification.Action commandAction(Context context, long alarmId, String occurrence,
@@ -545,6 +598,10 @@ public final class AlarmRingingService extends Service {
             if (!scheduleSnooze(alarmId, occurrenceId)) {
                 return false;
             }
+        } else if (ACTION_DISMISS.equals(intent.getAction()) && requiresChallengeForDismiss(intent)) {
+            openChallengeActivity(alarmId, occurrenceId,
+                    alarm.nextTriggerAtMs > 0L ? alarm.nextTriggerAtMs : System.currentTimeMillis());
+            return false;
         } else {
             completeActiveOccurrence(alarmId, occurrenceId);
         }
@@ -632,6 +689,14 @@ public final class AlarmRingingService extends Service {
                     // The ringing screen was not on top (for example the display just
                     // timed out); keep ringing instead of dismissing silently.
                     Log.i(TAG, "Ignoring screen-off without a visible ringing screen");
+                    return;
+                }
+                RingingKeyPolicy.ActionOutcome outcome = RingingKeyPolicy.resolvePowerKey(
+                        true, isMathChallengeEnabled(AlarmRingingService.this));
+                if (outcome == RingingKeyPolicy.ActionOutcome.OPEN_CHALLENGE) {
+                    Log.i(TAG, "Power button pressed with math challenge active; opening challenge for alarm "
+                            + alarmId);
+                    openChallengeActivity(alarmId, activeOccurrenceId, activeTriggerAtMs);
                     return;
                 }
                 Log.i(TAG, "Power button pressed; dismissing alarm " + alarmId);

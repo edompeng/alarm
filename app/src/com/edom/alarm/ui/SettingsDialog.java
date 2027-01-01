@@ -17,6 +17,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.challenge.MathChallenge;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 
@@ -42,6 +44,12 @@ public class SettingsDialog extends AlarmDialog {
     public static final String KEY_ADVANCE_MINUTES = "advance_notif_minutes";
     public static final String KEY_POWER_DISMISS = "power_button_dismiss_enabled";
     public static final boolean DEFAULT_POWER_DISMISS = RingingSwipeGuard.DEFAULT_POWER_DISMISS;
+    public static final String KEY_VOLUME_KEY_ACTION = RingingKeyPolicy.KEY_VOLUME_ACTION;
+    public static final String DEFAULT_VOLUME_KEY_ACTION = RingingKeyPolicy.DEFAULT_VOLUME_ACTION;
+    public static final String KEY_MATH_CHALLENGE_ENABLED = MathChallenge.KEY_ENABLED;
+    public static final boolean DEFAULT_MATH_CHALLENGE_ENABLED = MathChallenge.DEFAULT_ENABLED;
+    public static final String KEY_MATH_CHALLENGE_DIFFICULTY = MathChallenge.KEY_DIFFICULTY;
+    public static final int DEFAULT_MATH_CHALLENGE_DIFFICULTY = MathChallenge.DEFAULT_DIFFICULTY;
     public static final String KEY_DELETE_EXPIRED_ALARMS = "delete_expired_alarms_enabled";
     public static final boolean DEFAULT_DELETE_EXPIRED_ALARMS = true;
 
@@ -61,6 +69,9 @@ public class SettingsDialog extends AlarmDialog {
     private static final String STATE_ADVANCE_ENABLED = "advance_enabled";
     private static final String STATE_ADVANCE_TIME_ID = "advance_time_id";
     private static final String STATE_POWER_DISMISS = "power_dismiss";
+    private static final String STATE_VOLUME_KEY_POS = "volume_key_pos";
+    private static final String STATE_MATH_CHALLENGE_ENABLED = "math_challenge_enabled";
+    private static final String STATE_MATH_DIFFICULTY_ID = "math_difficulty_id";
     private static final String STATE_DELETE_EXPIRED = "delete_expired";
     private static final String STATE_SNOOZE_MINUTES_POS = "snooze_minutes_pos";
     private static final String STATE_SNOOZE_LIMIT_POS = "snooze_limit_pos";
@@ -85,6 +96,10 @@ public class SettingsDialog extends AlarmDialog {
     private RadioGroup mRgLanguage;
     private Switch mSwAdvance;
     private Switch mSwPowerDismiss;
+    private Spinner mSpVolumeKeyAction;
+    private Switch mSwMathChallenge;
+    private View mLayoutMathDifficulty;
+    private RadioGroup mRgMathDifficulty;
     private Switch mSwDeleteExpired;
     private RadioGroup mRgAdvanceTime;
     private Spinner mSpSnoozeMinutes;
@@ -160,6 +175,51 @@ public class SettingsDialog extends AlarmDialog {
         // Ringing behaviour: allow the power button to stop the current ring
         mSwPowerDismiss = findViewById(R.id.sw_power_button_dismiss);
         mSwPowerDismiss.setChecked(prefs.getBoolean(KEY_POWER_DISMISS, DEFAULT_POWER_DISMISS));
+
+        // Ringing behaviour: volume key action (Snooze, Dismiss, Do nothing)
+        RingingKeyPolicy.VolumeAction[] volumeActions = {
+                RingingKeyPolicy.VolumeAction.SNOOZE,
+                RingingKeyPolicy.VolumeAction.DISMISS,
+                RingingKeyPolicy.VolumeAction.NONE
+        };
+        String[] volumeLabels = {
+                mActivity.getString(R.string.volume_action_snooze),
+                mActivity.getString(R.string.volume_action_dismiss),
+                mActivity.getString(R.string.volume_action_none)
+        };
+        mSpVolumeKeyAction = findViewById(R.id.sp_volume_key_action);
+        ArrayAdapter<String> volumeAdapter = new ArrayAdapter<>(
+                mActivity, android.R.layout.simple_spinner_item, volumeLabels);
+        volumeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mSpVolumeKeyAction.setAdapter(volumeAdapter);
+        RingingKeyPolicy.VolumeAction savedVolumeAction = RingingKeyPolicy.VolumeAction.fromPreference(
+                prefs.getString(KEY_VOLUME_KEY_ACTION, DEFAULT_VOLUME_KEY_ACTION));
+        int volumeIndex = 0;
+        for (int i = 0; i < volumeActions.length; i++) {
+            if (volumeActions[i] == savedVolumeAction) {
+                volumeIndex = i;
+                break;
+            }
+        }
+        mSpVolumeKeyAction.setSelection(volumeIndex);
+
+        // Ringing behaviour: optional math challenge
+        mSwMathChallenge = findViewById(R.id.sw_math_challenge);
+        mLayoutMathDifficulty = findViewById(R.id.layout_math_difficulty);
+        mRgMathDifficulty = findViewById(R.id.rg_math_difficulty);
+        boolean mathEnabled = prefs.getBoolean(
+                KEY_MATH_CHALLENGE_ENABLED, DEFAULT_MATH_CHALLENGE_ENABLED);
+        mSwMathChallenge.setChecked(mathEnabled);
+        mLayoutMathDifficulty.setVisibility(mathEnabled ? View.VISIBLE : View.GONE);
+        mSwMathChallenge.setOnCheckedChangeListener((view, checked) ->
+                mLayoutMathDifficulty.setVisibility(checked ? View.VISIBLE : View.GONE));
+        int mathDifficulty = MathChallenge.normalizeDifficulty(
+                prefs.getInt(KEY_MATH_CHALLENGE_DIFFICULTY, DEFAULT_MATH_CHALLENGE_DIFFICULTY));
+        if (mathDifficulty == MathChallenge.DIFFICULTY_MEDIUM) {
+            ((RadioButton) findViewById(R.id.rb_math_medium)).setChecked(true);
+        } else {
+            ((RadioButton) findViewById(R.id.rb_math_easy)).setChecked(true);
+        }
 
         // Alarm lifecycle: delete alarms that can never ring again
         mSwDeleteExpired = findViewById(R.id.sw_delete_expired_alarms);
@@ -323,12 +383,25 @@ public class SettingsDialog extends AlarmDialog {
             }
             boolean langChanged = !selectedLang.equals(currentLang);
 
+            int selectedVolumePos = mSpVolumeKeyAction.getSelectedItemPosition();
+            RingingKeyPolicy.VolumeAction selectedVolumeAction =
+                    selectedVolumePos >= 0 && selectedVolumePos < volumeActions.length
+                            ? volumeActions[selectedVolumePos]
+                            : RingingKeyPolicy.VolumeAction.SNOOZE;
+            int selectedMathDifficulty =
+                    mRgMathDifficulty.getCheckedRadioButtonId() == R.id.rb_math_medium
+                            ? MathChallenge.DIFFICULTY_MEDIUM
+                            : MathChallenge.DIFFICULTY_EASY;
+
             prefs.edit()
                     .putBoolean(KEY_ADVANCE_ENABLED, mSwAdvance.isChecked())
                     .putInt(KEY_ADVANCE_MINUTES, selectedAdvMinutes)
                     .putInt(SnoozePolicy.KEY_MINUTES, intervals[mSpSnoozeMinutes.getSelectedItemPosition()])
                     .putInt(SnoozePolicy.KEY_LIMIT, limits[mSpSnoozeLimit.getSelectedItemPosition()])
                     .putBoolean(KEY_POWER_DISMISS, mSwPowerDismiss.isChecked())
+                    .putString(KEY_VOLUME_KEY_ACTION, selectedVolumeAction.toPreference())
+                    .putBoolean(KEY_MATH_CHALLENGE_ENABLED, mSwMathChallenge.isChecked())
+                    .putInt(KEY_MATH_CHALLENGE_DIFFICULTY, selectedMathDifficulty)
                     .putBoolean(KEY_DELETE_EXPIRED_ALARMS, mSwDeleteExpired.isChecked())
                     .putInt(KEY_NAP_SLOT_1_VAL, s1)
                     .putString(KEY_NAP_SLOT_1_UNIT, u1)
@@ -390,6 +463,15 @@ public class SettingsDialog extends AlarmDialog {
         if (mSwPowerDismiss != null) {
             state.putBoolean(STATE_POWER_DISMISS, mSwPowerDismiss.isChecked());
         }
+        if (mSpVolumeKeyAction != null) {
+            state.putInt(STATE_VOLUME_KEY_POS, mSpVolumeKeyAction.getSelectedItemPosition());
+        }
+        if (mSwMathChallenge != null) {
+            state.putBoolean(STATE_MATH_CHALLENGE_ENABLED, mSwMathChallenge.isChecked());
+        }
+        if (mRgMathDifficulty != null) {
+            state.putInt(STATE_MATH_DIFFICULTY_ID, mRgMathDifficulty.getCheckedRadioButtonId());
+        }
         if (mSwDeleteExpired != null) {
             state.putBoolean(STATE_DELETE_EXPIRED, mSwDeleteExpired.isChecked());
         }
@@ -436,6 +518,21 @@ public class SettingsDialog extends AlarmDialog {
         }
         if (mSwPowerDismiss != null && state.containsKey(STATE_POWER_DISMISS)) {
             mSwPowerDismiss.setChecked(state.getBoolean(STATE_POWER_DISMISS, DEFAULT_POWER_DISMISS));
+        }
+        restoreSpinnerSelection(mSpVolumeKeyAction, state, STATE_VOLUME_KEY_POS);
+        if (mSwMathChallenge != null && state.containsKey(STATE_MATH_CHALLENGE_ENABLED)) {
+            boolean mathEnabled = state.getBoolean(
+                    STATE_MATH_CHALLENGE_ENABLED, DEFAULT_MATH_CHALLENGE_ENABLED);
+            mSwMathChallenge.setChecked(mathEnabled);
+            if (mLayoutMathDifficulty != null) {
+                mLayoutMathDifficulty.setVisibility(mathEnabled ? View.VISIBLE : View.GONE);
+            }
+        }
+        if (mRgMathDifficulty != null && state.containsKey(STATE_MATH_DIFFICULTY_ID)) {
+            int diffId = state.getInt(STATE_MATH_DIFFICULTY_ID, View.NO_ID);
+            if (diffId != View.NO_ID) {
+                mRgMathDifficulty.check(diffId);
+            }
         }
         if (mSwDeleteExpired != null && state.containsKey(STATE_DELETE_EXPIRED)) {
             mSwDeleteExpired.setChecked(
