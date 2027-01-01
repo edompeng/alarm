@@ -6,9 +6,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.ListView;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.edom.alarm.R;
+import com.edom.alarm.core.audio.AlarmAudioCrescendo;
+import com.edom.alarm.core.audio.HapticWaveformFactory;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
@@ -36,6 +39,10 @@ public class AlarmListAdapter extends BaseAdapter {
         public String ringtoneUri;
         public String ringtoneTitle;
         public boolean vibrateEnabled;
+        public int crescendoSeconds;
+        public int targetVolumePercent;
+        public String vibrationPattern;
+        public int vibrationIntensity;
         public List<String> skippedDates;
         public Integer snoozeIntervalMinutes;
         public Integer snoozeMaxCount;
@@ -52,7 +59,7 @@ public class AlarmListAdapter extends BaseAdapter {
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
                               int repeatMode, int daysBitmask, String label) {
             this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, false, null,
-                    "Default Alarm Sound", true, new ArrayList<>(), "", 0, "");
+                    "Default Alarm Sound", true, new ArrayList<>());
         }
 
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
@@ -60,16 +67,24 @@ public class AlarmListAdapter extends BaseAdapter {
                               boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
                               boolean vibrateEnabled, List<String> skippedDates) {
             this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
-                    ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates, "", 0, "", null, null);
+                    ringtoneUri, ringtoneTitle, vibrateEnabled,
+                    AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
+                    HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
+                    HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY,
+                    skippedDates, "", 0, "", null, null);
         }
 
         public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
                               int repeatMode, int daysBitmask, String label,
                               boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
-                              boolean vibrateEnabled, List<String> skippedDates,
+                              boolean vibrateEnabled, int crescendoSeconds,
+                              int targetVolumePercent, String vibrationPattern,
+                              int vibrationIntensity, List<String> skippedDates,
                               String targetDate, int intervalDays, String anchorDate) {
             this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
-                    ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates,
+                    ringtoneUri, ringtoneTitle, vibrateEnabled, crescendoSeconds,
+                    targetVolumePercent, vibrationPattern, vibrationIntensity, skippedDates,
                     targetDate, intervalDays, anchorDate, null, null);
         }
 
@@ -77,6 +92,24 @@ public class AlarmListAdapter extends BaseAdapter {
                               int repeatMode, int daysBitmask, String label,
                               boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
                               boolean vibrateEnabled, List<String> skippedDates,
+                              String targetDate, int intervalDays, String anchorDate,
+                              Integer snoozeIntervalMinutes, Integer snoozeMaxCount) {
+            this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
+                    ringtoneUri, ringtoneTitle, vibrateEnabled,
+                    AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
+                    HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
+                    HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY,
+                    skippedDates, targetDate, intervalDays, anchorDate,
+                    snoozeIntervalMinutes, snoozeMaxCount);
+        }
+
+        public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
+                              int repeatMode, int daysBitmask, String label,
+                              boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
+                              boolean vibrateEnabled, int crescendoSeconds,
+                              int targetVolumePercent, String vibrationPattern,
+                              int vibrationIntensity, List<String> skippedDates,
                               String targetDate, int intervalDays, String anchorDate,
                               Integer snoozeIntervalMinutes, Integer snoozeMaxCount) {
             this.id = id;
@@ -90,6 +123,10 @@ public class AlarmListAdapter extends BaseAdapter {
             this.ringtoneUri = ringtoneUri;
             this.ringtoneTitle = ringtoneTitle != null ? ringtoneTitle : "Default Alarm Sound";
             this.vibrateEnabled = vibrateEnabled;
+            this.crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(crescendoSeconds);
+            this.targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent);
+            this.vibrationPattern = HapticWaveformFactory.normalizePatternName(vibrationPattern);
+            this.vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(vibrationIntensity);
             this.skippedDates = skippedDates != null ? new ArrayList<>(skippedDates) : new ArrayList<>();
             this.snoozeIntervalMinutes = snoozeIntervalMinutes;
             this.snoozeMaxCount = snoozeMaxCount;
@@ -137,7 +174,12 @@ public class AlarmListAdapter extends BaseAdapter {
                     intervalDays,
                     safeAnchor)
                     .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount)
-                    .withSnoozeOverrides(snoozeIntervalMinutes, snoozeMaxCount);
+                    .withSnoozeOverrides(snoozeIntervalMinutes, snoozeMaxCount)
+                    .withAudioHaptics(
+                            crescendoSeconds,
+                            targetVolumePercent,
+                            vibrationPattern,
+                            vibrationIntensity);
         }
     }
 
@@ -159,6 +201,7 @@ public class AlarmListAdapter extends BaseAdapter {
     }
 
     private final Context mContext;
+    private final String[] mWeekdayNames;
     private final List<AlarmItemModel> mItems = new ArrayList<>();
     private OnAlarmToggleListener mToggleListener;
     private OnAlarmClickListener mClickListener;
@@ -167,6 +210,15 @@ public class AlarmListAdapter extends BaseAdapter {
 
     public AlarmListAdapter(Context context) {
         mContext = context;
+        mWeekdayNames = new String[] {
+            context.getString(R.string.sun),
+            context.getString(R.string.mon),
+            context.getString(R.string.tue),
+            context.getString(R.string.wed),
+            context.getString(R.string.thu),
+            context.getString(R.string.fri),
+            context.getString(R.string.sat)
+        };
     }
 
     public void setItems(List<AlarmItemModel> items) {
@@ -318,16 +370,7 @@ public class AlarmListAdapter extends BaseAdapter {
 
         holder.layoutActions.setVisibility(canSkipNext || hasSkippedDates ? View.VISIBLE : View.GONE);
 
-        if (item.isEnabled && item.nextTriggerAtMs > nowMs) {
-            holder.tvCountdown.setVisibility(View.VISIBLE);
-            holder.tvCountdown.setText(mContext.getString(
-                    R.string.next_ring_summary,
-                    RingCountdownFormatter.date(mContext, nowMs, item.nextTriggerAtMs),
-                    mContext.getString(R.string.ring_in_short,
-                            RingCountdownFormatter.format(mContext, item.nextTriggerAtMs - nowMs))));
-        } else {
-            holder.tvCountdown.setVisibility(View.GONE);
-        }
+        bindCountdown(holder, item, nowMs);
 
         // Avoid triggering listener during view recycling
         holder.swEnabled.setOnCheckedChangeListener(null);
@@ -356,6 +399,47 @@ public class AlarmListAdapter extends BaseAdapter {
         return convertView;
     }
 
+    /**
+     * Refreshes only the countdown text on currently visible alarm rows without
+     * triggering a full {@link #notifyDataSetChanged()} rebind.
+     */
+    public void updateVisibleCountdowns(ListView listView, long nowMs) {
+        if (listView == null) {
+            return;
+        }
+        int firstVisible = listView.getFirstVisiblePosition();
+        int headerCount = listView.getHeaderViewsCount();
+        int childCount = listView.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            int adapterPosition = firstVisible + i - headerCount;
+            if (adapterPosition < 0 || adapterPosition >= mItems.size()) {
+                continue;
+            }
+            View child = listView.getChildAt(i);
+            if (child == null) {
+                continue;
+            }
+            Object tag = child.getTag();
+            if (!(tag instanceof ViewHolder)) {
+                continue;
+            }
+            bindCountdown((ViewHolder) tag, mItems.get(adapterPosition), nowMs);
+        }
+    }
+
+    private void bindCountdown(ViewHolder holder, AlarmItemModel item, long nowMs) {
+        if (item.isEnabled && item.nextTriggerAtMs > nowMs) {
+            holder.tvCountdown.setVisibility(View.VISIBLE);
+            holder.tvCountdown.setText(mContext.getString(
+                    R.string.next_ring_summary,
+                    RingCountdownFormatter.date(mContext, nowMs, item.nextTriggerAtMs),
+                    mContext.getString(R.string.ring_in_short,
+                            RingCountdownFormatter.format(mContext, item.nextTriggerAtMs - nowMs))));
+        } else {
+            holder.tvCountdown.setVisibility(View.GONE);
+        }
+    }
+
     private String formatIsoDate(String isoDate) {
         try {
             LocalDate parsed = LocalDate.parse(isoDate);
@@ -371,23 +455,8 @@ public class AlarmListAdapter extends BaseAdapter {
         if (bitmask == 0x7F) return mContext.getString(R.string.repeat_every_day);
         if (bitmask == 0x3E) return mContext.getString(R.string.repeat_mon_to_fri);
         if (bitmask == 0x41) return mContext.getString(R.string.repeat_weekends);
-        StringBuilder sb = new StringBuilder();
-        String[] days = {
-            mContext.getString(R.string.sun),
-            mContext.getString(R.string.mon),
-            mContext.getString(R.string.tue),
-            mContext.getString(R.string.wed),
-            mContext.getString(R.string.thu),
-            mContext.getString(R.string.fri),
-            mContext.getString(R.string.sat)
-        };
-        for (int i = 0; i < 7; i++) {
-            if ((bitmask & (1 << i)) != 0) {
-                if (sb.length() > 0) sb.append(", ");
-                sb.append(days[i]);
-            }
-        }
-        return sb.length() > 0 ? sb.toString() : mContext.getString(R.string.repeat_once);
+        String custom = AlarmDisplayFormatter.formatCustomDaysBitmask(bitmask, mWeekdayNames);
+        return custom != null ? custom : mContext.getString(R.string.repeat_once);
     }
 
     private static class ViewHolder {

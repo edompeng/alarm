@@ -1,5 +1,7 @@
 package com.edom.alarm.core.scheduler;
 
+import com.edom.alarm.core.audio.AlarmAudioCrescendo;
+import com.edom.alarm.core.audio.HapticWaveformFactory;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.net.URI;
@@ -210,7 +212,12 @@ public final class AlarmBackupCodec {
                 intervalDays,
                 anchorDate)
                 .withSnoozeCount(0)
-                .withSnoozeOverrides(snoozeInterval, snoozeLimit);
+                .withSnoozeOverrides(snoozeInterval, snoozeLimit)
+                .withAudioHaptics(
+                        alarm.crescendoSeconds,
+                        alarm.targetVolumePercent,
+                        alarm.vibrationPattern,
+                        alarm.vibrationIntensity);
     }
 
     /**
@@ -302,7 +309,12 @@ public final class AlarmBackupCodec {
                 alarm.intervalDays,
                 alarm.anchorDate)
                 .withSnoozeCount(0)
-                .withSnoozeOverrides(alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount);
+                .withSnoozeOverrides(alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount)
+                .withAudioHaptics(
+                        alarm.crescendoSeconds,
+                        alarm.targetVolumePercent,
+                        alarm.vibrationPattern,
+                        alarm.vibrationIntensity);
     }
 
     private static StoredAlarm withId(StoredAlarm alarm, long newId) {
@@ -329,7 +341,12 @@ public final class AlarmBackupCodec {
                 alarm.intervalDays,
                 alarm.anchorDate)
                 .withSnoozeCount(alarm.snoozeCount)
-                .withSnoozeOverrides(alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount);
+                .withSnoozeOverrides(alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount)
+                .withAudioHaptics(
+                        alarm.crescendoSeconds,
+                        alarm.targetVolumePercent,
+                        alarm.vibrationPattern,
+                        alarm.vibrationIntensity);
     }
 
     private static boolean hasEquivalentAlarm(List<StoredAlarm> existing, StoredAlarm candidate) {
@@ -342,6 +359,10 @@ public final class AlarmBackupCodec {
                     && alarm.daysBitmask == candidate.daysBitmask
                     && alarm.quickNap == candidate.quickNap
                     && alarm.vibrateEnabled == candidate.vibrateEnabled
+                    && alarm.crescendoSeconds == candidate.crescendoSeconds
+                    && alarm.targetVolumePercent == candidate.targetVolumePercent
+                    && Objects.equals(alarm.vibrationPattern, candidate.vibrationPattern)
+                    && alarm.vibrationIntensity == candidate.vibrationIntensity
                     && Objects.equals(alarm.label, candidate.label)
                     && Objects.equals(alarm.skippedDates, candidate.skippedDates)
                     && Objects.equals(alarm.targetDate, candidate.targetDate)
@@ -410,6 +431,10 @@ public final class AlarmBackupCodec {
                         alarm.ringtoneUri == null ? "" : alarm.ringtoneUri, true);
                 appendStringField(out, 6, "ringtoneTitle", alarm.ringtoneTitle, true);
                 appendBoolField(out, 6, "vibrateEnabled", alarm.vibrateEnabled, true);
+                appendField(out, 6, "crescendoSeconds", alarm.crescendoSeconds, true);
+                appendField(out, 6, "targetVolumePercent", alarm.targetVolumePercent, true);
+                appendStringField(out, 6, "vibrationPattern", alarm.vibrationPattern, true);
+                appendField(out, 6, "vibrationIntensity", alarm.vibrationIntensity, true);
                 out.append("      \"skippedDates\": [");
                 int idx = 0;
                 for (String date : alarm.skippedDates) {
@@ -609,6 +634,22 @@ public final class AlarmBackupCodec {
                     : "Default Alarm Sound";
             boolean vibrateEnabled = map.containsKey("vibrateEnabled")
                     ? requireBoolean(map.get("vibrateEnabled"), prefix + ".vibrateEnabled") : true;
+            int crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
+                    map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null
+                            ? requireInt(map.get("crescendoSeconds"), prefix + ".crescendoSeconds")
+                            : AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS);
+            int targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
+                    map.containsKey("targetVolumePercent") && map.get("targetVolumePercent") != null
+                            ? requireInt(map.get("targetVolumePercent"), prefix + ".targetVolumePercent")
+                            : AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT);
+            String vibrationPattern = HapticWaveformFactory.normalizePatternName(
+                    map.containsKey("vibrationPattern") && map.get("vibrationPattern") != null
+                            ? requireString(map.get("vibrationPattern"), prefix + ".vibrationPattern")
+                            : null);
+            int vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(
+                    map.containsKey("vibrationIntensity") && map.get("vibrationIntensity") != null
+                            ? requireInt(map.get("vibrationIntensity"), prefix + ".vibrationIntensity")
+                            : HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY);
 
             Set<String> skippedDates = new LinkedHashSet<>();
             if (map.containsKey("skippedDates") && map.get("skippedDates") != null) {
@@ -694,7 +735,12 @@ public final class AlarmBackupCodec {
                     effectiveIntervalDays,
                     effectiveAnchorDate)
                     .withSnoozeCount(0)
-                    .withSnoozeOverrides(snoozeIntervalMinutes, snoozeMaxCount);
+                    .withSnoozeOverrides(snoozeIntervalMinutes, snoozeMaxCount)
+                    .withAudioHaptics(
+                            crescendoSeconds,
+                            targetVolumePercent,
+                            vibrationPattern,
+                            vibrationIntensity);
         } catch (IllegalArgumentException invalid) {
             throw new BackupFormatException(
                     BackupFormatException.Reason.INVALID_SCHEMA, prefix + ": " + invalid.getMessage());

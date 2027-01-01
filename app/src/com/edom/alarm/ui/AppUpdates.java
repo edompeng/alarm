@@ -21,10 +21,16 @@ public final class AppUpdates {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService disconnector = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "alarm-update-cancel");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final Set<Runnable> observers = new LinkedHashSet<>();
     private final UpdateClient client;
     private final SharedPreferences preferences;
     private Future<?> request;
+    private UpdateCancellation cancellation;
     private int generation;
     private Phase phase = Phase.IDLE;
     private UpdateRelease available;
@@ -66,10 +72,12 @@ public final class AppUpdates {
         available = null;
         savedName = null;
         show(Phase.CHECKING);
+        UpdateCancellation activeCancellation = new UpdateCancellation();
+        cancellation = activeCancellation;
         request = worker.submit(() -> {
             client.discard();
             try {
-                UpdateRelease latest = client.check();
+                UpdateRelease latest = client.check(activeCancellation);
                 UpdateRelease newer = latest.isNewerThan(installedCode) ? latest : null;
                 String existing = newer == null ? null : client.findSaved(newer);
                 post(id, () -> {
@@ -97,12 +105,14 @@ public final class AppUpdates {
         UpdateRelease release = available;
         progress = 0;
         show(Phase.DOWNLOADING);
+        UpdateCancellation activeCancellation = new UpdateCancellation();
+        cancellation = activeCancellation;
         request = worker.submit(() -> {
             try {
                 client.download(release, percent -> post(id, () -> {
                     progress = percent;
                     show(Phase.DOWNLOADING);
-                }));
+                }), activeCancellation);
                 post(id, () -> verifyAndSave(id, release));
             } catch (UpdateRelease.Invalid e) {
                 client.discard();
@@ -144,6 +154,9 @@ public final class AppUpdates {
     void cancel() {
         if (!canCancel()) return;
         generation++;
+        UpdateCancellation activeCancellation = cancellation;
+        cancellation = null;
+        if (activeCancellation != null) activeCancellation.cancel(disconnector);
         request.cancel(true);
         worker.execute(client::discard);
         show(available == null ? Phase.IDLE : Phase.AVAILABLE);

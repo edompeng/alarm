@@ -20,6 +20,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmDeliveryPolicy;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** Presents current delivery limitations and independently durable missed outcomes. */
@@ -57,9 +58,13 @@ public final class AlarmProtectionPresenter {
     }
 
     public void present(ReconcileReport report) {
+        present(report, store.loadAll());
+    }
+
+    public void present(ReconcileReport report, List<StoredAlarm> loadedAlarms) {
         CapabilitySnapshot capabilities = evaluator.evaluate();
         List<Long> enabledIds = new ArrayList<>();
-        List<StoredAlarm> alarms = store.loadAll();
+        List<StoredAlarm> alarms = loadedAlarms == null ? Collections.emptyList() : loadedAlarms;
         for (StoredAlarm alarm : alarms) {
             if (alarm.enabled) {
                 enabledIds.add(alarm.id);
@@ -126,9 +131,11 @@ public final class AlarmProtectionPresenter {
                 .setTitle(R.string.missed_rings_title)
                 .setMessage(message.toString())
                 .setPositiveButton(R.string.confirm, (d, which) -> {
+                    List<String> outcomeIds = new ArrayList<>(outcomes.size());
                     for (MissedAlarmOutcome outcome : outcomes) {
-                        store.acknowledgeMissedOutcome(outcome.outcomeId);
+                        outcomeIds.add(outcome.outcomeId);
                     }
+                    store.acknowledgeMissedOutcomes(outcomeIds);
                 })
                 .setCancelable(false)
                 .show();

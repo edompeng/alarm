@@ -36,6 +36,7 @@ public final class AlarmBackupCodecTest {
         mergeAndReplaceModesWithRingtoneFallback();
         mergePreservesAndDeduplicatesTargetDateAndIntervalFields();
         mergeAndReplaceDeduplicateAndDetectSnoozeOverrideChanges();
+        roundTripAndDeduplicateCombinedSnoozeAudioHapticsAndDateIntervalFields();
         rejectsMalformedAndUnsupportedInputs();
         restoredSanitizedAlarmsReconcileWithoutMissedOutcomes();
     }
@@ -808,6 +809,166 @@ public final class AlarmBackupCodecTest {
                 "replace preserves intervalDays");
         AlarmDeliveryTestSupport.assertEquals("2026-06-01", replacedAlarm.anchorDate,
                 "replace preserves anchorDate");
+    }
+
+    private static void roundTripAndDeduplicateCombinedSnoozeAudioHapticsAndDateIntervalFields()
+            throws Exception {
+        StoredAlarm onceCombined = new StoredAlarm(
+                901L, 6, 30, true, AlarmDeliveryModels.REPEAT_ONCE, 0, "Flight", false,
+                "content://media/valid/1", "Valid Tone", true,
+                Collections.singleton("2026-10-14"), 0L, 0L, "", "", MissedState.NONE, "",
+                "2026-10-15", 0, "")
+                .withSnoozeOverrides(Integer.valueOf(15), Integer.valueOf(2))
+                .withAudioHaptics(30, 75, "HEARTBEAT", 60);
+
+        StoredAlarm intervalCombined = new StoredAlarm(
+                902L, 7, 45, true, AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL, 0, "Shift", false,
+                "content://media/valid/1", "Valid Tone", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "",
+                "", 4, "2026-06-10")
+                .withSnoozeOverrides(Integer.valueOf(5), Integer.valueOf(0))
+                .withAudioHaptics(15, 85, "STACCATO", 40);
+
+        BackupSettings settings = new BackupSettings(
+                AlarmBackupCodec.LANG_EN, true, 30, 10, 3, 25, true, true, "",
+                AlarmBackupCodec.defaultNapPresets());
+        BackupDocument exported = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                1_755_000_000_000L,
+                settings,
+                Arrays.asList(onceCombined, intervalCombined));
+
+        String json = AlarmBackupCodec.encode(exported);
+        BackupDocument decoded = AlarmBackupCodec.decode(json);
+
+        AlarmDeliveryTestSupport.assertEquals(25, decoded.settings.ringTimeoutMinutes,
+                "combined round-trip preserves ringTimeoutMinutes");
+        AlarmDeliveryTestSupport.assertEquals(2, decoded.alarms.size(),
+                "combined round-trip decodes both alarms");
+
+        StoredAlarm decodedOnce = decoded.alarms.get(0);
+        AlarmDeliveryTestSupport.assertEquals("2026-10-15", decodedOnce.targetDate,
+                "combined once preserves targetDate");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(15), decodedOnce.snoozeIntervalMinutes,
+                "combined once preserves snoozeIntervalMinutes");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(2), decodedOnce.snoozeMaxCount,
+                "combined once preserves snoozeMaxCount");
+        AlarmDeliveryTestSupport.assertEquals(30, decodedOnce.crescendoSeconds,
+                "combined once preserves crescendoSeconds");
+        AlarmDeliveryTestSupport.assertEquals(75, decodedOnce.targetVolumePercent,
+                "combined once preserves targetVolumePercent");
+        AlarmDeliveryTestSupport.assertEquals("HEARTBEAT", decodedOnce.vibrationPattern,
+                "combined once preserves vibrationPattern");
+        AlarmDeliveryTestSupport.assertEquals(60, decodedOnce.vibrationIntensity,
+                "combined once preserves vibrationIntensity");
+
+        StoredAlarm decodedInterval = decoded.alarms.get(1);
+        AlarmDeliveryTestSupport.assertEquals(4, decodedInterval.intervalDays,
+                "combined interval preserves intervalDays");
+        AlarmDeliveryTestSupport.assertEquals("2026-06-10", decodedInterval.anchorDate,
+                "combined interval preserves anchorDate");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(5), decodedInterval.snoozeIntervalMinutes,
+                "combined interval preserves snoozeIntervalMinutes");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(0), decodedInterval.snoozeMaxCount,
+                "combined interval preserves snoozeMaxCount");
+        AlarmDeliveryTestSupport.assertEquals(15, decodedInterval.crescendoSeconds,
+                "combined interval preserves crescendoSeconds");
+        AlarmDeliveryTestSupport.assertEquals(85, decodedInterval.targetVolumePercent,
+                "combined interval preserves targetVolumePercent");
+        AlarmDeliveryTestSupport.assertEquals("STACCATO", decodedInterval.vibrationPattern,
+                "combined interval preserves vibrationPattern");
+        AlarmDeliveryTestSupport.assertEquals(40, decodedInterval.vibrationIntensity,
+                "combined interval preserves vibrationIntensity");
+
+        // MERGE deduplication: exact combined match is skipped; diffs in snooze, audio/haptics,
+        // or date/interval are retained with all other combined fields intact across fallback/remap.
+        StoredAlarm exactOnceDup = AlarmBackupCodec.sanitizeAlarm(onceCombined);
+        StoredAlarm audioDiffMissingTone = new StoredAlarm(
+                901L, 6, 30, true, AlarmDeliveryModels.REPEAT_ONCE, 0, "Flight", false,
+                "content://media/missing/901", "Missing", true,
+                Collections.singleton("2026-10-14"), 0L, 0L, "", "", MissedState.NONE, "",
+                "2026-10-15", 0, "")
+                .withSnoozeOverrides(Integer.valueOf(15), Integer.valueOf(2))
+                .withAudioHaptics(30, 50, "WAVE", 80);
+        StoredAlarm snoozeDiff = onceCombined.withSnoozeOverrides(Integer.valueOf(20), Integer.valueOf(2));
+        StoredAlarm dateDiff = onceCombined.withTargetDate("2026-10-20");
+
+        StoredAlarm exactIntervalDup = AlarmBackupCodec.sanitizeAlarm(intervalCombined);
+        StoredAlarm intervalAudioDiff = intervalCombined.withAudioHaptics(60, 85, "STACCATO", 40);
+        StoredAlarm intervalDaysDiff = intervalCombined.withIntervalSchedule(5, "2026-06-10");
+
+        List<StoredAlarm> merged = AlarmBackupCodec.mergeAlarms(
+                Arrays.asList(onceCombined, intervalCombined),
+                Arrays.asList(
+                        exactOnceDup,
+                        audioDiffMissingTone,
+                        snoozeDiff,
+                        dateDiff,
+                        exactIntervalDup,
+                        intervalAudioDiff,
+                        intervalDaysDiff),
+                ImportMode.MERGE,
+                uri -> "content://media/valid/1".equals(uri),
+                "Default Alarm Sound");
+
+        // 2 existing + 5 distinct variants (2 exact duplicates skipped) = 7.
+        AlarmDeliveryTestSupport.assertEquals(7, merged.size(),
+                "combined merge skips exact duplicates and retains every single-field diff");
+
+        StoredAlarm remappedAudio = merged.get(2);
+        AlarmDeliveryTestSupport.assertTrue(remappedAudio.id != 901L, "audio diff remapped");
+        AlarmDeliveryTestSupport.assertEquals(null, remappedAudio.ringtoneUri,
+                "missing ringtone fell back to default");
+        AlarmDeliveryTestSupport.assertEquals("2026-10-15", remappedAudio.targetDate,
+                "targetDate preserved across fallback/remap");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(15), remappedAudio.snoozeIntervalMinutes,
+                "snoozeIntervalMinutes preserved across fallback/remap");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(2), remappedAudio.snoozeMaxCount,
+                "snoozeMaxCount preserved across fallback/remap");
+        AlarmDeliveryTestSupport.assertEquals(50, remappedAudio.targetVolumePercent,
+                "changed targetVolumePercent preserved");
+        AlarmDeliveryTestSupport.assertEquals("WAVE", remappedAudio.vibrationPattern,
+                "changed vibrationPattern preserved");
+        AlarmDeliveryTestSupport.assertEquals(80, remappedAudio.vibrationIntensity,
+                "changed vibrationIntensity preserved");
+
+        StoredAlarm remappedIntervalAudio = merged.get(5);
+        AlarmDeliveryTestSupport.assertEquals(60, remappedIntervalAudio.crescendoSeconds,
+                "interval crescendo diff retained");
+        AlarmDeliveryTestSupport.assertEquals(4, remappedIntervalAudio.intervalDays,
+                "intervalDays preserved alongside crescendo diff");
+        AlarmDeliveryTestSupport.assertEquals("2026-06-10", remappedIntervalAudio.anchorDate,
+                "anchorDate preserved alongside crescendo diff");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(5), remappedIntervalAudio.snoozeIntervalMinutes,
+                "snoozeIntervalMinutes preserved alongside crescendo diff");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(0), remappedIntervalAudio.snoozeMaxCount,
+                "snoozeMaxCount preserved alongside crescendo diff");
+
+        // REPLACE mode preserves all combined fields across ringtone fallback.
+        List<StoredAlarm> replaced = AlarmBackupCodec.mergeAlarms(
+                Collections.singletonList(onceCombined),
+                Collections.singletonList(audioDiffMissingTone),
+                ImportMode.REPLACE,
+                uri -> "content://media/valid/1".equals(uri),
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertEquals(1, replaced.size(), "replace keeps imported alarm");
+        StoredAlarm replacedCombined = replaced.get(0);
+        AlarmDeliveryTestSupport.assertEquals(901L, replacedCombined.id, "replace keeps ID");
+        AlarmDeliveryTestSupport.assertEquals(null, replacedCombined.ringtoneUri, "replace ringtone fallback");
+        AlarmDeliveryTestSupport.assertEquals("2026-10-15", replacedCombined.targetDate,
+                "replace keeps targetDate");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(15), replacedCombined.snoozeIntervalMinutes,
+                "replace keeps snoozeIntervalMinutes");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(2), replacedCombined.snoozeMaxCount,
+                "replace keeps snoozeMaxCount");
+        AlarmDeliveryTestSupport.assertEquals(30, replacedCombined.crescendoSeconds,
+                "replace keeps crescendoSeconds");
+        AlarmDeliveryTestSupport.assertEquals(50, replacedCombined.targetVolumePercent,
+                "replace keeps targetVolumePercent");
+        AlarmDeliveryTestSupport.assertEquals("WAVE", replacedCombined.vibrationPattern,
+                "replace keeps vibrationPattern");
+        AlarmDeliveryTestSupport.assertEquals(80, replacedCombined.vibrationIntensity,
+                "replace keeps vibrationIntensity");
     }
 
     private static void assertDecodeFails(

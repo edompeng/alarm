@@ -73,8 +73,10 @@ public final class AlarmScheduleStoreContractTest {
                 "acknowledgement is idempotent");
 
         batchedMissedTransitionsPreserveDeduplicationUnknownKeysAndOrdering();
+        batchedAcknowledgeMissedOutcomesPerformsSingleWriteAndHandlesEdgeCases();
         silentAndCustomRingtoneUrisSurviveRoundTrip();
         perAlarmSnoozeOverridesRoundTripResetAndDisable();
+        combinedModelTransitionsAndSnapshotCachePreserveAllFields();
     }
 
     private static void perAlarmSnoozeOverridesRoundTripResetAndDisable() {
@@ -251,6 +253,158 @@ public final class AlarmScheduleStoreContractTest {
                 "alarm remains enabled when outcome persistence fails");
     }
 
+    private static void batchedAcknowledgeMissedOutcomesPerformsSingleWriteAndHandlesEdgeCases() {
+        MemoryPersistence persistence = new MemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+        MissedAlarmOutcome first = MissedAlarmOutcome.create(
+                alarmWithId(31L, LEGACY_FIXTURE).withOccurrence(1_000L, 1L),
+                MissedState.MISSED_ONCE, 2_000L);
+        MissedAlarmOutcome second = MissedAlarmOutcome.create(
+                alarmWithId(32L, LEGACY_FIXTURE).withOccurrence(1_100L, 1L),
+                MissedState.MISSED_QUICK_NAP, 2_100L);
+        MissedAlarmOutcome third = MissedAlarmOutcome.create(
+                alarmWithId(33L, LEGACY_FIXTURE).withOccurrence(1_200L, 1L),
+                MissedState.MISSED_RECURRING, 2_200L);
+        MissedAlarmOutcome fourth = MissedAlarmOutcome.create(
+                alarmWithId(34L, LEGACY_FIXTURE).withOccurrence(1_300L, 1L),
+                MissedState.MISSED_ONCE, 2_300L);
+
+        store.applyBatch(
+                Arrays.asList(first, second, third, fourth),
+                Collections.emptyList(),
+                Collections.emptyList());
+
+        persistence.operations.clear();
+        persistence.readOutcomeCount = 0;
+        persistence.writeOutcomeCount = 0;
+
+        // Batch with duplicates, an unknown ID, and null removes target items in one write while
+        // preserving unacknowledged (e.g., concurrently added) outcomes in order.
+        store.acknowledgeMissedOutcomes(
+                Arrays.asList(first.outcomeId, second.outcomeId, second.outcomeId, "unknown", null));
+
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.readOutcomeCount,
+                "batch acknowledgement reads outcomes once");
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.writeOutcomeCount,
+                "batch acknowledgement writes outcomes once");
+        List<MissedAlarmOutcome> remaining = store.loadPendingMissedOutcomes();
+        AlarmDeliveryTestSupport.assertEquals(2L, remaining.size(),
+                "partial batch preserves unacknowledged outcomes");
+        AlarmDeliveryTestSupport.assertEquals(third.outcomeId, remaining.get(0).outcomeId,
+                "first remaining outcome stays in order");
+        AlarmDeliveryTestSupport.assertEquals(fourth.outcomeId, remaining.get(1).outcomeId,
+                "second remaining outcome stays in order");
+
+        // Re-acknowledging already-removed IDs is idempotent and performs no write.
+        persistence.readOutcomeCount = 0;
+        persistence.writeOutcomeCount = 0;
+        store.acknowledgeMissedOutcomes(Arrays.asList(first.outcomeId, second.outcomeId));
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeOutcomeCount,
+                "idempotent re-acknowledgement does not rewrite outcomes");
+
+        // Null, empty, and all-null collections return early without reading or writing.
+        persistence.readOutcomeCount = 0;
+        persistence.writeOutcomeCount = 0;
+        store.acknowledgeMissedOutcomes(null);
+        store.acknowledgeMissedOutcomes(Collections.emptyList());
+        store.acknowledgeMissedOutcomes(Collections.singletonList(null));
+        store.acknowledgeMissedOutcome(null);
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.readOutcomeCount,
+                "null/empty/all-null acknowledgements return early without reading");
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeOutcomeCount,
+                "null/empty/all-null acknowledgements perform zero writes");
+
+        // Unknown-only IDs do not rewrite outcomes.
+        store.acknowledgeMissedOutcomes(Collections.singletonList("does-not-exist"));
+        AlarmDeliveryTestSupport.assertEquals(0L, persistence.writeOutcomeCount,
+                "unknown outcome IDs perform zero writes");
+
+        // Acknowledging the remaining outcomes clears all pending items in one write.
+        persistence.readOutcomeCount = 0;
+        persistence.writeOutcomeCount = 0;
+        store.acknowledgeMissedOutcomes(Arrays.asList(third.outcomeId, fourth.outcomeId));
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.readOutcomeCount,
+                "final batch acknowledgement reads outcomes once");
+        AlarmDeliveryTestSupport.assertEquals(1L, persistence.writeOutcomeCount,
+                "final batch acknowledgement writes outcomes once");
+        AlarmDeliveryTestSupport.assertTrue(store.loadPendingMissedOutcomes().isEmpty(),
+                "all pending outcomes are cleared after final batch acknowledgement");
+    }
+
+    private static void combinedModelTransitionsAndSnapshotCachePreserveAllFields() {
+        StoredAlarm combined = new StoredAlarm(
+                99L, 7, 15, true, AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL, 0, "Combo", false,
+                "content://tone", "Tone", true, Collections.singleton("2026-09-15"),
+                0L, 0L, "", "", MissedState.NONE, LEGACY_FIXTURE,
+                "", 4, "2026-09-01")
+                .withSnoozeOverrides(Integer.valueOf(12), Integer.valueOf(3))
+                .withAudioHaptics(30, 80, "HEARTBEAT", 65);
+
+        // Chaining every StoredAlarm state transition must preserve snooze, audio/haptics, and date/interval.
+        StoredAlarm transitioned = combined
+                .withSnoozeCount(2)
+                .withEnabled(false)
+                .withOccurrence(5_000L, 2L)
+                .withClaimedOccurrence("99:2:5000")
+                .withMissedState(MissedState.MISSED_RECURRING)
+                .withSkippedDates(Collections.singleton("2026-09-20"))
+                .withIntervalSchedule(5, "2026-09-05")
+                .withTargetDate("2026-09-30")
+                .withAudioHaptics(15, 70, "WAVE", 55)
+                .withSnoozeOverrides(Integer.valueOf(8), Integer.valueOf(0));
+
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(8), transitioned.snoozeIntervalMinutes,
+                "transitioned snoozeIntervalMinutes preserved");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(0), transitioned.snoozeMaxCount,
+                "transitioned snoozeMaxCount preserved");
+        AlarmDeliveryTestSupport.assertEquals(15, transitioned.crescendoSeconds,
+                "transitioned crescendoSeconds preserved");
+        AlarmDeliveryTestSupport.assertEquals(70, transitioned.targetVolumePercent,
+                "transitioned targetVolumePercent preserved");
+        AlarmDeliveryTestSupport.assertEquals("WAVE", transitioned.vibrationPattern,
+                "transitioned vibrationPattern preserved");
+        AlarmDeliveryTestSupport.assertEquals(55, transitioned.vibrationIntensity,
+                "transitioned vibrationIntensity preserved");
+        AlarmDeliveryTestSupport.assertEquals(5, transitioned.intervalDays,
+                "transitioned intervalDays preserved");
+        AlarmDeliveryTestSupport.assertEquals("2026-09-05", transitioned.anchorDate,
+                "transitioned anchorDate preserved");
+        AlarmDeliveryTestSupport.assertEquals("2026-09-30", transitioned.targetDate,
+                "transitioned targetDate preserved");
+        AlarmDeliveryTestSupport.assertEquals(2, transitioned.snoozeCount,
+                "transitioned snoozeCount preserved");
+
+        // AlarmSnapshotCache returns consistent combined fields on cache hit and invalidates on raw change.
+        AlarmSnapshotCache<String> cache = new AlarmSnapshotCache<>();
+        String rawV1 = "[{\"id\":99,\"v\":1}]";
+        cache.update(rawV1, rawV1, Collections.singletonList(transitioned));
+
+        AlarmSnapshotCache.Snapshot<String> hit = cache.getIfFresh(rawV1);
+        AlarmDeliveryTestSupport.assertTrue(hit != null, "cache hit for matching raw JSON");
+        StoredAlarm cached = hit.findById(99L);
+        AlarmDeliveryTestSupport.assertTrue(cached != null, "cached alarm lookup by ID");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(8), cached.snoozeIntervalMinutes,
+                "cached snoozeIntervalMinutes matches");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(0), cached.snoozeMaxCount,
+                "cached snoozeMaxCount matches");
+        AlarmDeliveryTestSupport.assertEquals(15, cached.crescendoSeconds,
+                "cached crescendoSeconds matches");
+        AlarmDeliveryTestSupport.assertEquals(70, cached.targetVolumePercent,
+                "cached targetVolumePercent matches");
+        AlarmDeliveryTestSupport.assertEquals("WAVE", cached.vibrationPattern,
+                "cached vibrationPattern matches");
+        AlarmDeliveryTestSupport.assertEquals(55, cached.vibrationIntensity,
+                "cached vibrationIntensity matches");
+        AlarmDeliveryTestSupport.assertEquals(5, cached.intervalDays,
+                "cached intervalDays matches");
+        AlarmDeliveryTestSupport.assertEquals("2026-09-05", cached.anchorDate,
+                "cached anchorDate matches");
+        AlarmDeliveryTestSupport.assertEquals("2026-09-30", cached.targetDate,
+                "cached targetDate matches");
+        AlarmDeliveryTestSupport.assertEquals(null, cache.getIfFresh("[{\"id\":99,\"v\":2}]"),
+                "mutated raw JSON invalidates cached snapshot");
+    }
+
     private static StoredAlarm alarm(String sourceJson) {
         return alarmWithId(7L, sourceJson);
     }
@@ -268,6 +422,7 @@ public final class AlarmScheduleStoreContractTest {
         private List<MissedAlarmOutcome> outcomes = new ArrayList<>();
         private final List<String> operations = new ArrayList<>();
         private int writeAlarmCount;
+        private int readOutcomeCount;
         private int writeOutcomeCount;
         private boolean failWriteOutcomes;
 
@@ -285,6 +440,7 @@ public final class AlarmScheduleStoreContractTest {
 
         @Override
         public List<MissedAlarmOutcome> readOutcomes() {
+            readOutcomeCount++;
             return new ArrayList<>(outcomes);
         }
 
