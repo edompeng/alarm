@@ -3,11 +3,10 @@ package com.edom.alarm.ui;
 import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Framework-free helpers for SettingsActivity snooze spinner option preservation,
- * user-only spinner selection persistence, and backup I/O concurrency protection.
+ * Framework-free helpers for SettingsActivity spinner option preservation and
+ * user-only spinner selection persistence.
  */
 final class SettingsSnoozeBinding {
     static final int[] SNOOZE_INTERVALS = {1, 5, 10, 15, 20, 30, 60};
@@ -198,25 +197,6 @@ final class SettingsSnoozeBinding {
             boundPosition = position;
             userActivated = false;
             return values[position];
-        }
-    }
-
-    /**
-     * Non-reentrant concurrency guard for background backup export/import operations.
-     */
-    static final class BackupOperationGuard {
-        private final AtomicBoolean inFlight = new AtomicBoolean(false);
-
-        boolean tryAcquire() {
-            return inFlight.compareAndSet(false, true);
-        }
-
-        void release() {
-            inFlight.set(false);
-        }
-
-        boolean isInFlight() {
-            return inFlight.get();
         }
     }
 }

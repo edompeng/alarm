@@ -75,6 +75,7 @@ public final class AlarmScheduleStoreContractTest {
         batchedMissedTransitionsPreserveDeduplicationUnknownKeysAndOrdering();
         batchedAcknowledgeMissedOutcomesPerformsSingleWriteAndHandlesEdgeCases();
         silentAndCustomRingtoneUrisSurviveRoundTrip();
+        crescendoOverridesSurviveRoundTrip();
         perAlarmSnoozeOverridesRoundTripResetAndDisable();
         combinedModelTransitionsAndSnapshotCachePreserveAllFields();
     }
@@ -180,6 +181,51 @@ public final class AlarmScheduleStoreContractTest {
         AlarmDeliveryTestSupport.assertEquals(
                 null, loadedDefault.ringtoneUri,
                 "null ringtone URI remains null for backward-compatible system default");
+    }
+
+    private static void crescendoOverridesSurviveRoundTrip() {
+        MemoryPersistence persistence = new MemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+
+        StoredAlarm inherit = alarmWithId(40L, "");
+        StoredAlarm off = alarmWithId(41L, "")
+                .withAudioHaptics(CrescendoPolicy.OFF_SECONDS, 100, "CONTINUOUS", 100);
+        StoredAlarm custom = alarmWithId(42L, "")
+                .withAudioHaptics(30, 80, "HEARTBEAT", 60);
+
+        store.save(inherit);
+        store.save(off);
+        store.save(custom);
+
+        SynchronizedAlarmScheduleStore reloadedStore =
+                new SynchronizedAlarmScheduleStore(persistence);
+
+        StoredAlarm loadedInherit = reloadedStore.findById(40L);
+        StoredAlarm loadedOff = reloadedStore.findById(41L);
+        StoredAlarm loadedCustom = reloadedStore.findById(42L);
+
+        AlarmDeliveryTestSupport.assertEquals(CrescendoPolicy.USE_GLOBAL_DEFAULT,
+                loadedInherit.crescendoSeconds,
+                "default -1 crescendo override survives store round-trip");
+        AlarmDeliveryTestSupport.assertEquals(CrescendoPolicy.OFF_SECONDS,
+                loadedOff.crescendoSeconds,
+                "explicit 0s (Off) crescendo override survives store round-trip");
+        AlarmDeliveryTestSupport.assertEquals(30,
+                loadedCustom.crescendoSeconds,
+                "explicit 30s crescendo override survives store round-trip");
+
+        AlarmDeliveryTestSupport.assertEquals(CrescendoPolicy.DEFAULT_SECONDS,
+                CrescendoPolicy.resolveDurationSeconds(
+                        loadedInherit.crescendoSeconds, CrescendoPolicy.DEFAULT_SECONDS),
+                "reloaded -1 crescendo override resolves to global default");
+        AlarmDeliveryTestSupport.assertEquals(CrescendoPolicy.OFF_SECONDS,
+                CrescendoPolicy.resolveDurationSeconds(
+                        loadedOff.crescendoSeconds, CrescendoPolicy.DEFAULT_SECONDS),
+                "reloaded 0s crescendo override stays Off regardless of global default");
+        AlarmDeliveryTestSupport.assertEquals(30,
+                CrescendoPolicy.resolveDurationSeconds(
+                        loadedCustom.crescendoSeconds, CrescendoPolicy.DEFAULT_SECONDS),
+                "reloaded 30s crescendo override resolves to 30s");
     }
 
     private static void batchedMissedTransitionsPreserveDeduplicationUnknownKeysAndOrdering() {

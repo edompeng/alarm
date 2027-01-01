@@ -1,15 +1,14 @@
 package com.edom.alarm.ui;
 
 import com.edom.alarm.core.scheduler.SnoozePolicy;
-import com.edom.alarm.ui.SettingsSnoozeBinding.BackupOperationGuard;
 import com.edom.alarm.ui.SettingsSnoozeBinding.OptionList;
 import com.edom.alarm.ui.SettingsSnoozeBinding.SpinnerSelectionGuard;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Unit tests for SettingsActivity snooze spinner custom-value preservation,
- * open/rotate/leave non-mutation guarantees, user-only persistence, and backup concurrency guard.
+ * Unit tests for SettingsActivity spinner custom-value preservation,
+ * open/rotate/leave non-mutation guarantees, and user-only persistence.
  */
 public final class SettingsSnoozeBindingTest {
     public static void main(String[] args) {
@@ -19,7 +18,6 @@ public final class SettingsSnoozeBindingTest {
         openRotateLeaveDoesNotModifyOriginalCustomValues();
         postLayoutCallbackAfterBindingClearedDoesNotOverwrite();
         explicitUserSelectionPersistsAndUpdatesBoundPosition();
-        backupOperationGuardPreventsConcurrentRuns();
         System.out.println("SettingsSnoozeBindingTest passed");
     }
 
@@ -126,27 +124,43 @@ public final class SettingsSnoozeBindingTest {
     private static void openRotateLeaveDoesNotModifyOriginalCustomValues() {
         AtomicInteger prefMinutes = new AtomicInteger(7);
         AtomicInteger prefLimit = new AtomicInteger(4);
+        AtomicInteger prefCrescendo = new AtomicInteger(20);
+        AtomicInteger prefTimeout = new AtomicInteger(45);
         AtomicInteger writeCount = new AtomicInteger(0);
 
         // 1. Open SettingsActivity
         SpinnerSelectionGuard minutesGuard = new SpinnerSelectionGuard();
         SpinnerSelectionGuard limitGuard = new SpinnerSelectionGuard();
+        SpinnerSelectionGuard crescendoGuard = new SpinnerSelectionGuard();
+        SpinnerSelectionGuard timeoutGuard = new SpinnerSelectionGuard();
         OptionList minOpts1 = SettingsSnoozeBinding.buildIntervalOptions(prefMinutes.get());
         OptionList limOpts1 = SettingsSnoozeBinding.buildLimitOptions(prefLimit.get());
+        OptionList cresOpts1 = SettingsSnoozeBinding.buildCrescendoOptions(prefCrescendo.get());
+        OptionList timeOpts1 = SettingsSnoozeBinding.buildRingTimeoutOptions(prefTimeout.get());
         minutesGuard.bind(minOpts1);
         limitGuard.bind(limOpts1);
+        crescendoGuard.bind(cresOpts1);
+        timeoutGuard.bind(timeOpts1);
 
         // Post-layout callbacks fire after mBindingViews == false.
         simulateCallback(minutesGuard, minOpts1.selectedIndex, false, prefMinutes, writeCount);
         simulateCallback(limitGuard, limOpts1.selectedIndex, false, prefLimit, writeCount);
+        simulateCallback(crescendoGuard, cresOpts1.selectedIndex, false, prefCrescendo, writeCount);
+        simulateCallback(timeoutGuard, timeOpts1.selectedIndex, false, prefTimeout, writeCount);
 
         // 2. Rotate / recreate SettingsActivity
         SpinnerSelectionGuard rotatedMinutesGuard = new SpinnerSelectionGuard();
         SpinnerSelectionGuard rotatedLimitGuard = new SpinnerSelectionGuard();
+        SpinnerSelectionGuard rotatedCrescendoGuard = new SpinnerSelectionGuard();
+        SpinnerSelectionGuard rotatedTimeoutGuard = new SpinnerSelectionGuard();
         OptionList minOpts2 = SettingsSnoozeBinding.buildIntervalOptions(prefMinutes.get());
         OptionList limOpts2 = SettingsSnoozeBinding.buildLimitOptions(prefLimit.get());
+        OptionList cresOpts2 = SettingsSnoozeBinding.buildCrescendoOptions(prefCrescendo.get());
+        OptionList timeOpts2 = SettingsSnoozeBinding.buildRingTimeoutOptions(prefTimeout.get());
         rotatedMinutesGuard.bind(minOpts2);
         rotatedLimitGuard.bind(limOpts2);
+        rotatedCrescendoGuard.bind(cresOpts2);
+        rotatedTimeoutGuard.bind(timeOpts2);
 
         // Simulated binding callback + post-layout callback + framework restore callback.
         simulateCallback(rotatedMinutesGuard, 0, true, prefMinutes, writeCount);
@@ -155,11 +169,19 @@ public final class SettingsSnoozeBindingTest {
         simulateCallback(rotatedLimitGuard, 0, true, prefLimit, writeCount);
         simulateCallback(rotatedLimitGuard, limOpts2.selectedIndex, false, prefLimit, writeCount);
         simulateCallback(rotatedLimitGuard, 0, false, prefLimit, writeCount);
+        simulateCallback(rotatedCrescendoGuard, 0, true, prefCrescendo, writeCount);
+        simulateCallback(rotatedCrescendoGuard, cresOpts2.selectedIndex, false, prefCrescendo, writeCount);
+        simulateCallback(rotatedCrescendoGuard, 0, false, prefCrescendo, writeCount);
+        simulateCallback(rotatedTimeoutGuard, 0, true, prefTimeout, writeCount);
+        simulateCallback(rotatedTimeoutGuard, timeOpts2.selectedIndex, false, prefTimeout, writeCount);
+        simulateCallback(rotatedTimeoutGuard, 0, false, prefTimeout, writeCount);
 
         // 3. Leave SettingsActivity without selecting anything
         assertEqual(0, writeCount.get(), "open/rotate/leave must produce zero pref writes");
         assertEqual(7, prefMinutes.get(), "custom 7 minutes must remain intact");
         assertEqual(4, prefLimit.get(), "custom 4 times must remain intact");
+        assertEqual(20, prefCrescendo.get(), "custom 20 seconds crescendo must remain intact");
+        assertEqual(45, prefTimeout.get(), "custom 45 minutes ring timeout must remain intact");
     }
 
     private static void postLayoutCallbackAfterBindingClearedDoesNotOverwrite() {
@@ -206,18 +228,6 @@ public final class SettingsSnoozeBindingTest {
         simulateCallback(guard, 2, false, prefMinutes, writeCount);
         assertEqual(2, writeCount.get(), "switching back to custom value should write");
         assertEqual(7, prefMinutes.get(), "custom 7 minutes should be restored");
-    }
-
-    private static void backupOperationGuardPreventsConcurrentRuns() {
-        BackupOperationGuard guard = new BackupOperationGuard();
-        assertFalse(guard.isInFlight(), "initially idle");
-        assertTrue(guard.tryAcquire(), "first acquire succeeds");
-        assertTrue(guard.isInFlight(), "in flight after acquire");
-        assertFalse(guard.tryAcquire(), "concurrent second acquire rejected");
-        guard.release();
-        assertFalse(guard.isInFlight(), "idle after release");
-        assertTrue(guard.tryAcquire(), "subsequent acquire succeeds after release");
-        guard.release();
     }
 
     private static void simulateCallback(
