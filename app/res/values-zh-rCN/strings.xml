@@ -5,12 +5,9 @@
     <string name="statutory_rest_days">法定节假日及休息日</string>
     <string name="quick_nap">快速小憩</string>
     <string name="quick_nap_label">快速小憩（%1$s）</string>
-    <string name="snooze">稍后提醒</string>
-    <string name="dismiss">关闭</string>
     <string name="skip_next">跳过下次</string>
     <string name="vacation_mode">休假模式 (跳过多天)</string>
     <string name="alarm_options">闹钟选项</string>
-    <string name="alarm_ringing_toast_prefix">闹钟将在 </string>
     <string name="settings">设置</string>
     <string name="language">语言设置</string>
     <string name="language_system">跟随系统</string>
@@ -52,7 +49,6 @@
     <string name="upcoming_alarm">即将响铃</string>
     <string name="alarm_rings_in">闹钟将在 %1$d 分钟后响铃</string>
     <string name="quick_dismiss">跳过本次</string>
-    <string name="upcoming_alarm_dismissed">已快捷关闭即将响铃的闹钟</string>
     <string name="sun">日</string>
     <string name="mon">一</string>
     <string name="tue">二</string>
@@ -78,45 +74,26 @@
     <string name="sync_error_redirect">日历链接跳转到了不安全的地址，已阻止本次更新。</string>
     <string name="sync_error_payload">下载的节假日数据格式无效。</string>
     <string name="sync_error_storage">无法将更新后的节假日数据保存到本机。</string>
-    <string name="oem_settings_title">OriginOS 后台保活设置</string>
     <string name="oem_settings_btn">允许后台高耗电与自启动设置</string>
-    <string name="oem_settings_samsung_title">Samsung One UI 后台保活设置</string>
     <string name="oem_settings_samsung_btn">允许后台活动与电池无限制 (从不休眠)</string>
     <string name="alarm_protection_open_settings_failed">无法打开系统设置页面</string>
     <string name="clear_skips">全部清除</string>
-    <string name="clear_skips_confirm">确定清空该闹钟的所有跳过日期吗？</string>
     <string name="alarm_ringing">闹钟正在响铃</string>
     <string name="dismiss_alarm">关闭闹钟</string>
     <string name="alarm_notification_channel">闹钟响铃</string>
     <string name="alarm_notification_channel_description">当前闹钟的声音与振动</string>
     <string name="advance_notification_channel">即将响铃提醒</string>
     <string name="advance_notification_channel_description">静音显示即将响铃的闹钟，可跳过本次响铃</string>
-    <string name="alarm_protection_limited">闹钟准时送达受限，需要配置权限</string>
-    <string name="alarm_protection_exact_limited">请允许“闹钟和提醒”权限，以确保闹钟准时响铃。</string>
-    <string name="alarm_protection_notification_limited">请允许发送通知，以便响铃提醒正常展示。</string>
-    <string name="alarm_protection_full_screen_limited">请允许“全屏提醒”权限，以便在锁屏上穿透响铃。</string>
     <string name="alarm_protection_registration_failed">部分闹钟未能安排，请点“重试”。</string>
-    <string name="alarm_protection_best_effort">未开启精确闹钟权限，将以尽力模式调度，可能出现延迟。</string>
     <string name="alarm_protection_fix">去设置</string>
     <string name="alarm_protection_help">后台保活与防杀指南</string>
-    <string name="alarm_force_stop_guidance">强行停止应用或撤销精确闹钟权限后，Android 系统将拦截闹钟送达，直到你主动重新打开应用。</string>
     <string name="missed_alarm_once">错过一次性闹钟 · %1$s</string>
     <string name="missed_alarm_quick_nap">已移除错过的快速小憩 · %1$s</string>
     <string name="missed_alarm_recurring">错过重复闹钟 · %1$s</string>
 
-    <!-- Ringtone Picker -->
-    <string name="ringtone_picker_title">选择铃声来源</string>
-    <string name="ringtone_local_chime">本地轻柔铃声</string>
-    <string name="ringtone_dynamic_weather">动态天气音效</string>
-    <string name="ringtone_qq_music">QQ音乐 每日雷达</string>
-    <string name="ringtone_netease_music">网易云音乐 每日推荐</string>
-    <string name="ringtone_confirm">确认选择</string>
-
     <!-- Alarm Ringtone Selection Dialog -->
     <string name="select_alarm_sound">选择闹钟铃声</string>
     <string name="default_alarm_sound">系统默认铃声</string>
-    <string name="ringtone_classic_bell">经典钟声</string>
-    <string name="ringtone_digital_beep">电子蜂鸣</string>
 
     <!-- Alarm Edit Dialog -->
     <string name="set_alarm_time">设置闹钟时间</string>
@@ -140,7 +117,18 @@
     <string name="choose_future_date">请选择未来的日期和时间。</string>
     <string name="alarm_ringtone">闹钟铃声</string>
     <string name="choose_ringtone">选择</string>
+    <string name="alarm_volume">闹钟音量</string>
+    <string name="crescendo_duration">音量渐强</string>
+    <string name="crescendo_off">关闭</string>
+    <string name="crescendo_seconds">%1$d 秒</string>
     <string name="vibrate_on_ring">响铃时振动</string>
+    <string name="vibration_pattern">振动模式</string>
+    <string name="vibration_pattern_heartbeat">心跳</string>
+    <string name="vibration_pattern_wave">波浪</string>
+    <string name="vibration_pattern_staccato">短促脉冲</string>
+    <string name="vibration_pattern_continuous">持续</string>
+    <string name="vibration_intensity">振动强度</string>
+    <string name="percent_format">%1$d%%</string>
     <string name="delete">删除</string>
     <string name="default_alarm_label">闹钟</string>
 
@@ -186,14 +174,12 @@
     <string name="toast_skips_saved">休假跳过日期已保存</string>
     <string name="toast_nap_cancelled">快速小憩已取消并移除</string>
     <string name="toast_nap_scheduled">快速小憩已设定：%1$s</string>
-    <string name="toast_nap_duration_set">已设定 %1$d 分钟快速小憩</string>
     <string name="toast_alarm_enabled">%1$s 闹钟已开启</string>
     <string name="toast_alarm_disabled">%1$s 闹钟已关闭</string>
     <string name="toast_sync_url_empty">节假日配置订阅源地址不能为空</string>
     <string name="toast_alarm_ring_in">闹钟将在 %1$s 后响铃</string>
     <string name="toast_alarm_disabled_no_dates">已无可响铃日期，闹钟已关闭</string>
     <string name="toast_alarm_deleted_no_dates">已无可响铃日期，闹钟已移除</string>
-    <string name="countdown_to_ring">距离下次响铃 %1$s</string>
     <string name="ring_in_minutes">%1$d 分钟</string>
     <string name="ring_in_hours_minutes">%1$d 小时 %2$d 分钟</string>
     <string name="ring_in_days_hours_minutes">%1$d 天 %2$d 小时 %3$d 分钟</string>
@@ -271,7 +257,6 @@
     <string name="ringtone_picker_unavailable">未找到可用于选择音频文件的文件管理器。</string>
     <string name="active_ring_action">%1$s 正在响铃 · 点此处理</string>
     <string name="view_active_ring">查看闹钟</string>
-    <string name="alarm_channel_limited">请允许闹钟通知，并将该通知类别设为高优先级。</string>
     <string name="missed_rings_title">错过的闹钟</string>
     <string name="updates_title">版本与更新</string>
     <string name="updates_back">返回</string>

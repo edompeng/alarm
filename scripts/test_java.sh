@@ -69,9 +69,12 @@ PLATFORM_JAR="$(find_platform_jar)"
 # Keep this list explicit: framework-bound Android classes must never be pulled
 # into JVM policy tests merely because they exist under core/src.
 POLICY_SOURCES=(
+  "core/src/com/edom/alarm/core/audio/AlarmAudioCrescendo.java"
+  "core/src/com/edom/alarm/core/audio/HapticWaveformFactory.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmAudioGate.java"
   "core/src/com/edom/alarm/core/scheduler/NapDuration.java"
   "core/src/com/edom/alarm/core/scheduler/SnoozePolicy.java"
+  "app/src/com/edom/alarm/ui/AlarmDisplayFormatter.java"
   "app/src/com/edom/alarm/ui/AlarmUiFormatter.java"
   "app/src/com/edom/alarm/ui/HolidayRules.java"
   "app/src/com/edom/alarm/ui/HolidaySyncCoordinator.java"
@@ -83,6 +86,7 @@ POLICY_SOURCES=(
   "app/src/com/edom/alarm/ui/VacationCalendarAccessibilityHelper.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmDeliveryModels.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmScheduleStore.java"
+  "core/src/com/edom/alarm/core/scheduler/AlarmSnapshotCache.java"
   "core/src/com/edom/alarm/core/scheduler/SynchronizedAlarmScheduleStore.java"
   "core/src/com/edom/alarm/core/scheduler/NextOccurrenceCalculator.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmRegistrationGateway.java"
