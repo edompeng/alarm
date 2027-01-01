@@ -200,7 +200,7 @@ test_vacation_calendar_skip_flow() {
     # always a selectable future date for the daily alarm we just created.
     open_test_app && open_test_calendar && alarm_ui tap btn_next_month \
         && alarm_ui tap 'text:15' && alarm_ui tap btn_save_calendar \
-        && alarm_ui tap button1 && alarm_ui has tv_alarm_vacation
+        && alarm_ui has tv_alarm_vacation
 }
 run_step "Verifying long-press Vacation Mode calendar date selection and badge" test_vacation_calendar_skip_flow
 

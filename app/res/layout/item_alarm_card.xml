@@ -53,9 +53,10 @@
         <TextView
             android:id="@+id/tv_alarm_vacation" android:layout_width="wrap_content"
             android:layout_height="wrap_content" android:layout_marginStart="10dp"
-            android:textSize="14sp" android:gravity="center_vertical"
-            android:minHeight="48dp" android:drawableStart="@drawable/ic_calendar" android:drawablePadding="8dp"
-            android:textColor="@color/primary" android:background="?android:attr/selectableItemBackground"
+            android:paddingHorizontal="12dp" android:textSize="13sp"
+            android:fontFamily="sans-serif-medium" android:gravity="center_vertical"
+            android:minHeight="48dp" android:drawableStart="@drawable/ic_calendar" android:drawablePadding="6dp"
+            android:textColor="@color/primary" android:background="@drawable/bg_soft"
             android:foreground="@drawable/fg_focus_calendar"
             android:clickable="true" android:focusable="true" android:visibility="gone" />
     </LinearLayout>
