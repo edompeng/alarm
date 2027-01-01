@@ -8,6 +8,8 @@ import android.widget.BaseAdapter;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.edom.alarm.R;
+import com.edom.alarm.core.audio.AlarmAudioCrescendo;
+import com.edom.alarm.core.audio.HapticWaveformFactory;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 
@@ -29,6 +31,10 @@ public class AlarmListAdapter extends BaseAdapter {
         public String ringtoneUri;
         public String ringtoneTitle;
         public boolean vibrateEnabled;
+        public int crescendoSeconds;
+        public int targetVolumePercent;
+        public String vibrationPattern;
+        public int vibrationIntensity;
         public List<String> skippedDates;
         /** Durable next trigger; 0 when the alarm has no scheduled occurrence. */
         public long nextTriggerAtMs;
@@ -43,6 +49,21 @@ public class AlarmListAdapter extends BaseAdapter {
                               int repeatMode, int daysBitmask, String label,
                               boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
                               boolean vibrateEnabled, List<String> skippedDates) {
+            this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
+                    ringtoneUri, ringtoneTitle, vibrateEnabled,
+                    AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
+                    HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
+                    HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY,
+                    skippedDates);
+        }
+
+        public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
+                              int repeatMode, int daysBitmask, String label,
+                              boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
+                              boolean vibrateEnabled, int crescendoSeconds,
+                              int targetVolumePercent, String vibrationPattern,
+                              int vibrationIntensity, List<String> skippedDates) {
             this.id = id;
             this.hour = hour;
             this.minute = minute;
@@ -54,6 +75,10 @@ public class AlarmListAdapter extends BaseAdapter {
             this.ringtoneUri = ringtoneUri;
             this.ringtoneTitle = ringtoneTitle != null ? ringtoneTitle : "Default Alarm Sound";
             this.vibrateEnabled = vibrateEnabled;
+            this.crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(crescendoSeconds);
+            this.targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent);
+            this.vibrationPattern = HapticWaveformFactory.normalizePatternName(vibrationPattern);
+            this.vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(vibrationIntensity);
             this.skippedDates = skippedDates != null ? new ArrayList<>(skippedDates) : new ArrayList<>();
         }
 
@@ -87,7 +112,12 @@ public class AlarmListAdapter extends BaseAdapter {
                     scheduleChanged ? "" : existing.lastClaimedOccurrenceId,
                     existing == null ? MissedState.NONE : existing.missedState,
                     existing == null ? "" : existing.sourceJson)
-                    .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount);
+                    .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount)
+                    .withAudioHaptics(
+                            crescendoSeconds,
+                            targetVolumePercent,
+                            vibrationPattern,
+                            vibrationIntensity);
         }
     }
 

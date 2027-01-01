@@ -120,7 +120,18 @@
     <string name="repeat_custom_days">Custom Days of Week</string>
     <string name="alarm_ringtone">Alarm Ringtone</string>
     <string name="choose_ringtone">Choose</string>
+    <string name="alarm_volume">Alarm Volume</string>
+    <string name="crescendo_duration">Gradual Volume Increase</string>
+    <string name="crescendo_off">Off</string>
+    <string name="crescendo_seconds">%1$d seconds</string>
     <string name="vibrate_on_ring">Vibrate on Ring</string>
+    <string name="vibration_pattern">Vibration Pattern</string>
+    <string name="vibration_pattern_heartbeat">Heartbeat</string>
+    <string name="vibration_pattern_wave">Wave</string>
+    <string name="vibration_pattern_staccato">Staccato</string>
+    <string name="vibration_pattern_continuous">Continuous</string>
+    <string name="vibration_intensity">Vibration Intensity</string>
+    <string name="percent_format">%1$d%%</string>
     <string name="delete">Delete</string>
     <string name="default_alarm_label">Alarm</string>
 

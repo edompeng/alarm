@@ -183,13 +183,71 @@
                     android:text="@string/choose_ringtone" />
             </LinearLayout>
 
+            <!-- Per-Alarm Volume Slider -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="4dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/alarm_volume"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_primary"
+                    android:labelFor="@+id/sb_alarm_volume" />
+
+                <TextView
+                    android:id="@+id/tv_alarm_volume_value"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textSize="14sp"
+                    android:textColor="@color/text_secondary" />
+            </LinearLayout>
+
+            <SeekBar
+                android:id="@id/sb_alarm_volume"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="44dp"
+                android:max="100"
+                android:progress="100"
+                android:layout_marginBottom="10dp" />
+
+            <!-- Crescendo Duration Picker -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="12dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/crescendo_duration"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_primary"
+                    android:labelFor="@+id/sp_crescendo_duration" />
+
+                <Spinner
+                    android:id="@id/sp_crescendo_duration"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp" />
+            </LinearLayout>
+
             <!-- Vibrate Switch Row -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:layout_marginBottom="16dp">
+                android:layout_marginBottom="8dp">
 
                 <TextView
                     android:layout_width="0dp"
@@ -206,6 +264,68 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:checked="true" />
+            </LinearLayout>
+
+            <!-- Vibration Pattern & Intensity Controls -->
+            <LinearLayout
+                android:id="@+id/layout_vibration_options"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:layout_marginBottom="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="8dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/vibration_pattern"
+                        android:textColor="@color/text_primary"
+                        android:labelFor="@+id/sp_vibration_pattern" />
+
+                    <Spinner
+                        android:id="@id/sp_vibration_pattern"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="4dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/vibration_intensity"
+                        android:textColor="@color/text_primary"
+                        android:labelFor="@+id/sb_vibration_intensity" />
+
+                    <TextView
+                        android:id="@+id/tv_vibration_intensity_value"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textSize="14sp"
+                        android:textColor="@color/text_secondary" />
+                </LinearLayout>
+
+                <SeekBar
+                    android:id="@id/sb_vibration_intensity"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="44dp"
+                    android:max="100"
+                    android:progress="100" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

@@ -255,7 +255,13 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
                 alarm.daysBitmask, alarm.label, alarm.quickNap, alarm.ringtoneUri,
                 alarm.ringtoneTitle, alarm.vibrateEnabled, skippedDates,
                 alarm.nextTriggerAtMs, alarm.occurrenceGeneration, alarm.occurrenceId,
-                alarm.lastClaimedOccurrenceId, alarm.missedState, alarm.sourceJson);
+                alarm.lastClaimedOccurrenceId, alarm.missedState, alarm.sourceJson)
+                .withSnoozeCount(alarm.snoozeCount)
+                .withAudioHaptics(
+                        alarm.crescendoSeconds,
+                        alarm.targetVolumePercent,
+                        alarm.vibrationPattern,
+                        alarm.vibrationIntensity);
     }
 
     /** Fallback surface for a claimed occurrence that cannot start its ringing service. */

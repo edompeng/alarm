@@ -30,7 +30,13 @@ public interface NextOccurrenceCalculator {
                 alarm.label, alarm.quickNap, alarm.ringtoneUri, alarm.ringtoneTitle,
                 alarm.vibrateEnabled, Collections.emptySet(), alarm.nextTriggerAtMs,
                 alarm.occurrenceGeneration, alarm.occurrenceId, alarm.lastClaimedOccurrenceId,
-                alarm.missedState, alarm.sourceJson).withSnoozeCount(alarm.snoozeCount);
+                alarm.missedState, alarm.sourceJson)
+                .withSnoozeCount(alarm.snoozeCount)
+                .withAudioHaptics(
+                        alarm.crescendoSeconds,
+                        alarm.targetVolumePercent,
+                        alarm.vibrationPattern,
+                        alarm.vibrationIntensity);
         Instant probe = now;
         if (!alarm.quickNap && alarm.repeatMode != 0) {
             Instant dayStart = date.atStartOfDay(zoneId).toInstant();
