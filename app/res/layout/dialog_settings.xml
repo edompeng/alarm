@@ -112,6 +112,7 @@
 
             <Switch
                 android:id="@id/sw_advance_notification"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -198,6 +199,7 @@
 
             <Switch
                 android:id="@id/sw_power_button_dismiss"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -236,6 +238,7 @@
 
             <Switch
                 android:id="@id/sw_delete_expired_alarms"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -289,140 +292,176 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:layout_marginBottom="8dp">
+            android:orientation="vertical"
+            android:layout_marginBottom="10dp">
 
             <TextView
                 style="@style/FormLabel"
-                android:layout_width="70dp"
+                android:layout_width="match_parent"
                 android:text="@string/nap_slot_1"
-                android:labelFor="@+id/et_nap_slot_1_val" />
+                android:labelFor="@+id/et_nap_slot_1_val"
+                android:layout_marginBottom="2dp" />
 
-            <EditText
-                android:id="@id/et_nap_slot_1_val"
-                android:layout_width="80dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="number"
-                android:hint="@string/duration"
-                android:selectAllOnFocus="true"
-                android:minHeight="48dp"
-                android:text="15"
-                android:gravity="center" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:baselineAligned="false">
 
-            <Spinner
-                android:id="@+id/sp_nap_slot_1_unit"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginStart="8dp"
-                android:contentDescription="@string/nap_slot_1_unit_desc"
-                android:prompt="@string/nap_slot_1_unit_desc" />
+                <EditText
+                    android:id="@id/et_nap_slot_1_val"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="64dp"
+                    android:inputType="number"
+                    android:hint="@string/duration"
+                    android:selectAllOnFocus="true"
+                    android:minHeight="48dp"
+                    android:text="15"
+                    android:gravity="center" />
+
+                <Spinner
+                    android:id="@+id/sp_nap_slot_1_unit"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:contentDescription="@string/nap_slot_1_unit_desc"
+                    android:prompt="@string/nap_slot_1_unit_desc" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Slot 2 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:layout_marginBottom="8dp">
+            android:orientation="vertical"
+            android:layout_marginBottom="10dp">
 
             <TextView
                 style="@style/FormLabel"
-                android:layout_width="70dp"
+                android:layout_width="match_parent"
                 android:text="@string/nap_slot_2"
-                android:labelFor="@+id/et_nap_slot_2_val" />
+                android:labelFor="@+id/et_nap_slot_2_val"
+                android:layout_marginBottom="2dp" />
 
-            <EditText
-                android:id="@id/et_nap_slot_2_val"
-                android:layout_width="80dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="number"
-                android:hint="@string/duration"
-                android:selectAllOnFocus="true"
-                android:minHeight="48dp"
-                android:text="30"
-                android:gravity="center" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:baselineAligned="false">
 
-            <Spinner
-                android:id="@+id/sp_nap_slot_2_unit"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginStart="8dp"
-                android:contentDescription="@string/nap_slot_2_unit_desc"
-                android:prompt="@string/nap_slot_2_unit_desc" />
+                <EditText
+                    android:id="@id/et_nap_slot_2_val"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="64dp"
+                    android:inputType="number"
+                    android:hint="@string/duration"
+                    android:selectAllOnFocus="true"
+                    android:minHeight="48dp"
+                    android:text="30"
+                    android:gravity="center" />
+
+                <Spinner
+                    android:id="@+id/sp_nap_slot_2_unit"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:contentDescription="@string/nap_slot_2_unit_desc"
+                    android:prompt="@string/nap_slot_2_unit_desc" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Slot 3 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:layout_marginBottom="8dp">
+            android:orientation="vertical"
+            android:layout_marginBottom="10dp">
 
             <TextView
                 style="@style/FormLabel"
-                android:layout_width="70dp"
+                android:layout_width="match_parent"
                 android:text="@string/nap_slot_3"
-                android:labelFor="@+id/et_nap_slot_3_val" />
+                android:labelFor="@+id/et_nap_slot_3_val"
+                android:layout_marginBottom="2dp" />
 
-            <EditText
-                android:id="@id/et_nap_slot_3_val"
-                android:layout_width="80dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="number"
-                android:hint="@string/duration"
-                android:selectAllOnFocus="true"
-                android:minHeight="48dp"
-                android:text="45"
-                android:gravity="center" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:baselineAligned="false">
 
-            <Spinner
-                android:id="@+id/sp_nap_slot_3_unit"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginStart="8dp"
-                android:contentDescription="@string/nap_slot_3_unit_desc"
-                android:prompt="@string/nap_slot_3_unit_desc" />
+                <EditText
+                    android:id="@id/et_nap_slot_3_val"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="64dp"
+                    android:inputType="number"
+                    android:hint="@string/duration"
+                    android:selectAllOnFocus="true"
+                    android:minHeight="48dp"
+                    android:text="45"
+                    android:gravity="center" />
+
+                <Spinner
+                    android:id="@+id/sp_nap_slot_3_unit"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:contentDescription="@string/nap_slot_3_unit_desc"
+                    android:prompt="@string/nap_slot_3_unit_desc" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Slot 4 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
+            android:orientation="vertical"
             android:layout_marginBottom="16dp">
 
             <TextView
                 style="@style/FormLabel"
-                android:layout_width="70dp"
+                android:layout_width="match_parent"
                 android:text="@string/nap_slot_4"
-                android:labelFor="@+id/et_nap_slot_4_val" />
+                android:labelFor="@+id/et_nap_slot_4_val"
+                android:layout_marginBottom="2dp" />
 
-            <EditText
-                android:id="@id/et_nap_slot_4_val"
-                android:layout_width="80dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="number"
-                android:hint="@string/duration"
-                android:selectAllOnFocus="true"
-                android:minHeight="48dp"
-                android:text="60"
-                android:gravity="center" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:baselineAligned="false">
 
-            <Spinner
-                android:id="@+id/sp_nap_slot_4_unit"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginStart="8dp"
-                android:contentDescription="@string/nap_slot_4_unit_desc"
-                android:prompt="@string/nap_slot_4_unit_desc" />
+                <EditText
+                    android:id="@id/et_nap_slot_4_val"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="64dp"
+                    android:inputType="number"
+                    android:hint="@string/duration"
+                    android:selectAllOnFocus="true"
+                    android:minHeight="48dp"
+                    android:text="60"
+                    android:gravity="center" />
+
+                <Spinner
+                    android:id="@+id/sp_nap_slot_4_unit"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:contentDescription="@string/nap_slot_4_unit_desc"
+                    android:prompt="@string/nap_slot_4_unit_desc" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Divider -->

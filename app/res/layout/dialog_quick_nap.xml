@@ -22,7 +22,8 @@
         <Button
             android:id="@+id/btn_nap_choice_15"
             android:layout_width="0dp"
-            android:layout_height="64dp"
+            android:layout_height="wrap_content"
+            android:minHeight="64dp"
             android:layout_columnWeight="1"
             android:layout_margin="6dp"
             android:text="@string/minutes_15" />
@@ -30,7 +31,8 @@
         <Button
             android:id="@+id/btn_nap_choice_30"
             android:layout_width="0dp"
-            android:layout_height="64dp"
+            android:layout_height="wrap_content"
+            android:minHeight="64dp"
             android:layout_columnWeight="1"
             android:layout_margin="6dp"
             android:text="@string/minutes_30" />
@@ -38,7 +40,8 @@
         <Button
             android:id="@+id/btn_nap_choice_45"
             android:layout_width="0dp"
-            android:layout_height="64dp"
+            android:layout_height="wrap_content"
+            android:minHeight="64dp"
             android:layout_columnWeight="1"
             android:layout_margin="6dp"
             android:text="@string/minutes_45" />
@@ -46,7 +49,8 @@
         <Button
             android:id="@+id/btn_nap_choice_60"
             android:layout_width="0dp"
-            android:layout_height="64dp"
+            android:layout_height="wrap_content"
+            android:minHeight="64dp"
             android:layout_columnWeight="1"
             android:layout_margin="6dp"
             android:text="@string/minutes_60" />

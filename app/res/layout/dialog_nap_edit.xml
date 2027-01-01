@@ -19,39 +19,55 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:gravity="center_vertical"
+        android:baselineAligned="false"
         android:layout_marginBottom="16dp">
 
-        <TextView
-            style="@style/FormLabel"
-            android:text="@string/duration"
-            android:labelFor="@+id/et_nap_duration"
-            android:layout_marginEnd="8dp" />
-
-        <EditText
-            android:id="@id/et_nap_duration"
-            android:layout_width="86dp"
-            android:selectAllOnFocus="true"
-            android:minHeight="48dp"
-            android:layout_height="wrap_content"
-            android:inputType="number"
-            android:text="15"
-            android:gravity="center" />
-
-        <TextView
-            style="@style/FormLabel"
-            android:text="@string/unit"
-            android:labelFor="@+id/sp_nap_unit"
-            android:layout_marginStart="8dp"
-            android:layout_marginEnd="8dp" />
-
-        <Spinner
-            android:id="@id/sp_nap_unit"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:minHeight="48dp"
             android:layout_weight="1"
-            android:prompt="@string/unit" />
+            android:orientation="vertical"
+            android:layout_marginEnd="12dp">
+
+            <TextView
+                style="@style/FormLabel"
+                android:layout_width="match_parent"
+                android:text="@string/duration"
+                android:labelFor="@+id/et_nap_duration"
+                android:layout_marginBottom="4dp" />
+
+            <EditText
+                android:id="@id/et_nap_duration"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="64dp"
+                android:selectAllOnFocus="true"
+                android:minHeight="48dp"
+                android:inputType="number"
+                android:text="15"
+                android:gravity="center" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/FormLabel"
+                android:layout_width="match_parent"
+                android:text="@string/unit"
+                android:labelFor="@+id/sp_nap_unit"
+                android:layout_marginBottom="4dp" />
+
+            <Spinner
+                android:id="@id/sp_nap_unit"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:prompt="@string/unit" />
+        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
