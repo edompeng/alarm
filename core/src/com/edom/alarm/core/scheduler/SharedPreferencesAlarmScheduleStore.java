@@ -3,6 +3,8 @@ package com.edom.alarm.core.scheduler;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
+import com.edom.alarm.core.audio.AlarmAudioCrescendo;
+import com.edom.alarm.core.audio.HapticWaveformFactory;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
@@ -561,6 +563,22 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         if (ringtoneUri != null && ringtoneUri.isEmpty()) {
             ringtoneUri = null;
         }
+        int crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
+                json.optInt("crescendoSeconds",
+                        json.optInt("crescendo_seconds",
+                                AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS)));
+        int targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
+                json.optInt("targetVolumePercent",
+                        json.optInt("target_volume_percent",
+                                AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT)));
+        String rawPattern = json.has("vibrationPattern") && !json.isNull("vibrationPattern")
+                ? json.optString("vibrationPattern", "")
+                : json.optString("vibration_pattern", "");
+        String vibrationPattern = HapticWaveformFactory.normalizePatternName(rawPattern);
+        int vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(
+                json.optInt("vibrationIntensity",
+                        json.optInt("vibration_intensity",
+                                HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY)));
         return new StoredAlarm(
                 json.optLong("id", 0L),
                 hour,
@@ -582,8 +600,13 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 json.toString(),
                 targetDate,
                 intervalDays,
-                anchorDate).withSnoozeCount(
-                        json.optInt("snooze_count", json.optInt("snoozeCount", 0)));
+                anchorDate)
+                .withSnoozeCount(json.optInt("snooze_count", json.optInt("snoozeCount", 0)))
+                .withAudioHaptics(
+                        crescendoSeconds,
+                        targetVolumePercent,
+                        vibrationPattern,
+                        vibrationIntensity);
     }
 
     private static void validateAlarmFields(int hour, int minute, int repeatMode, int intervalDays) {
@@ -724,6 +747,14 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             json.put("ringtoneUri", alarm.ringtoneUri == null ? "" : alarm.ringtoneUri);
             json.put("ringtoneTitle", alarm.ringtoneTitle);
             json.put("vibrateEnabled", alarm.vibrateEnabled);
+            json.put("crescendoSeconds", alarm.crescendoSeconds);
+            json.put("targetVolumePercent", alarm.targetVolumePercent);
+            json.put("vibrationPattern", alarm.vibrationPattern);
+            json.put("vibrationIntensity", alarm.vibrationIntensity);
+            json.remove("crescendo_seconds");
+            json.remove("target_volume_percent");
+            json.remove("vibration_pattern");
+            json.remove("vibration_intensity");
             JSONArray skippedDates = new JSONArray();
             for (String skippedDate : alarm.skippedDates) {
                 skippedDates.put(skippedDate);

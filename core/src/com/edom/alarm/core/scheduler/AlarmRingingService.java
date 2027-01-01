@@ -22,6 +22,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
@@ -29,6 +30,10 @@ import android.util.Log;
 import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.audio.AlarmAudioCrescendo;
+import com.edom.alarm.core.audio.HapticWaveformFactory;
+import com.edom.alarm.core.audio.HapticWaveformFactory.HapticWaveform;
+import com.edom.alarm.core.audio.HapticWaveformFactory.VibrationPattern;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.ui.LocalizationManager;
@@ -46,13 +51,16 @@ public final class AlarmRingingService extends Service {
     public static final String EXTRA_OCCURRENCE_ID = "extra_occurrence_id";
     public static final String EXTRA_RINGTONE_URI = "extra_ringtone_uri";
     public static final String EXTRA_VIBRATE_ENABLED = "extra_vibrate_enabled";
+    public static final String EXTRA_CRESCENDO_SECONDS = "extra_crescendo_seconds";
+    public static final String EXTRA_TARGET_VOLUME_PERCENT = "extra_target_volume_percent";
+    public static final String EXTRA_VIBRATION_PATTERN = "extra_vibration_pattern";
+    public static final String EXTRA_VIBRATION_INTENSITY = "extra_vibration_intensity";
     public static final String SILENT_RINGTONE_URI = AlarmRingtoneMode.SILENT_RINGTONE_URI;
 
     static final String CHANNEL_ID = "channel_smart_alarm_high_priority";
     private static final String TAG = "SmartAlarm:Ringing";
     static final long SAFETY_TIMEOUT_MS = 10L * 60L * 1000L;
     private static final long RINGING_SCREEN_GRACE_MS = 5_000L;
-    private static final long[] VIBRATION_PATTERN = {0L, 500L, 500L};
 
     private PowerManager.WakeLock wakeLock;
     private MediaPlayer mediaPlayer;
@@ -61,11 +69,17 @@ public final class AlarmRingingService extends Service {
     private BroadcastReceiver powerButtonReceiver;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable timeoutAction;
+    private Runnable volumeRampAction;
     private long activeAlarmId = -1L;
     private String activeOccurrenceId = "";
     private long activeTriggerAtMs;
     private long activeSessionToken;
     private boolean audioFallbackAttempted;
+    private int activeCrescendoSeconds = AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS;
+    private int activeTargetVolumePercent = AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT;
+    private VibrationPattern activeVibrationPattern = HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN;
+    private int activeVibrationIntensity = HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY;
+    private long audioRampStartElapsedMs;
     private final Runnable checkClaim = () -> {
         if (activeAlarmId >= 0 && !AlarmDeliveryPolicy.ownsClaim(
                 AlarmApplication.from(this).alarmStore().findById(activeAlarmId), activeOccurrenceId)) {
@@ -170,12 +184,24 @@ public final class AlarmRingingService extends Service {
         acquireWakeLock();
         registerPowerButtonDismiss();
         AlarmApplication.from(this).audioGate().begin(alarmId, occurrenceId, trigger);
+        activeCrescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
+                intent.getIntExtra(EXTRA_CRESCENDO_SECONDS, current.crescendoSeconds));
+        activeTargetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
+                intent.getIntExtra(EXTRA_TARGET_VOLUME_PERCENT, current.targetVolumePercent));
+        String patternRaw = intent.getStringExtra(EXTRA_VIBRATION_PATTERN);
+        activeVibrationPattern = patternRaw == null || patternRaw.isEmpty()
+                ? HapticWaveformFactory.parsePattern(current.vibrationPattern)
+                : HapticWaveformFactory.parsePattern(patternRaw);
+        activeVibrationIntensity = HapticWaveformFactory.clampIntensityPercent(
+                intent.getIntExtra(EXTRA_VIBRATION_INTENSITY, current.vibrationIntensity));
+        audioRampStartElapsedMs = 0L;
+
         String ringtoneUri = intent.getStringExtra(EXTRA_RINGTONE_URI);
         if (AlarmRingtoneMode.shouldPlayAudio(ringtoneUri)) {
-            startAudio(ringtoneUri);
+            startAudio(ringtoneUri, sessionToken);
         }
         if (intent.getBooleanExtra(EXTRA_VIBRATE_ENABLED, true)) {
-            startVibration();
+            startVibration(false);
         }
         scheduleSafetyTimeout(sessionToken);
         return START_NOT_STICKY;
@@ -340,7 +366,7 @@ public final class AlarmRingingService extends Service {
         audioFocusRequest = null;
     }
 
-    private void startAudio(String ringtoneUri) {
+    private void startAudio(String ringtoneUri, long sessionToken) {
         if (AlarmRingtoneMode.isSilent(ringtoneUri)) {
             return;
         }
@@ -348,22 +374,22 @@ public final class AlarmRingingService extends Service {
         requestAudioFocus();
         Uri primary = ringtoneUri == null || ringtoneUri.isEmpty()
                 ? Settings.System.DEFAULT_ALARM_ALERT_URI : Uri.parse(ringtoneUri);
-        if (!prepareAudio(primary) && !tryDefaultAudio(primary)) {
+        if (!prepareAudio(primary, sessionToken) && !tryDefaultAudio(primary, sessionToken)) {
             handleAudioFailure();
         }
     }
 
-    private boolean tryDefaultAudio(Uri failedUri) {
+    private boolean tryDefaultAudio(Uri failedUri, long sessionToken) {
         Uri fallback = Settings.System.DEFAULT_ALARM_ALERT_URI;
         if (audioFallbackAttempted || fallback == null || fallback.equals(failedUri)) {
             return false;
         }
         audioFallbackAttempted = true;
         Log.w(TAG, "Falling back to the system alarm sound");
-        return prepareAudio(fallback);
+        return prepareAudio(fallback, sessionToken);
     }
 
-    private boolean prepareAudio(Uri uri) {
+    private boolean prepareAudio(Uri uri, long sessionToken) {
         if (uri == null) {
             return false;
         }
@@ -373,26 +399,35 @@ public final class AlarmRingingService extends Service {
             mediaPlayer.setDataSource(this, uri);
             mediaPlayer.setLooping(true);
             mediaPlayer.setOnPreparedListener(player -> {
-                if (player != mediaPlayer || activeAlarmId < 0L) {
+                if (player != mediaPlayer || sessionToken != activeSessionToken || activeAlarmId < 0L) {
                     return;
                 }
                 try {
+                    if (audioRampStartElapsedMs == 0L) {
+                        audioRampStartElapsedMs = SystemClock.elapsedRealtime();
+                    }
+                    float elapsedSeconds =
+                            (SystemClock.elapsedRealtime() - audioRampStartElapsedMs) / 1000.0f;
+                    float initialVolume = AlarmAudioCrescendo.calculateCrescendoVolume(
+                            elapsedSeconds, activeCrescendoSeconds, activeTargetVolumePercent);
+                    player.setVolume(initialVolume, initialVolume);
                     player.start();
+                    scheduleVolumeRampIfNeeded(sessionToken);
                 } catch (IllegalStateException failure) {
                     Log.e(TAG, "Unable to start prepared alarm audio", failure);
                     releasePlayer();
-                    if (!tryDefaultAudio(uri)) {
+                    if (!tryDefaultAudio(uri, sessionToken)) {
                         handleAudioFailure();
                     }
                 }
             });
             mediaPlayer.setOnErrorListener((player, what, extra) -> {
-                if (player != mediaPlayer || activeAlarmId < 0L) {
+                if (player != mediaPlayer || sessionToken != activeSessionToken || activeAlarmId < 0L) {
                     return true;
                 }
                 Log.e(TAG, "MediaPlayer error " + what + "/" + extra);
                 releasePlayer();
-                if (!tryDefaultAudio(uri)) {
+                if (!tryDefaultAudio(uri, sessionToken)) {
                     handleAudioFailure();
                 }
                 return true;
@@ -406,13 +441,55 @@ public final class AlarmRingingService extends Service {
         }
     }
 
+    private void scheduleVolumeRampIfNeeded(long sessionToken) {
+        cancelVolumeRamp();
+        if (activeCrescendoSeconds <= 0) {
+            return;
+        }
+        float currentElapsed =
+                (SystemClock.elapsedRealtime() - audioRampStartElapsedMs) / 1000.0f;
+        if (currentElapsed >= activeCrescendoSeconds) {
+            return;
+        }
+        volumeRampAction = new Runnable() {
+            @Override
+            public void run() {
+                if (sessionToken != activeSessionToken || mediaPlayer == null || activeAlarmId < 0L) {
+                    return;
+                }
+                float elapsedSeconds =
+                        (SystemClock.elapsedRealtime() - audioRampStartElapsedMs) / 1000.0f;
+                float volume = AlarmAudioCrescendo.calculateCrescendoVolume(
+                        elapsedSeconds, activeCrescendoSeconds, activeTargetVolumePercent);
+                try {
+                    mediaPlayer.setVolume(volume, volume);
+                } catch (IllegalStateException ignored) {
+                    return;
+                }
+                if (elapsedSeconds < activeCrescendoSeconds) {
+                    mainHandler.postDelayed(this, AlarmAudioCrescendo.RAMP_STEP_MS);
+                } else {
+                    volumeRampAction = null;
+                }
+            }
+        };
+        mainHandler.postDelayed(volumeRampAction, AlarmAudioCrescendo.RAMP_STEP_MS);
+    }
+
+    private void cancelVolumeRamp() {
+        if (volumeRampAction != null) {
+            mainHandler.removeCallbacks(volumeRampAction);
+            volumeRampAction = null;
+        }
+    }
+
     private void handleAudioFailure() {
         if (activeAlarmId < 0L) {
             return;
         }
         Log.e(TAG, "Unable to play any alarm sound for the active occurrence");
         if (vibrator == null) {
-            startVibration();
+            startVibration(true);
         }
         AlarmApplication application = AlarmApplication.from(this);
         application.audioGate().markAudioFailed(activeAlarmId, activeOccurrenceId);
@@ -430,6 +507,7 @@ public final class AlarmRingingService extends Service {
     }
 
     private void releasePlayer() {
+        cancelVolumeRamp();
         if (mediaPlayer != null) {
             try {
                 mediaPlayer.release();
@@ -440,14 +518,27 @@ public final class AlarmRingingService extends Service {
         }
     }
 
-    private void startVibration() {
+    private void startVibration(boolean forceFallback) {
         if (vibrator != null) {
             return;
+        }
+        int effectiveIntensity = activeVibrationIntensity;
+        if (effectiveIntensity <= 0) {
+            if (!forceFallback) {
+                return;
+            }
+            effectiveIntensity = HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY;
         }
         Vibrator candidate = getSystemService(Vibrator.class);
         if (candidate != null && candidate.hasVibrator()) {
             vibrator = candidate;
-            vibrator.vibrate(VibrationEffect.createWaveform(VIBRATION_PATTERN, 0));
+            HapticWaveform waveform = HapticWaveformFactory.createWaveform(
+                    activeVibrationPattern, effectiveIntensity);
+            VibrationEffect effect = candidate.hasAmplitudeControl()
+                    ? VibrationEffect.createWaveform(
+                            waveform.timingsMs(), waveform.amplitudes(), waveform.repeatIndex)
+                    : VibrationEffect.createWaveform(waveform.timingsMs(), waveform.repeatIndex);
+            vibrator.vibrate(effect);
         }
     }
 
@@ -571,6 +662,8 @@ public final class AlarmRingingService extends Service {
 
     private void releaseResources() {
         unregisterPowerButtonDismiss();
+        cancelVolumeRamp();
+        audioRampStartElapsedMs = 0L;
         if (timeoutAction != null) {
             mainHandler.removeCallbacks(timeoutAction);
             timeoutAction = null;

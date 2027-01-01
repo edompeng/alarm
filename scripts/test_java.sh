@@ -69,6 +69,8 @@ PLATFORM_JAR="$(find_platform_jar)"
 # Keep this list explicit: framework-bound Android classes must never be pulled
 # into JVM policy tests merely because they exist under core/src.
 POLICY_SOURCES=(
+  "core/src/com/edom/alarm/core/audio/AlarmAudioCrescendo.java"
+  "core/src/com/edom/alarm/core/audio/HapticWaveformFactory.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmAudioGate.java"
   "core/src/com/edom/alarm/core/scheduler/NapDuration.java"
   "core/src/com/edom/alarm/core/scheduler/SnoozePolicy.java"

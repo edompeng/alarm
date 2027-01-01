@@ -1059,8 +1059,10 @@ public class MainActivity extends Activity {
         AlarmListAdapter.AlarmItemModel item = new AlarmListAdapter.AlarmItemModel(
                 alarm.id, alarm.hour, alarm.minute, alarm.enabled, alarm.repeatMode,
                 alarm.daysBitmask, alarm.label, alarm.quickNap, alarm.ringtoneUri,
-                alarm.ringtoneTitle, alarm.vibrateEnabled, new ArrayList<>(alarm.skippedDates),
-                alarm.targetDate, alarm.intervalDays, alarm.anchorDate);
+                alarm.ringtoneTitle, alarm.vibrateEnabled, alarm.crescendoSeconds,
+                alarm.targetVolumePercent, alarm.vibrationPattern, alarm.vibrationIntensity,
+                new ArrayList<>(alarm.skippedDates), alarm.targetDate, alarm.intervalDays,
+                alarm.anchorDate);
         item.original = alarm;
         item.nextTriggerAtMs = alarm.nextTriggerAtMs;
         return item;
