@@ -215,10 +215,10 @@
     <string name="snooze_action">%1$d 分钟后提醒</string>
     <string name="snooze_exhausted">稍后提醒次数已用完</string>
     <string name="snooze_failure">稍后提醒未设定，请重试或关闭闹钟。</string>
-    <string name="ring_swipe_hint_both">向左滑动稍后提醒 · 向右滑动关闭闹钟</string>
-    <string name="ring_swipe_hint_dismiss_only">向右滑动关闭闹钟</string>
-    <string name="ring_swipe_a11y_both">闹钟控制。向左滑动可%1$s，向右滑动可%2$s。</string>
-    <string name="ring_swipe_a11y_dismiss_only">闹钟控制。向右滑动可%1$s。</string>
+    <string name="ring_swipe_hint_both">点按或向左滑动稍后提醒 · 向右关闭闹钟</string>
+    <string name="ring_swipe_hint_dismiss_only">点按或向右滑动关闭闹钟</string>
+    <string name="ring_swipe_a11y_both">闹钟控制。使用操作以%1$s或%2$s。</string>
+    <string name="ring_swipe_a11y_dismiss_only">闹钟控制。使用操作以%1$s。</string>
     <string name="volume_snooze">按音量键可稍后提醒</string>
     <string name="dismiss_power_hint">按电源键可关闭闹钟</string>
     <string name="alarm_audio_fallback_hint">无法播放铃声 · 已切换振动提醒</string>
