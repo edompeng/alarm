@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ListView;
@@ -25,6 +26,7 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.AutoBackupRestorePolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
 import com.edom.alarm.core.scheduler.NapDuration;
@@ -32,7 +34,11 @@ import com.edom.alarm.core.scheduler.RingtoneUriPermissionManager;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.List;
@@ -45,6 +51,7 @@ import java.util.List;
  */
 public class MainActivity extends Activity {
 
+    private static final String TAG = "SmartAlarm:MainActivity";
     private static final int REQUEST_CODE_EXPORT_BACKUP = 2002;
     private static final int REQUEST_CODE_IMPORT_BACKUP = 2003;
     private ListView mAlarmListView;
@@ -104,19 +111,15 @@ public class MainActivity extends Activity {
     private final Runnable mRingChanged = this::refreshActiveAlarm;
     private final HolidaySyncManager.OnHolidayRulesUpdatedListener mHolidayRulesListener =
             this::onHolidayRulesUpdated;
-    private Button mBtnNap1;
-    private Button mBtnNap2;
-    private Button mBtnNap3;
-    private Button mBtnNap4;
-
-    private int mNapSlot1Val = 15;
-    private String mNapSlot1Unit = SettingsDialog.UNIT_MINUTES;
-    private int mNapSlot2Val = 30;
-    private String mNapSlot2Unit = SettingsDialog.UNIT_MINUTES;
-    private int mNapSlot3Val = 45;
-    private String mNapSlot3Unit = SettingsDialog.UNIT_MINUTES;
-    private int mNapSlot4Val = 60;
-    private String mNapSlot4Unit = SettingsDialog.UNIT_MINUTES;
+    private static final int[] NAP_BUTTON_IDS = {
+            R.id.btn_nap_15, R.id.btn_nap_30, R.id.btn_nap_45, R.id.btn_nap_60
+    };
+    private final Button[] mNapButtons = new Button[SettingsDialog.NAP_SLOT_COUNT];
+    private final int[] mNapSlotVals = SettingsDialog.NAP_SLOT_DEFAULTS.clone();
+    private final String[] mNapSlotUnits = new String[SettingsDialog.NAP_SLOT_COUNT];
+    {
+        Arrays.fill(mNapSlotUnits, SettingsDialog.UNIT_MINUTES);
+    }
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -171,10 +174,9 @@ public class MainActivity extends Activity {
         findViewById(R.id.btn_settings).setOnClickListener(v -> openSettings(null));
 
         // Quick Nap Buttons
-        mBtnNap1 = header.findViewById(R.id.btn_nap_15);
-        mBtnNap2 = header.findViewById(R.id.btn_nap_30);
-        mBtnNap3 = header.findViewById(R.id.btn_nap_45);
-        mBtnNap4 = header.findViewById(R.id.btn_nap_60);
+        for (int i = 0; i < SettingsDialog.NAP_SLOT_COUNT; i++) {
+            mNapButtons[i] = header.findViewById(NAP_BUTTON_IDS[i]);
+        }
 
         setupQuickNapButtons();
 
@@ -195,8 +197,16 @@ public class MainActivity extends Activity {
                 return;
             }
             if (isChecked && item.repeatMode == 0) {
-                // Explicitly re-enabling a skipped one-shot starts a new cycle.
+                // Explicitly re-enabling a skipped or past-date one-shot starts a new cycle.
                 item.skippedDates.clear();
+                if (item.targetDate != null && !item.targetDate.isEmpty()) {
+                    long nowMs = System.currentTimeMillis();
+                    long trigger = mApplication.nextOccurrenceCalculator().calculateNextTriggerAtMs(
+                            item.toStoredAlarm(), Instant.ofEpochMilli(nowMs), ZoneId.systemDefault());
+                    if (trigger <= nowMs) {
+                        item.targetDate = "";
+                    }
+                }
             }
             if (!saveAlarm(item)) {
                 return;
@@ -219,12 +229,13 @@ public class MainActivity extends Activity {
         });
 
         mAdapter.setOnVacationBadgeClickListener(item -> openVacationCalendar(item, null));
+        mAdapter.setOnSkipNextClickListener(this::skipNextOccurrence);
 
         mAlarmListView.setAdapter(mAdapter);
 
         loadNapPresets();
         updateNapButtons();
-        ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_LAUNCH);
+        ReconcileReport report = reconcileForLifecycle(ReconcileReason.APP_LAUNCH);
         loadAlarms();
         mProtectionPresenter.present(report);
         if (savedInstanceState != null && savedInstanceState.containsKey(STATE_ACTIVE_DIALOG)) {
@@ -314,25 +325,92 @@ public class MainActivity extends Activity {
     }
 
     private void openAlarmOptions(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
-        CharSequence[] options = new CharSequence[] {
-                getString(R.string.vacation_mode),
-                getString(R.string.edit_alarm),
-                getString(R.string.delete_alarm)
-        };
+        boolean canSkipNext = canSkipNext(item, System.currentTimeMillis());
+        CharSequence[] options = canSkipNext
+                ? new CharSequence[] {
+                        getString(R.string.skip_next),
+                        getString(R.string.vacation_mode),
+                        getString(R.string.edit_alarm),
+                        getString(R.string.delete_alarm)
+                }
+                : new CharSequence[] {
+                        getString(R.string.vacation_mode),
+                        getString(R.string.edit_alarm),
+                        getString(R.string.delete_alarm)
+                };
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(item.label != null && !item.label.isEmpty()
                         ? item.label : getString(R.string.alarm_options))
                 .setItems(options, (d, which) -> {
-                    if (which == 0) {
+                    int actionIndex = canSkipNext ? which : which + 1;
+                    if (actionIndex == 0) {
+                        skipNextOccurrence(item);
+                    } else if (actionIndex == 1) {
                         openVacationCalendar(item, null);
-                    } else if (which == 1) {
+                    } else if (actionIndex == 2) {
                         openEditor(item, null);
-                    } else if (which == 2) {
+                    } else if (actionIndex == 3) {
                         openDeleteConfirmation(item, null);
                     }
                 })
                 .create();
         showTrackedDialog(DIALOG_ALARM_OPTIONS, dialog, item.original, -1, draft);
+    }
+
+    private boolean canSkipNext(AlarmListAdapter.AlarmItemModel item, long nowMs) {
+        return item != null && item.isEnabled && item.nextTriggerAtMs > nowMs;
+    }
+
+    private void skipNextOccurrence(AlarmListAdapter.AlarmItemModel item) {
+        if (!isCurrent(item)) {
+            return;
+        }
+        long nowMs = System.currentTimeMillis();
+        if (!canSkipNext(item, nowMs)) {
+            loadAlarms();
+            return;
+        }
+        LocalDate skippedDate = Instant.ofEpochMilli(item.nextTriggerAtMs)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate();
+        String skippedIso = skippedDate.toString();
+        mApplication.registrationGateway().cancelAdvanceNotification(item.id);
+        if (!item.skippedDates.contains(skippedIso)) {
+            item.skippedDates.add(skippedIso);
+        }
+        if (item.isQuickNap || item.repeatMode == 0) {
+            if (item.isQuickNap || ExpiredAlarmPolicy.shouldDeleteExpired(this)) {
+                removeAlarm(item.id);
+                Toast.makeText(this, R.string.toast_skip_next_deleted, Toast.LENGTH_SHORT).show();
+            } else {
+                item.isEnabled = false;
+                if (saveAlarm(item)) {
+                    Toast.makeText(this, R.string.toast_skip_next_disabled, Toast.LENGTH_SHORT).show();
+                }
+            }
+            return;
+        }
+
+        if (!saveAlarm(item)) {
+            return;
+        }
+        StoredAlarm persisted = mAlarmStore.findById(item.id);
+        if (persisted != null && persisted.enabled && persisted.nextTriggerAtMs > nowMs) {
+            String nextWhen = RingCountdownFormatter.date(this, nowMs, persisted.nextTriggerAtMs)
+                    + " " + RingCountdownFormatter.time(this, persisted.nextTriggerAtMs);
+            Toast.makeText(this,
+                    getString(R.string.toast_skip_next_rescheduled, nextWhen),
+                    Toast.LENGTH_SHORT).show();
+        } else if (ExpiredAlarmPolicy.shouldDeleteExpired(this)) {
+            removeAlarm(item.id);
+            Toast.makeText(this, R.string.toast_alarm_deleted_no_dates, Toast.LENGTH_SHORT).show();
+        } else if (persisted != null && persisted.enabled) {
+            mAlarmStore.save(persisted.withEnabled(false));
+            reconcileAlarmAndPresent(item.id);
+            Toast.makeText(this, R.string.toast_alarm_disabled_no_dates, Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, R.string.toast_alarm_disabled_no_dates, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void openDeleteConfirmation(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
@@ -418,14 +496,9 @@ public class MainActivity extends Activity {
             }
             case DIALOG_NAP_EDIT: {
                 int slotIndex = dialogState.getInt(KEY_NAP_SLOT, -1);
-                if (slotIndex == 1) {
-                    openNapEdit(1, mNapSlot1Val, mNapSlot1Unit, draft);
-                } else if (slotIndex == 2) {
-                    openNapEdit(2, mNapSlot2Val, mNapSlot2Unit, draft);
-                } else if (slotIndex == 3) {
-                    openNapEdit(3, mNapSlot3Val, mNapSlot3Unit, draft);
-                } else if (slotIndex == 4) {
-                    openNapEdit(4, mNapSlot4Val, mNapSlot4Unit, draft);
+                int slot = slotIndex - 1;
+                if (slot >= 0 && slot < SettingsDialog.NAP_SLOT_COUNT) {
+                    openNapEdit(slotIndex, mNapSlotVals[slot], mNapSlotUnits[slot], draft);
                 }
                 return;
             }
@@ -615,15 +688,16 @@ public class MainActivity extends Activity {
     }
 
     private void setupQuickNapButtons() {
-        mBtnNap1.setOnClickListener(v -> triggerQuickNapBySlot(1, mNapSlot1Val, mNapSlot1Unit));
-        mBtnNap2.setOnClickListener(v -> triggerQuickNapBySlot(2, mNapSlot2Val, mNapSlot2Unit));
-        mBtnNap3.setOnClickListener(v -> triggerQuickNapBySlot(3, mNapSlot3Val, mNapSlot3Unit));
-        mBtnNap4.setOnClickListener(v -> triggerQuickNapBySlot(4, mNapSlot4Val, mNapSlot4Unit));
-
-        mBtnNap1.setOnLongClickListener(v -> { openNapEdit(1, mNapSlot1Val, mNapSlot1Unit); return true; });
-        mBtnNap2.setOnLongClickListener(v -> { openNapEdit(2, mNapSlot2Val, mNapSlot2Unit); return true; });
-        mBtnNap3.setOnLongClickListener(v -> { openNapEdit(3, mNapSlot3Val, mNapSlot3Unit); return true; });
-        mBtnNap4.setOnLongClickListener(v -> { openNapEdit(4, mNapSlot4Val, mNapSlot4Unit); return true; });
+        for (int i = 0; i < SettingsDialog.NAP_SLOT_COUNT; i++) {
+            final int index = i;
+            final int slotNumber = i + 1;
+            mNapButtons[i].setOnClickListener(
+                    v -> triggerQuickNapBySlot(slotNumber, mNapSlotVals[index], mNapSlotUnits[index]));
+            mNapButtons[i].setOnLongClickListener(v -> {
+                openNapEdit(slotNumber, mNapSlotVals[index], mNapSlotUnits[index]);
+                return true;
+            });
+        }
     }
 
     private void openNapEdit(int slotIndex, int currentVal, String currentUnit) {
@@ -632,22 +706,15 @@ public class MainActivity extends Activity {
 
     private void openNapEdit(int slotIndex, int currentVal, String currentUnit, Bundle draft) {
         NapEditDialog dialog = new NapEditDialog(this, slotIndex, currentVal, currentUnit, (idx, newVal, newUnit) -> {
-            SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
-            SharedPreferences.Editor edit = prefs.edit();
-            if (idx == 1) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, newUnit);
-            } else if (idx == 2) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_2_UNIT, newUnit);
-            } else if (idx == 3) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_3_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_3_UNIT, newUnit);
-            } else if (idx == 4) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_4_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_4_UNIT, newUnit);
+            int slot = idx - 1;
+            if (slot < 0 || slot >= SettingsDialog.NAP_SLOT_COUNT) {
+                return;
             }
-            edit.apply();
+            SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
+            prefs.edit()
+                    .putInt(SettingsDialog.NAP_SLOT_VAL_KEYS[slot], newVal)
+                    .putString(SettingsDialog.NAP_SLOT_UNIT_KEYS[slot], newUnit)
+                    .apply();
             loadNapPresets();
             updateNapButtons();
             Toast.makeText(this, R.string.toast_save_success, Toast.LENGTH_SHORT).show();
@@ -657,21 +724,18 @@ public class MainActivity extends Activity {
 
     private void loadNapPresets() {
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
-        mNapSlot1Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, 15);
-        mNapSlot1Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, SettingsDialog.UNIT_MINUTES);
-        mNapSlot2Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, 30);
-        mNapSlot2Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_2_UNIT, SettingsDialog.UNIT_MINUTES);
-        mNapSlot3Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_3_VAL, 45);
-        mNapSlot3Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_3_UNIT, SettingsDialog.UNIT_MINUTES);
-        mNapSlot4Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_4_VAL, 60);
-        mNapSlot4Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_4_UNIT, SettingsDialog.UNIT_MINUTES);
+        for (int i = 0; i < SettingsDialog.NAP_SLOT_COUNT; i++) {
+            mNapSlotVals[i] = prefs.getInt(
+                    SettingsDialog.NAP_SLOT_VAL_KEYS[i], SettingsDialog.NAP_SLOT_DEFAULTS[i]);
+            mNapSlotUnits[i] = prefs.getString(
+                    SettingsDialog.NAP_SLOT_UNIT_KEYS[i], SettingsDialog.UNIT_MINUTES);
+        }
     }
 
     private void updateNapButtons() {
-        mBtnNap1.setText(formatNapButtonText(mNapSlot1Val, mNapSlot1Unit));
-        mBtnNap2.setText(formatNapButtonText(mNapSlot2Val, mNapSlot2Unit));
-        mBtnNap3.setText(formatNapButtonText(mNapSlot3Val, mNapSlot3Unit));
-        mBtnNap4.setText(formatNapButtonText(mNapSlot4Val, mNapSlot4Unit));
+        for (int i = 0; i < SettingsDialog.NAP_SLOT_COUNT; i++) {
+            mNapButtons[i].setText(formatNapButtonText(mNapSlotVals[i], mNapSlotUnits[i]));
+        }
     }
 
     private String formatNapButtonText(int val, String unit) {
@@ -968,12 +1032,21 @@ public class MainActivity extends Activity {
     }
 
     private ReconcileReport reconcileAndPresent() {
-        ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_RESUME);
+        ReconcileReport report = reconcileForLifecycle(ReconcileReason.APP_RESUME);
         mApplication.ringtoneUriPermissionManager()
                 .pruneUnreferencedPermissions(mAlarmStore.loadAll());
         loadAlarms();
         mProtectionPresenter.present(report);
         return report;
+    }
+
+    private ReconcileReport reconcileForLifecycle(ReconcileReason defaultReason) {
+        return AutoBackupRestorePolicy.reconcileForLifecycle(
+                defaultReason,
+                () -> SharedPreferencesAlarmScheduleStore.hasPendingRestoreReconcile(this),
+                reason -> mApplication.reconciler().reconcile(reason),
+                () -> SharedPreferencesAlarmScheduleStore.clearPendingRestoreReconcile(this),
+                message -> Log.e(TAG, message));
     }
 
     private ReconcileReport reconcileAlarmAndPresent(long alarmId) {
@@ -987,7 +1060,8 @@ public class MainActivity extends Activity {
         AlarmListAdapter.AlarmItemModel item = new AlarmListAdapter.AlarmItemModel(
                 alarm.id, alarm.hour, alarm.minute, alarm.enabled, alarm.repeatMode,
                 alarm.daysBitmask, alarm.label, alarm.quickNap, alarm.ringtoneUri,
-                alarm.ringtoneTitle, alarm.vibrateEnabled, new ArrayList<>(alarm.skippedDates));
+                alarm.ringtoneTitle, alarm.vibrateEnabled, new ArrayList<>(alarm.skippedDates),
+                alarm.targetDate, alarm.intervalDays, alarm.anchorDate);
         item.original = alarm;
         item.nextTriggerAtMs = alarm.nextTriggerAtMs;
         return item;
