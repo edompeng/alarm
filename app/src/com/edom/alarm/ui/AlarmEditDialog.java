@@ -181,12 +181,22 @@ public class AlarmEditDialog extends AlarmDialog {
                 findViewById(R.id.tb_wed), findViewById(R.id.tb_thu), findViewById(R.id.tb_fri),
                 findViewById(R.id.tb_sat)
         };
+        int[] dayFullNames = new int[] {
+                R.string.day_sun_full, R.string.day_mon_full, R.string.day_tue_full,
+                R.string.day_wed_full, R.string.day_thu_full, R.string.day_fri_full,
+                R.string.day_sat_full
+        };
+        for (int i = 0; i < mDayButtons.length; i++) {
+            mDayButtons[i].setContentDescription(getContext().getString(dayFullNames[i]));
+        }
 
         mTpTime.setIs24HourView(true);
         String todayIso = LocalDate.now().toString();
 
         if (mExistingItem != null) {
-            tvTitle.setText(R.string.edit_alarm);
+            CharSequence title = getContext().getString(R.string.edit_alarm);
+            tvTitle.setText(title);
+            applyDialogTitle(title, tvTitle);
             mTpTime.setHour(mExistingItem.hour);
             mTpTime.setMinute(mExistingItem.minute);
             mEtLabel.setText(mExistingItem.label);
@@ -222,7 +232,9 @@ public class AlarmEditDialog extends AlarmDialog {
             mBtnDelete.setVisibility(View.VISIBLE);
             mBtnDelete.setOnClickListener(v -> showDeleteConfirmation());
         } else {
-            tvTitle.setText(R.string.add_alarm_title);
+            CharSequence title = getContext().getString(R.string.add_alarm_title);
+            tvTitle.setText(title);
+            applyDialogTitle(title, tvTitle);
             Calendar now = Calendar.getInstance();
             now.add(Calendar.HOUR_OF_DAY, 1);
             mTpTime.setHour(now.get(Calendar.HOUR_OF_DAY));

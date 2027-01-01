@@ -6,6 +6,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.ListView;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.edom.alarm.R;
@@ -165,6 +166,7 @@ public class AlarmListAdapter extends BaseAdapter {
     }
 
     private final Context mContext;
+    private final String[] mWeekdayNames;
     private final List<AlarmItemModel> mItems = new ArrayList<>();
     private OnAlarmToggleListener mToggleListener;
     private OnAlarmClickListener mClickListener;
@@ -173,6 +175,15 @@ public class AlarmListAdapter extends BaseAdapter {
 
     public AlarmListAdapter(Context context) {
         mContext = context;
+        mWeekdayNames = new String[] {
+            context.getString(R.string.sun),
+            context.getString(R.string.mon),
+            context.getString(R.string.tue),
+            context.getString(R.string.wed),
+            context.getString(R.string.thu),
+            context.getString(R.string.fri),
+            context.getString(R.string.sat)
+        };
     }
 
     public void setItems(List<AlarmItemModel> items) {
@@ -220,6 +231,7 @@ public class AlarmListAdapter extends BaseAdapter {
         if (convertView == null) {
             convertView = LayoutInflater.from(mContext).inflate(R.layout.item_alarm_card, parent, false);
             holder = new ViewHolder();
+            holder.summaryContainer = convertView.findViewById(R.id.alarm_summary_container);
             holder.tvTime = convertView.findViewById(R.id.tv_alarm_time);
             holder.tvLabel = convertView.findViewById(R.id.tv_alarm_label);
             holder.tvRepeat = convertView.findViewById(R.id.tv_alarm_repeat);
@@ -229,6 +241,10 @@ public class AlarmListAdapter extends BaseAdapter {
             holder.options = convertView.findViewById(R.id.btn_alarm_options);
             holder.tvCountdown = convertView.findViewById(R.id.tv_alarm_countdown);
             holder.swEnabled = convertView.findViewById(R.id.sw_alarm_enabled);
+            AccessibilityHelper.applyButtonRole(
+                    holder.summaryContainer,
+                    mContext.getString(R.string.action_edit_alarm),
+                    mContext.getString(R.string.action_open_alarm_options));
             convertView.setTag(holder);
         } else {
             holder = (ViewHolder) convertView.getTag();
@@ -307,6 +323,7 @@ public class AlarmListAdapter extends BaseAdapter {
         if (hasSkippedDates) {
             holder.tvVacation.setVisibility(View.VISIBLE);
             holder.tvVacation.setText(mContext.getString(R.string.vacation_badge_format, item.skippedDates.size()));
+            holder.tvVacation.setClickable(true);
             ViewGroup.MarginLayoutParams lp =
                     (ViewGroup.MarginLayoutParams) holder.tvVacation.getLayoutParams();
             lp.setMarginStart(canSkipNext
@@ -317,23 +334,18 @@ public class AlarmListAdapter extends BaseAdapter {
                     mVacationBadgeClickListener.onVacationBadgeClick(item);
                 }
             });
+            AccessibilityHelper.applyButtonRole(
+                    holder.tvVacation, mContext.getString(R.string.action_manage_vacation_skips));
         } else {
             holder.tvVacation.setVisibility(View.GONE);
             holder.tvVacation.setOnClickListener(null);
+            holder.tvVacation.setClickable(false);
+            AccessibilityHelper.clearAccessibilityDelegate(holder.tvVacation);
         }
 
         holder.layoutActions.setVisibility(canSkipNext || hasSkippedDates ? View.VISIBLE : View.GONE);
 
-        if (item.isEnabled && item.nextTriggerAtMs > nowMs) {
-            holder.tvCountdown.setVisibility(View.VISIBLE);
-            holder.tvCountdown.setText(mContext.getString(
-                    R.string.next_ring_summary,
-                    RingCountdownFormatter.date(mContext, nowMs, item.nextTriggerAtMs),
-                    mContext.getString(R.string.ring_in_short,
-                            RingCountdownFormatter.format(mContext, item.nextTriggerAtMs - nowMs))));
-        } else {
-            holder.tvCountdown.setVisibility(View.GONE);
-        }
+        bindCountdown(holder, item, nowMs);
 
         // Avoid triggering listener during view recycling
         holder.swEnabled.setOnCheckedChangeListener(null);
@@ -345,13 +357,13 @@ public class AlarmListAdapter extends BaseAdapter {
             }
         });
 
-        convertView.setOnClickListener(v -> {
+        holder.summaryContainer.setOnClickListener(v -> {
             if (mClickListener != null) {
                 mClickListener.onClick(item);
             }
         });
 
-        convertView.setOnLongClickListener(v -> {
+        holder.summaryContainer.setOnLongClickListener(v -> {
             if (mClickListener != null) {
                 mClickListener.onLongClick(item);
                 return true;
@@ -360,6 +372,47 @@ public class AlarmListAdapter extends BaseAdapter {
         });
 
         return convertView;
+    }
+
+    /**
+     * Refreshes only the countdown text on currently visible alarm rows without
+     * triggering a full {@link #notifyDataSetChanged()} rebind.
+     */
+    public void updateVisibleCountdowns(ListView listView, long nowMs) {
+        if (listView == null) {
+            return;
+        }
+        int firstVisible = listView.getFirstVisiblePosition();
+        int headerCount = listView.getHeaderViewsCount();
+        int childCount = listView.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            int adapterPosition = firstVisible + i - headerCount;
+            if (adapterPosition < 0 || adapterPosition >= mItems.size()) {
+                continue;
+            }
+            View child = listView.getChildAt(i);
+            if (child == null) {
+                continue;
+            }
+            Object tag = child.getTag();
+            if (!(tag instanceof ViewHolder)) {
+                continue;
+            }
+            bindCountdown((ViewHolder) tag, mItems.get(adapterPosition), nowMs);
+        }
+    }
+
+    private void bindCountdown(ViewHolder holder, AlarmItemModel item, long nowMs) {
+        if (item.isEnabled && item.nextTriggerAtMs > nowMs) {
+            holder.tvCountdown.setVisibility(View.VISIBLE);
+            holder.tvCountdown.setText(mContext.getString(
+                    R.string.next_ring_summary,
+                    RingCountdownFormatter.date(mContext, nowMs, item.nextTriggerAtMs),
+                    mContext.getString(R.string.ring_in_short,
+                            RingCountdownFormatter.format(mContext, item.nextTriggerAtMs - nowMs))));
+        } else {
+            holder.tvCountdown.setVisibility(View.GONE);
+        }
     }
 
     private String formatIsoDate(String isoDate) {
@@ -377,26 +430,12 @@ public class AlarmListAdapter extends BaseAdapter {
         if (bitmask == 0x7F) return mContext.getString(R.string.repeat_every_day);
         if (bitmask == 0x3E) return mContext.getString(R.string.repeat_mon_to_fri);
         if (bitmask == 0x41) return mContext.getString(R.string.repeat_weekends);
-        StringBuilder sb = new StringBuilder();
-        String[] days = {
-            mContext.getString(R.string.sun),
-            mContext.getString(R.string.mon),
-            mContext.getString(R.string.tue),
-            mContext.getString(R.string.wed),
-            mContext.getString(R.string.thu),
-            mContext.getString(R.string.fri),
-            mContext.getString(R.string.sat)
-        };
-        for (int i = 0; i < 7; i++) {
-            if ((bitmask & (1 << i)) != 0) {
-                if (sb.length() > 0) sb.append(", ");
-                sb.append(days[i]);
-            }
-        }
-        return sb.length() > 0 ? sb.toString() : mContext.getString(R.string.repeat_once);
+        String custom = AlarmDisplayFormatter.formatCustomDaysBitmask(bitmask, mWeekdayNames);
+        return custom != null ? custom : mContext.getString(R.string.repeat_once);
     }
 
     private static class ViewHolder {
+        View summaryContainer;
         TextView tvTime;
         TextView tvLabel;
         TextView tvRepeat;
