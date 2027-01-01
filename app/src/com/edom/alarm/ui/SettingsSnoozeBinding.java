@@ -1,5 +1,7 @@
 package com.edom.alarm.ui;
 
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
+import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -95,6 +97,50 @@ final class SettingsSnoozeBinding {
                 insertAt + 1,
                 SNOOZE_LIMITS.length - insertAt);
         return new OptionList(expanded, insertAt, storedLimit, true);
+    }
+
+    /**
+     * Builds gradual volume ramp (crescendo) options from {@link CrescendoPolicy#GLOBAL_PRESETS_SECONDS},
+     * preserving any valid non-preset duration in ascending order.
+     */
+    static OptionList buildCrescendoOptions(int storedSeconds) {
+        int normalized = CrescendoPolicy.normalizeGlobalDefault(storedSeconds);
+        int[] presets = CrescendoPolicy.GLOBAL_PRESETS_SECONDS;
+        int existing = indexOf(presets, normalized);
+        if (existing >= 0) {
+            return new OptionList(presets, existing, normalized, false);
+        }
+        int[] expanded = new int[presets.length + 1];
+        int insertAt = 0;
+        while (insertAt < presets.length && presets[insertAt] < normalized) {
+            expanded[insertAt] = presets[insertAt];
+            insertAt++;
+        }
+        expanded[insertAt] = normalized;
+        System.arraycopy(presets, insertAt, expanded, insertAt + 1, presets.length - insertAt);
+        return new OptionList(expanded, insertAt, normalized, true);
+    }
+
+    /**
+     * Builds ring auto-stop timeout options from {@link RingTimeoutPolicy#PRESET_MINUTES},
+     * preserving any clamped non-preset duration in ascending order.
+     */
+    static OptionList buildRingTimeoutOptions(int storedMinutes) {
+        int clamped = RingTimeoutPolicy.clampMinutes(storedMinutes);
+        int[] presets = RingTimeoutPolicy.PRESET_MINUTES;
+        int existing = indexOf(presets, clamped);
+        if (existing >= 0) {
+            return new OptionList(presets, existing, clamped, false);
+        }
+        int[] expanded = new int[presets.length + 1];
+        int insertAt = 0;
+        while (insertAt < presets.length && presets[insertAt] < clamped) {
+            expanded[insertAt] = presets[insertAt];
+            insertAt++;
+        }
+        expanded[insertAt] = clamped;
+        System.arraycopy(presets, insertAt, expanded, insertAt + 1, presets.length - insertAt);
+        return new OptionList(expanded, insertAt, clamped, true);
     }
 
     private static int indexOf(int[] values, int target) {

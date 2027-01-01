@@ -107,6 +107,7 @@
                         android:id="@id/sw_advance_notification"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:minWidth="48dp"
                         android:minHeight="48dp" />
                 </LinearLayout>
 
@@ -246,6 +247,87 @@
                     android:layout_marginVertical="14dp"
                     android:background="@color/outline" />
 
+                <!-- Gradual Volume Increase (Crescendo) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:labelFor="@+id/sp_crescendo_default"
+                        android:text="@string/crescendo_duration"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:layout_marginBottom="6dp"
+                        android:text="@string/gradual_volume_summary"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_soft"
+                        android:paddingHorizontal="6dp">
+
+                        <Spinner
+                            android:id="@id/sp_crescendo_default"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="48dp" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <!-- Ring Auto-Stop Timeout -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:labelFor="@+id/sp_ring_timeout_minutes"
+                        android:text="@string/ring_timeout_duration"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:layout_marginBottom="6dp"
+                        android:text="@string/ring_timeout_summary"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_soft"
+                        android:paddingHorizontal="6dp">
+
+                        <Spinner
+                            android:id="@id/sp_ring_timeout_minutes"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="48dp" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="14dp"
+                    android:background="@color/outline" />
+
                 <!-- Dismiss with Power Button -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -283,6 +365,7 @@
                         android:id="@id/sw_power_button_dismiss"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:minWidth="48dp"
                         android:minHeight="48dp" />
                 </LinearLayout>
 
@@ -322,6 +405,7 @@
                         android:id="@id/sw_delete_expired_alarms"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:minWidth="48dp"
                         android:minHeight="48dp" />
                 </LinearLayout>
             </LinearLayout>

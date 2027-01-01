@@ -157,8 +157,8 @@ final class HolidaySyncDialog extends AlarmDialog {
             return;
         }
         if (outcome.success) {
-            String successMsg = String.format(
-                    mActivity.getString(R.string.sync_success),
+            String successMsg = mActivity.getString(
+                    R.string.sync_success,
                     outcome.holidayCount,
                     outcome.workdayCount);
             Toast.makeText(mActivity, successMsg, Toast.LENGTH_LONG).show();
@@ -173,7 +173,7 @@ final class HolidaySyncDialog extends AlarmDialog {
             return;
         }
         String safeMessage = errorMessage != null ? errorMessage : "";
-        String errorBody = String.format(mActivity.getString(R.string.sync_failed_msg), safeMessage);
+        String errorBody = mActivity.getString(R.string.sync_failed_msg, safeMessage);
         AlertDialog dialog = new AlertDialog.Builder(mActivity)
                 .setTitle(mActivity.getString(R.string.sync_failed_title))
                 .setMessage(errorBody)

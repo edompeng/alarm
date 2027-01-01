@@ -17,8 +17,10 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
 import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.NapDuration;
+import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 import java.io.ByteArrayOutputStream;
@@ -197,8 +199,10 @@ final class AlarmBackupStorage {
                     .putInt(SettingsActivity.KEY_ADVANCE_MINUTES, settings.advanceNotificationMinutes)
                     .putInt(SnoozePolicy.KEY_MINUTES, settings.snoozeIntervalMinutes)
                     .putInt(SnoozePolicy.KEY_LIMIT, settings.snoozeMaxCount)
+                    .putInt(RingTimeoutPolicy.KEY_MINUTES, settings.ringTimeoutMinutes)
                     .putBoolean(SettingsActivity.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
                     .putBoolean(SettingsActivity.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
+                    .putInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS, settings.crescendoSeconds)
                     .putInt(SettingsActivity.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
                     .putString(SettingsActivity.KEY_NAP_SLOT_1_UNIT, presets.get(0).unit)
                     .putInt(SettingsActivity.KEY_NAP_SLOT_2_VAL, presets.get(1).value)
@@ -321,6 +325,8 @@ final class AlarmBackupStorage {
         if (snoozeLimit < -1) {
             snoozeLimit = SnoozePolicy.DEFAULT_LIMIT;
         }
+        int ringTimeoutMinutes = RingTimeoutPolicy.clampMinutes(
+                prefs.getInt(RingTimeoutPolicy.KEY_MINUTES, RingTimeoutPolicy.DEFAULT_MINUTES));
         boolean powerDismiss = prefs.getBoolean(
                 SettingsActivity.KEY_POWER_DISMISS, SettingsActivity.DEFAULT_POWER_DISMISS);
         boolean deleteExpired = prefs.getBoolean(
@@ -341,6 +347,8 @@ final class AlarmBackupStorage {
         presets.add(readPreset(prefs, SettingsActivity.KEY_NAP_SLOT_4_VAL,
                 SettingsActivity.KEY_NAP_SLOT_4_UNIT, 60));
 
+        int crescendoSeconds = CrescendoPolicy.normalizeGlobalDefault(
+                prefs.getInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         HolidayRules holidayRules = HolidaySyncManager.rules(context);
         return new BackupSettings(
                 language,
@@ -348,12 +356,14 @@ final class AlarmBackupStorage {
                 advMinutes,
                 snoozeMinutes,
                 snoozeLimit,
+                ringTimeoutMinutes,
                 powerDismiss,
                 deleteExpired,
                 holidayUrl,
                 presets,
                 holidayRules.holidays,
-                holidayRules.workdays);
+                holidayRules.workdays,
+                crescendoSeconds);
     }
 
     private static NapPreset readPreset(

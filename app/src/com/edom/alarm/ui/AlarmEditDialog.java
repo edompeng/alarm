@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -29,6 +30,8 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingingService;
 import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -38,7 +41,9 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.List;
 import java.util.Locale;
 
 public class AlarmEditDialog extends AlarmDialog {
@@ -53,6 +58,8 @@ public class AlarmEditDialog extends AlarmDialog {
     private static final String ORIGINAL_CLAIM = "original_claim";
     private static final String ORIGINAL_ENABLED = "original_enabled";
     private static final String STATE_DELETE_CONFIRM_OPEN = "delete_confirm_open";
+    private static final String STATE_SNOOZE_MINUTES_POS = "snooze_minutes_pos";
+    private static final String STATE_SNOOZE_LIMIT_POS = "snooze_limit_pos";
     private static final String STATE_CRESCENDO_SECONDS = "state_crescendo_seconds";
     private static final String STATE_TARGET_VOLUME_PERCENT = "state_target_volume_percent";
     private static final String STATE_VIBRATION_PATTERN = "state_vibration_pattern";
@@ -60,7 +67,7 @@ public class AlarmEditDialog extends AlarmDialog {
     private static final String STATE_VIBRATE_ENABLED = "state_vibrate_enabled";
     private static final String STATE_TARGET_DATE = "target_date";
     private static final String STATE_ANCHOR_DATE = "anchor_date";
-    private static final int[] CRESCENDO_OPTIONS_SECONDS = {0, 10, 15, 30, 60};
+    private static final int[] CRESCENDO_OPTIONS_SECONDS = CrescendoPolicy.ALARM_PRESETS_SECONDS;
     private static final VibrationPattern[] VIBRATION_PATTERNS = {
         VibrationPattern.HEARTBEAT,
         VibrationPattern.WAVE,
@@ -90,8 +97,14 @@ public class AlarmEditDialog extends AlarmDialog {
     private Button mBtnPickRingtone;
     private SeekBar mSbVolume;
     private TextView mTvVolumeValue;
+    private TextView mTvCrescendoSummary;
     private Spinner mSpCrescendo;
+    private int mGlobalCrescendoSeconds = CrescendoPolicy.DEFAULT_SECONDS;
     private android.widget.Switch mSwVibrate;
+    private Spinner mSpSnoozeMinutes;
+    private Spinner mSpSnoozeLimit;
+    private final List<Integer> mSnoozeMinuteOptions = new ArrayList<>();
+    private final List<Integer> mSnoozeLimitOptions = new ArrayList<>();
     private LinearLayout mLayoutVibrationOptions;
     private Spinner mSpVibrationPattern;
     private SeekBar mSbVibrationIntensity;
@@ -137,14 +150,29 @@ public class AlarmEditDialog extends AlarmDialog {
         mBtnPickRingtone = findViewById(R.id.btn_pick_ringtone);
         mSbVolume = findViewById(R.id.sb_alarm_volume);
         mTvVolumeValue = findViewById(R.id.tv_alarm_volume_value);
+        mTvCrescendoSummary = findViewById(R.id.tv_crescendo_summary);
         mSpCrescendo = findViewById(R.id.sp_crescendo_duration);
         mSwVibrate = findViewById(R.id.sw_alarm_vibrate);
+        mSpSnoozeMinutes = findViewById(R.id.sp_alarm_snooze_minutes);
+        mSpSnoozeLimit = findViewById(R.id.sp_alarm_snooze_limit);
         mLayoutVibrationOptions = findViewById(R.id.layout_vibration_options);
         mSpVibrationPattern = findViewById(R.id.sp_vibration_pattern);
         mSbVibrationIntensity = findViewById(R.id.sb_vibration_intensity);
         mTvVibrationIntensityValue = findViewById(R.id.tv_vibration_intensity_value);
 
+        mGlobalCrescendoSeconds = CrescendoPolicy.normalizeGlobalDefault(
+                DirectBootStorage.alarmPreferences(getContext()).getInt(
+                        CrescendoPolicy.KEY_CRESCENDO_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         setupAudioHapticSpinners();
+        mSpCrescendo.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                updateCrescendoSummary(selectedCrescendoSeconds());
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
         mSbVolume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
@@ -197,7 +225,8 @@ public class AlarmEditDialog extends AlarmDialog {
             applyDialogTitle(title, tvTitle);
             mTpTime.setHour(mExistingItem.hour);
             mTpTime.setMinute(mExistingItem.minute);
-            mEtLabel.setText(mExistingItem.label);
+            mEtLabel.setText(AlarmUiFormatter.isDefaultAlarmLabel(mExistingItem.label)
+                    ? "" : mExistingItem.label);
             mSelectedTargetDate = mExistingItem.targetDate == null ? "" : mExistingItem.targetDate;
             mSelectedAnchorDate = (mExistingItem.anchorDate != null && !mExistingItem.anchorDate.isEmpty())
                     ? mExistingItem.anchorDate : todayIso;
@@ -226,6 +255,8 @@ public class AlarmEditDialog extends AlarmDialog {
                     mExistingItem.vibrateEnabled,
                     mExistingItem.vibrationPattern,
                     mExistingItem.vibrationIntensity);
+            populateSnoozeMinutes(mExistingItem.snoozeIntervalMinutes);
+            populateSnoozeLimits(mExistingItem.snoozeMaxCount);
 
             mBtnDelete.setVisibility(View.VISIBLE);
             mBtnDelete.setOnClickListener(v -> showDeleteConfirmation());
@@ -245,10 +276,12 @@ public class AlarmEditDialog extends AlarmDialog {
             applyRingtone(null, null);
             applyAudioHaptics(
                     AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
-                    AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    CrescendoPolicy.USE_GLOBAL_DEFAULT,
                     true,
                     HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
                     HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY);
+            populateSnoozeMinutes(null);
+            populateSnoozeLimits(null);
         }
 
         updateRepeatSectionVisibility(mRgRepeat.getCheckedRadioButtonId());
@@ -437,6 +470,12 @@ public class AlarmEditDialog extends AlarmDialog {
         state.putInt(STATE_VIBRATION_INTENSITY, mSbVibrationIntensity.getProgress());
         state.putBoolean(STATE_DELETE_CONFIRM_OPEN,
                 mDeleteConfirmDialog != null && mDeleteConfirmDialog.isShowing());
+        if (mSpSnoozeMinutes != null) {
+            state.putInt(STATE_SNOOZE_MINUTES_POS, mSpSnoozeMinutes.getSelectedItemPosition());
+        }
+        if (mSpSnoozeLimit != null) {
+            state.putInt(STATE_SNOOZE_LIMIT_POS, mSpSnoozeLimit.getSelectedItemPosition());
+        }
         return state;
     }
 
@@ -467,7 +506,7 @@ public class AlarmEditDialog extends AlarmDialog {
                 state.getInt(STATE_TARGET_VOLUME_PERCENT,
                         AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT),
                 state.getInt(STATE_CRESCENDO_SECONDS,
-                        AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS),
+                        CrescendoPolicy.USE_GLOBAL_DEFAULT),
                 state.getBoolean(STATE_VIBRATE_ENABLED, mSwVibrate.isChecked()),
                 state.getString(STATE_VIBRATION_PATTERN,
                         HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name()),
@@ -477,6 +516,8 @@ public class AlarmEditDialog extends AlarmDialog {
         mSelectedAnchorDate = state.getString(STATE_ANCHOR_DATE, LocalDate.now().toString());
         updateRepeatSectionVisibility(mRgRepeat.getCheckedRadioButtonId());
         updateDateLabels();
+        restoreSpinnerSelection(mSpSnoozeMinutes, state, STATE_SNOOZE_MINUTES_POS);
+        restoreSpinnerSelection(mSpSnoozeLimit, state, STATE_SNOOZE_LIMIT_POS);
         updatePreview();
         if (mExistingItem != null && state.getBoolean(STATE_DELETE_CONFIRM_OPEN, false)) {
             showDeleteConfirmation();
@@ -572,9 +613,6 @@ public class AlarmEditDialog extends AlarmDialog {
         int hour = mTpTime.getHour();
         int minute = mTpTime.getMinute();
         String label = mEtLabel.getText().toString().trim();
-        if (label.isEmpty()) {
-            label = getContext().getString(R.string.default_alarm_label);
-        }
 
         long id = mExistingItem != null ? mExistingItem.id : System.currentTimeMillis();
         // Editing must not re-enable an alarm the user deliberately switched off.
@@ -646,7 +684,9 @@ public class AlarmEditDialog extends AlarmDialog {
                 mExistingItem != null ? mExistingItem.skippedDates : new java.util.ArrayList<>(),
                 targetDate,
                 intervalDays,
-                anchorDate
+                anchorDate,
+                selectedOption(mSpSnoozeMinutes, mSnoozeMinuteOptions),
+                selectedOption(mSpSnoozeLimit, mSnoozeLimitOptions)
         );
 
         item.original = mExistingItem == null ? null : mExistingItem.original;
@@ -698,13 +738,102 @@ public class AlarmEditDialog extends AlarmDialog {
         if (isShowing()) updatePreview();
     }
 
+    private void populateSnoozeMinutes(Integer selected) {
+        int[] presets = {1, 5, 10, 15, 20, 30, 60};
+        mSnoozeMinuteOptions.clear();
+        List<String> labels = new ArrayList<>();
+        mSnoozeMinuteOptions.add(null);
+        labels.add(getContext().getString(R.string.snooze_follow_default));
+        int selectedIndex = 0;
+        for (int value : presets) {
+            if (selected != null && selected.intValue() == value) {
+                selectedIndex = mSnoozeMinuteOptions.size();
+            }
+            mSnoozeMinuteOptions.add(value);
+            labels.add(getContext().getString(R.string.snooze_mins, value));
+        }
+        if (selected != null && selectedIndex == 0) {
+            selectedIndex = mSnoozeMinuteOptions.size();
+            mSnoozeMinuteOptions.add(selected);
+            labels.add(getContext().getString(R.string.snooze_mins, selected));
+        }
+        bindSpinner(mSpSnoozeMinutes, labels, selectedIndex);
+    }
+
+    private void populateSnoozeLimits(Integer selected) {
+        int[] presets = {0, 1, 2, 3, 5, -1};
+        mSnoozeLimitOptions.clear();
+        List<String> labels = new ArrayList<>();
+        mSnoozeLimitOptions.add(null);
+        labels.add(getContext().getString(R.string.snooze_follow_default));
+        int selectedIndex = 0;
+        for (int value : presets) {
+            if (selected != null && selected.intValue() == value) {
+                selectedIndex = mSnoozeLimitOptions.size();
+            }
+            mSnoozeLimitOptions.add(value);
+            labels.add(formatSnoozeLimit(value));
+        }
+        if (selected != null && selectedIndex == 0) {
+            selectedIndex = mSnoozeLimitOptions.size();
+            mSnoozeLimitOptions.add(selected);
+            labels.add(formatSnoozeLimit(selected));
+        }
+        bindSpinner(mSpSnoozeLimit, labels, selectedIndex);
+    }
+
+    private String formatSnoozeLimit(int value) {
+        if (value == -1) {
+            return getContext().getString(R.string.snooze_unlimited);
+        }
+        if (value == 0) {
+            return getContext().getString(R.string.snooze_off);
+        }
+        if (value == 1) {
+            return getContext().getString(R.string.snooze_once);
+        }
+        if (value > 1) {
+            return getContext().getString(R.string.snooze_times, value);
+        }
+        return String.valueOf(value);
+    }
+
+    private void bindSpinner(Spinner spinner, List<String> labels, int selectedIndex) {
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                getContext(), android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setSelection(selectedIndex);
+    }
+
+    private static Integer selectedOption(Spinner spinner, List<Integer> options) {
+        if (spinner == null || options.isEmpty()) {
+            return null;
+        }
+        int pos = spinner.getSelectedItemPosition();
+        return pos >= 0 && pos < options.size() ? options.get(pos) : null;
+    }
+
+    private static void restoreSpinnerSelection(Spinner spinner, Bundle state, String key) {
+        if (spinner != null && state.containsKey(key)) {
+            int pos = state.getInt(key, 0);
+            if (pos >= 0 && pos < spinner.getCount()) {
+                spinner.setSelection(pos);
+            }
+        }
+    }
+
     private void setupAudioHapticSpinners() {
         String[] crescendoLabels = new String[CRESCENDO_OPTIONS_SECONDS.length];
         for (int i = 0; i < CRESCENDO_OPTIONS_SECONDS.length; i++) {
             int seconds = CRESCENDO_OPTIONS_SECONDS[i];
-            crescendoLabels[i] = seconds == 0
-                    ? getContext().getString(R.string.crescendo_off)
-                    : getContext().getString(R.string.crescendo_seconds, seconds);
+            if (seconds == CrescendoPolicy.USE_GLOBAL_DEFAULT) {
+                crescendoLabels[i] = getContext().getString(R.string.crescendo_use_global_default);
+            } else if (seconds == CrescendoPolicy.OFF_SECONDS) {
+                crescendoLabels[i] = getContext().getString(R.string.crescendo_off);
+            } else {
+                crescendoLabels[i] = getContext().getString(R.string.crescendo_seconds, seconds);
+            }
         }
         ArrayAdapter<String> crescendoAdapter = new ArrayAdapter<>(
                 getContext(), android.R.layout.simple_spinner_item, crescendoLabels);
@@ -733,7 +862,9 @@ public class AlarmEditDialog extends AlarmDialog {
         mSbVolume.setProgress(clampedVolume);
         updatePercentText(mTvVolumeValue, clampedVolume);
 
-        mSpCrescendo.setSelection(crescendoIndexFor(crescendoSeconds));
+        int normalizedCrescendo = CrescendoPolicy.normalizeAlarmOverride(crescendoSeconds);
+        mSpCrescendo.setSelection(crescendoIndexFor(normalizedCrescendo));
+        updateCrescendoSummary(normalizedCrescendo);
 
         mSwVibrate.setChecked(vibrateEnabled);
         updateVibrationControlsEnabled(vibrateEnabled);
@@ -755,10 +886,26 @@ public class AlarmEditDialog extends AlarmDialog {
         view.setText(getContext().getString(R.string.percent_format, percent));
     }
 
+    private void updateCrescendoSummary(int selectedSeconds) {
+        if (mTvCrescendoSummary == null) {
+            return;
+        }
+        String globalLabel = mGlobalCrescendoSeconds == CrescendoPolicy.OFF_SECONDS
+                ? getContext().getString(R.string.crescendo_off)
+                : getContext().getString(R.string.crescendo_seconds, mGlobalCrescendoSeconds);
+        if (selectedSeconds == CrescendoPolicy.USE_GLOBAL_DEFAULT) {
+            mTvCrescendoSummary.setText(getContext().getString(
+                    R.string.crescendo_using_global_default, globalLabel));
+        } else {
+            mTvCrescendoSummary.setText(getContext().getString(
+                    R.string.crescendo_overrides_global_default, globalLabel));
+        }
+    }
+
     private int selectedCrescendoSeconds() {
         int index = mSpCrescendo.getSelectedItemPosition();
         if (index < 0 || index >= CRESCENDO_OPTIONS_SECONDS.length) {
-            return AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS;
+            return CrescendoPolicy.USE_GLOBAL_DEFAULT;
         }
         return CRESCENDO_OPTIONS_SECONDS[index];
     }
@@ -772,11 +919,14 @@ public class AlarmEditDialog extends AlarmDialog {
     }
 
     private static int crescendoIndexFor(int seconds) {
-        int clamped = AlarmAudioCrescendo.clampCrescendoSeconds(seconds);
-        int bestIndex = 0;
-        int bestDiff = Math.abs(CRESCENDO_OPTIONS_SECONDS[0] - clamped);
-        for (int i = 1; i < CRESCENDO_OPTIONS_SECONDS.length; i++) {
-            int diff = Math.abs(CRESCENDO_OPTIONS_SECONDS[i] - clamped);
+        int normalized = CrescendoPolicy.normalizeAlarmOverride(seconds);
+        if (normalized == CrescendoPolicy.USE_GLOBAL_DEFAULT) {
+            return 0;
+        }
+        int bestIndex = 1;
+        int bestDiff = Math.abs(CRESCENDO_OPTIONS_SECONDS[1] - normalized);
+        for (int i = 2; i < CRESCENDO_OPTIONS_SECONDS.length; i++) {
+            int diff = Math.abs(CRESCENDO_OPTIONS_SECONDS[i] - normalized);
             if (diff < bestDiff) {
                 bestDiff = diff;
                 bestIndex = i;

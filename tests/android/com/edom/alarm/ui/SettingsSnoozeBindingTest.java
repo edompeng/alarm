@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class SettingsSnoozeBindingTest {
     public static void main(String[] args) {
         preservesCustomIntervalAndLimitValues();
+        preservesCustomCrescendoAndRingTimeoutValues();
         invalidValuesDisplayDefaultsWithoutMutatingStoredPrefs();
         openRotateLeaveDoesNotModifyOriginalCustomValues();
         postLayoutCallbackAfterBindingClearedDoesNotOverwrite();
@@ -56,6 +57,34 @@ public final class SettingsSnoozeBindingTest {
         OptionList presetUnlimited = SettingsSnoozeBinding.buildLimitOptions(-1);
         assertFalse(presetUnlimited.includesCustomValue, "preset unlimited is not custom");
         assertEqual(-1, presetUnlimited.selectedValue(), "preset unlimited selected");
+    }
+
+    private static void preservesCustomCrescendoAndRingTimeoutValues() {
+        OptionList crescendoPreset = SettingsSnoozeBinding.buildCrescendoOptions(15);
+        assertFalse(crescendoPreset.includesCustomValue, "preset 15s crescendo is not custom");
+        assertEqual(15, crescendoPreset.selectedValue(), "preset 15s crescendo selected");
+
+        OptionList crescendoCustom = SettingsSnoozeBinding.buildCrescendoOptions(20);
+        assertTrue(crescendoCustom.includesCustomValue, "20s crescendo should be marked as custom");
+        assertEqual(20, crescendoCustom.selectedValue(), "20s crescendo should remain selected");
+        assertArrayEqual(
+                new int[]{0, 5, 10, 15, 20, 30, 60},
+                crescendoCustom.values,
+                "20s crescendo should be inserted in ascending order");
+        assertEqual(4, crescendoCustom.selectedIndex, "20s crescendo index");
+
+        OptionList timeoutPreset = SettingsSnoozeBinding.buildRingTimeoutOptions(10);
+        assertFalse(timeoutPreset.includesCustomValue, "preset 10m timeout is not custom");
+        assertEqual(10, timeoutPreset.selectedValue(), "preset 10m timeout selected");
+
+        OptionList timeoutCustom = SettingsSnoozeBinding.buildRingTimeoutOptions(45);
+        assertTrue(timeoutCustom.includesCustomValue, "45m timeout should be marked as custom");
+        assertEqual(45, timeoutCustom.selectedValue(), "45m timeout should remain selected");
+        assertArrayEqual(
+                new int[]{1, 5, 10, 15, 20, 30, 45},
+                timeoutCustom.values,
+                "45m timeout should be appended in ascending order");
+        assertEqual(6, timeoutCustom.selectedIndex, "45m timeout index");
     }
 
     private static void invalidValuesDisplayDefaultsWithoutMutatingStoredPrefs() {

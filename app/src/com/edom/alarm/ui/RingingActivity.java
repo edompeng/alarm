@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.media.AudioManager;
 import android.os.SystemClock;
 import android.widget.Toast;
 import android.os.Bundle;
@@ -75,6 +76,7 @@ public final class RingingActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setVolumeControlStream(AudioManager.STREAM_ALARM);
         setShowWhenLocked(true);
         setTurnScreenOn(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -156,7 +158,10 @@ public final class RingingActivity extends Activity {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-            if (event.getRepeatCount() == 0 && canSnooze) {
+            if (!canSnooze) {
+                return super.onKeyDown(keyCode, event);
+            }
+            if (event.getRepeatCount() == 0) {
                 sendCommand(AlarmRingingService.ACTION_SNOOZE);
             }
             return true;
@@ -184,8 +189,9 @@ public final class RingingActivity extends Activity {
         long trigger = getIntent().getLongExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS,
                 System.currentTimeMillis());
         ((TextView) findViewById(R.id.tv_ring_time)).setText(RingCountdownFormatter.time(this, trigger));
-        ((TextView) findViewById(R.id.tv_ring_label)).setText(alarm.label.isEmpty()
-                ? getString(R.string.default_alarm_label) : alarm.label);
+        ((TextView) findViewById(R.id.tv_ring_label)).setText(
+                AlarmUiFormatter.resolveDisplayLabel(
+                        alarm.label, getString(R.string.default_alarm_label)));
 
         SnoozePolicy policy = SharedPreferencesAlarmScheduleStore.snoozePolicy(this, alarm);
         canSnooze = policy.available();

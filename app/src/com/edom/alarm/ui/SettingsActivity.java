@@ -30,7 +30,9 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
+import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
 import com.edom.alarm.ui.SettingsSnoozeBinding.BackupOperationGuard;
 import com.edom.alarm.ui.SettingsSnoozeBinding.OptionList;
@@ -99,6 +101,8 @@ public final class SettingsActivity extends Activity {
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private final SpinnerSelectionGuard mSnoozeMinutesGuard = new SpinnerSelectionGuard();
     private final SpinnerSelectionGuard mSnoozeLimitGuard = new SpinnerSelectionGuard();
+    private final SpinnerSelectionGuard mCrescendoGuard = new SpinnerSelectionGuard();
+    private final SpinnerSelectionGuard mRingTimeoutGuard = new SpinnerSelectionGuard();
 
     private AlarmApplication mApplication;
     private AlarmAudioGate mAudioGate;
@@ -109,6 +113,8 @@ public final class SettingsActivity extends Activity {
     private RadioGroup mRgAdvanceTime;
     private Spinner mSpSnoozeMinutes;
     private Spinner mSpSnoozeLimit;
+    private Spinner mSpCrescendoDefault;
+    private Spinner mSpRingTimeout;
     private Switch mSwPowerDismiss;
     private Switch mSwDeleteExpired;
     private RadioGroup mRgLanguage;
@@ -165,8 +171,12 @@ public final class SettingsActivity extends Activity {
         mRgAdvanceTime = findViewById(R.id.rg_advance_time);
         mSpSnoozeMinutes = findViewById(R.id.sp_snooze_minutes);
         mSpSnoozeLimit = findViewById(R.id.sp_snooze_limit);
+        mSpCrescendoDefault = findViewById(R.id.sp_crescendo_default);
+        mSpRingTimeout = findViewById(R.id.sp_ring_timeout_minutes);
         mSpSnoozeMinutes.setSaveEnabled(false);
         mSpSnoozeLimit.setSaveEnabled(false);
+        mSpCrescendoDefault.setSaveEnabled(false);
+        mSpRingTimeout.setSaveEnabled(false);
         mSwPowerDismiss = findViewById(R.id.sw_power_button_dismiss);
         mSwDeleteExpired = findViewById(R.id.sw_delete_expired_alarms);
 
@@ -295,6 +305,21 @@ public final class SettingsActivity extends Activity {
                     SettingsSnoozeBinding.buildLimitOptions(
                             mPrefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT)),
                     false);
+            populateCrescendo(
+                    mSpCrescendoDefault,
+                    mCrescendoGuard,
+                    SettingsSnoozeBinding.buildCrescendoOptions(
+                            mPrefs.getInt(
+                                    CrescendoPolicy.KEY_CRESCENDO_SECONDS,
+                                    CrescendoPolicy.DEFAULT_SECONDS)));
+            populateSnooze(
+                    mSpRingTimeout,
+                    mRingTimeoutGuard,
+                    SettingsSnoozeBinding.buildRingTimeoutOptions(
+                            mPrefs.getInt(
+                                    RingTimeoutPolicy.KEY_MINUTES,
+                                    RingTimeoutPolicy.DEFAULT_MINUTES)),
+                    true);
 
             mSwPowerDismiss.setChecked(
                     mPrefs.getBoolean(KEY_POWER_DISMISS, DEFAULT_POWER_DISMISS));
@@ -367,6 +392,42 @@ public final class SettingsActivity extends Activity {
                 if (selected != null
                         && selected != mPrefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT)) {
                     mPrefs.edit().putInt(SnoozePolicy.KEY_LIMIT, selected).apply();
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        attachSpinnerUserInteractionTracker(mSpCrescendoDefault, mCrescendoGuard);
+        mSpCrescendoDefault.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                Integer selected = mCrescendoGuard.onItemSelected(position, mBindingViews);
+                if (selected != null
+                        && selected != mPrefs.getInt(
+                                CrescendoPolicy.KEY_CRESCENDO_SECONDS,
+                                CrescendoPolicy.DEFAULT_SECONDS)) {
+                    mPrefs.edit().putInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS, selected).apply();
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        attachSpinnerUserInteractionTracker(mSpRingTimeout, mRingTimeoutGuard);
+        mSpRingTimeout.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                Integer selected = mRingTimeoutGuard.onItemSelected(position, mBindingViews);
+                if (selected != null
+                        && selected != mPrefs.getInt(
+                                RingTimeoutPolicy.KEY_MINUTES,
+                                RingTimeoutPolicy.DEFAULT_MINUTES)) {
+                    mPrefs.edit().putInt(RingTimeoutPolicy.KEY_MINUTES, selected).apply();
                 }
             }
 
@@ -750,6 +811,26 @@ public final class SettingsActivity extends Activity {
             } else {
                 labels[i] = getString(R.string.snooze_times, value);
             }
+        }
+        guard.bind(options);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setSelection(options.selectedIndex, false);
+    }
+
+    private void populateCrescendo(
+            Spinner spinner,
+            SpinnerSelectionGuard guard,
+            OptionList options) {
+        int[] values = options.values;
+        String[] labels = new String[values.length];
+        for (int i = 0; i < values.length; i++) {
+            int value = values[i];
+            labels[i] = value == CrescendoPolicy.OFF_SECONDS
+                    ? getString(R.string.crescendo_off)
+                    : getString(R.string.crescendo_seconds, value);
         }
         guard.bind(options);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
