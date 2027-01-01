@@ -205,6 +205,126 @@ class AndroidResourceTest(unittest.TestCase):
                     f"{folder}: {key}='{strings[key]}' should be a full weekday name",
                 )
 
+    def test_alarm_reliability_headings_and_button_descriptions(self):
+        styles_root = ET.parse(RES / "values" / "styles.xml").getroot()
+        style_defs = {}
+        for style in styles_root.findall("style"):
+            name = style.attrib["name"]
+            parent = style.attrib.get("parent")
+            if not parent and "." in name:
+                parent = name.rsplit(".", 1)[0]
+            items = {item.attrib["name"]: item.text for item in style.findall("item")}
+            style_defs[name] = (parent, items)
+
+        def resolve_style_attr(style_name, attr_name):
+            seen = set()
+            current = style_name
+            while current and current not in seen and current in style_defs:
+                seen.add(current)
+                parent, items = style_defs[current]
+                if attr_name in items:
+                    return items[attr_name]
+                current = parent.removeprefix("@style/") if parent else None
+            return None
+
+        self.assertIn("SectionHeading.Card", style_defs)
+        self.assertEqual(resolve_style_attr("SectionHeading.Card", "android:accessibilityHeading"), "true")
+        self.assertEqual(resolve_style_attr("SectionHeading.Card", "android:textSize"), "16sp")
+
+        layout_root = ET.parse(RES / "layout" / "activity_alarm_reliability.xml").getroot()
+
+        def is_heading(elem):
+            direct = elem.attrib.get(f"{ANDROID_NS}accessibilityHeading")
+            if direct is not None:
+                return direct == "true"
+            style_attr = elem.attrib.get("style", "")
+            if style_attr.startswith("@style/"):
+                return resolve_style_attr(style_attr.removeprefix("@style/"), "android:accessibilityHeading") == "true"
+            return False
+
+        expected_card_titles = {
+            "@string/alarm_reliability_exact_title",
+            "@string/alarm_reliability_notifications_title",
+            "@string/alarm_reliability_full_screen_title",
+            "@string/alarm_reliability_battery_title",
+            "@string/alarm_reliability_force_stop_title",
+        }
+        found_card_titles = set()
+        summary_title_found = False
+        action_buttons = {}
+        expected_button_ids = {
+            "@+id/btn_reliability_exact",
+            "@+id/btn_reliability_notifications",
+            "@+id/btn_reliability_full_screen",
+            "@+id/btn_reliability_battery",
+        }
+
+        for elem in layout_root.iter():
+            view_id = elem.attrib.get(f"{ANDROID_NS}id")
+            text_attr = elem.attrib.get(f"{ANDROID_NS}text")
+            if elem.tag == "TextView" and text_attr in expected_card_titles:
+                found_card_titles.add(text_attr)
+                self.assertTrue(
+                    is_heading(elem),
+                    f"Checklist card title {text_attr} must expose android:accessibilityHeading='true'",
+                )
+            elif view_id == "@+id/reliability_summary_title":
+                summary_title_found = True
+                self.assertFalse(
+                    is_heading(elem),
+                    "reliability_summary_title should remain a status banner rather than a heading",
+                )
+                self.assertEqual(elem.attrib.get(f"{ANDROID_NS}accessibilityLiveRegion"), "polite")
+            elif elem.tag == "Button" and view_id in expected_button_ids:
+                action_buttons[view_id] = (
+                    text_attr,
+                    elem.attrib.get(f"{ANDROID_NS}contentDescription"),
+                )
+
+        self.assertEqual(found_card_titles, expected_card_titles)
+        self.assertTrue(summary_title_found)
+        self.assertEqual(set(action_buttons.keys()), expected_button_ids)
+
+        desc_refs = []
+        for view_id, (text_ref, desc_ref) in action_buttons.items():
+            self.assertTrue(
+                bool(text_ref) and text_ref.startswith("@string/"),
+                f"{view_id} must reference a @string/... visible text",
+            )
+            self.assertTrue(
+                bool(desc_ref) and desc_ref.startswith("@string/"),
+                f"{view_id} must declare a @string/... android:contentDescription",
+            )
+            desc_refs.append(desc_ref)
+        self.assertEqual(len(desc_refs), len(set(desc_refs)), "Action buttons must use unique contentDescription keys")
+
+        for folder in ("values", "values-zh-rCN"):
+            strings = {
+                node.attrib["name"]: node.text or ""
+                for node in ET.parse(RES / folder / "strings.xml").findall("string")
+            }
+            resolved_descs = []
+            for view_id, (text_ref, desc_ref) in action_buttons.items():
+                text_key = text_ref.removeprefix("@string/")
+                desc_key = desc_ref.removeprefix("@string/")
+                self.assertIn(text_key, strings, f"{folder}: missing {text_key}")
+                self.assertIn(desc_key, strings, f"{folder}: missing {desc_key}")
+                visible_text = strings[text_key]
+                desc_text = strings[desc_key]
+                self.assertTrue(
+                    desc_text.startswith(visible_text),
+                    f"{folder}: {view_id} contentDescription '{desc_text}' must start with visible text '{visible_text}'",
+                )
+                self.assertGreater(
+                    len(desc_text), len(visible_text),
+                    f"{folder}: {view_id} contentDescription '{desc_text}' must add context beyond '{visible_text}'",
+                )
+                resolved_descs.append(desc_text)
+            self.assertEqual(
+                len(resolved_descs), len(set(resolved_descs)),
+                f"{folder}: action button contentDescriptions must be unique",
+            )
+
     def test_auto_backup_manifest_and_rules(self):
         manifest = ET.parse(APP / "AndroidManifest.xml").getroot()
         permissions = {

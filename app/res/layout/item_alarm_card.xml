@@ -32,11 +32,23 @@
         android:id="@+id/tv_alarm_countdown" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:layout_marginTop="5dp" android:textSize="14sp"
         android:textColor="@color/primary" android:fontFamily="sans-serif-medium" />
-    <TextView
-        android:id="@+id/tv_alarm_vacation" android:layout_width="wrap_content"
-        android:layout_height="wrap_content" android:textSize="14sp" android:gravity="center_vertical"
-        android:minHeight="48dp" android:drawableStart="@drawable/ic_calendar" android:drawablePadding="8dp"
-        android:textColor="@color/primary" android:background="?android:attr/selectableItemBackground"
-        android:foreground="@drawable/fg_focus_calendar"
-        android:clickable="true" android:focusable="true" android:visibility="gone" />
+    <LinearLayout
+        android:id="@+id/layout_alarm_actions" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="6dp"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:visibility="gone">
+        <Button
+            android:id="@+id/btn_alarm_skip_next" style="@style/AlarmButton"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:paddingHorizontal="12dp" android:textSize="13sp"
+            android:text="@string/skip_next" android:visibility="gone" />
+        <TextView
+            android:id="@+id/tv_alarm_vacation" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginStart="10dp"
+            android:textSize="14sp" android:gravity="center_vertical"
+            android:minHeight="48dp" android:drawableStart="@drawable/ic_calendar" android:drawablePadding="8dp"
+            android:textColor="@color/primary" android:background="?android:attr/selectableItemBackground"
+            android:foreground="@drawable/fg_focus_calendar"
+            android:clickable="true" android:focusable="true" android:visibility="gone" />
+    </LinearLayout>
 </LinearLayout>
