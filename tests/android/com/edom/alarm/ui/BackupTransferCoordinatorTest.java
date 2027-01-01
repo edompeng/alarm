@@ -57,10 +57,13 @@ public final class BackupTransferCoordinatorTest {
         BlockingQueue<Runnable> mainQueue = new LinkedBlockingQueue<>();
         Thread mainThread = Thread.currentThread();
         try {
-            // Warm up the single-thread worker so OS thread creation does not skew dispatch timing.
+            // Warm up the single-thread worker and coordinator dispatch lambdas so one-time
+            // JVM classloading/thread creation does not skew main-thread dispatch timing.
             executor.submit(() -> {}).get(5, TimeUnit.SECONDS);
             BackupTransferCoordinator coordinator =
                     new BackupTransferCoordinator(executor, mainQueue::add);
+            coordinator.startExport(() -> {}, () -> false, ignored -> {});
+            drainOneMainTask(mainQueue);
 
             List<StoredAlarm> fiftyAlarms = buildFiftyAlarmsSharingThreeCustomUris();
             BackupDocument sourceDoc = new BackupDocument(

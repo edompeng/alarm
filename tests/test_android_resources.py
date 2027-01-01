@@ -17,6 +17,21 @@ class AndroidResourceTest(unittest.TestCase):
 
         self.assertEqual(messages("values"), messages("values-zh-rCN"))
 
+    def test_primary_update_strings_avoid_developer_jargon(self):
+        jargon_terms = ("Version code", "版本代码", "APK", "signing certificate", "应用签名", "GitHub")
+        for folder in ("values", "values-zh-rCN"):
+            for node in ET.parse(RES / folder / "strings.xml").findall("string"):
+                name = node.attrib["name"]
+                if not name.startswith("updates_") or name == "updates_releases":
+                    continue
+                text = node.text or ""
+                for term in jargon_terms:
+                    self.assertNotIn(
+                        term,
+                        text,
+                        f"{folder}/strings.xml:{name} should not expose developer jargon '{term}'",
+                    )
+
     def test_ringing_swipe_strings_describe_tap_and_a11y_actions(self):
         locale_rules = {
             "values": ("tap", "swipe"),
@@ -536,6 +551,154 @@ class AndroidResourceTest(unittest.TestCase):
             self.assertIn(("sharedpref", "smart_alarm_prefs.xml"), sec_includes)
             self.assertIn(("sharedpref", "app_updates.xml"), sec_excludes)
             self.assertIn(("root", "cache"), sec_excludes)
+
+    def test_theme_styles_and_layouts_enforce_48dp_targets_and_text_scaling(self):
+        styles_root = ET.parse(RES / "values" / "styles.xml").getroot()
+        styles = {}
+        for style in styles_root.findall("style"):
+            styles[style.attrib["name"]] = {
+                "parent": style.attrib.get("parent"),
+                "items": {item.attrib["name"]: (item.text or "").strip() for item in style.findall("item")},
+            }
+
+        def resolve_style(style_name):
+            if not style_name:
+                return {}
+            name = style_name.replace("@style/", "")
+            if name not in styles:
+                return {}
+            entry = styles[name]
+            resolved = {}
+            parent = entry["parent"]
+            if not parent and "." in name:
+                parent = name.rsplit(".", 1)[0]
+            if parent:
+                resolved.update(resolve_style(parent))
+            resolved.update(entry["items"])
+            return resolved
+
+        def parse_dp(value):
+            if not value:
+                return None
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)dp", value.strip())
+            return float(match.group(1)) if match else None
+
+        theme = resolve_style("Theme.AlarmApp")
+        widget_style_attrs = {
+            "Button": "android:buttonStyle",
+            "RadioButton": "android:radioButtonStyle",
+            "EditText": "android:editTextStyle",
+            "Spinner": "android:spinnerStyle",
+        }
+        theme_widget_map = {}
+        for widget, attr in widget_style_attrs.items():
+            ref = theme.get(attr)
+            self.assertIsNotNone(ref, f"Theme.AlarmApp must define {attr}")
+            resolved = resolve_style(ref)
+            self.assertGreaterEqual(
+                parse_dp(resolved.get("android:minHeight")) or 0, 48,
+                f"{attr} ({ref}) must enforce android:minHeight >= 48dp",
+            )
+            self.assertGreaterEqual(
+                parse_dp(resolved.get("android:minWidth")) or 0, 48,
+                f"{attr} ({ref}) must enforce android:minWidth >= 48dp",
+            )
+            theme_widget_map[widget] = ref
+
+        alarm_button = resolve_style("AlarmButton")
+        self.assertGreaterEqual(parse_dp(alarm_button.get("android:minHeight")) or 0, 48)
+        self.assertGreaterEqual(parse_dp(alarm_button.get("android:minWidth")) or 0, 48)
+
+        weekday_toggle = resolve_style("WeekdayToggle")
+        self.assertEqual(weekday_toggle.get("android:layout_height"), "wrap_content")
+        self.assertGreaterEqual(parse_dp(weekday_toggle.get("android:minHeight")) or 0, 48)
+        self.assertGreaterEqual(parse_dp(weekday_toggle.get("android:minWidth")) or 0, 48)
+        self.assertNotEqual(weekday_toggle.get("android:autoSizeTextType"), "uniform")
+
+        interactive_tags = {
+            "Button", "ImageButton", "ToggleButton", "RadioButton",
+            "CheckBox", "Switch", "EditText", "Spinner", "SeekBar",
+        }
+        text_scaling_tags = {
+            "TextView", "Button", "ToggleButton", "RadioButton",
+            "CheckBox", "EditText", "GridView",
+        }
+
+        for layout_path in sorted((RES / "layout").glob("*.xml")):
+            root = ET.parse(layout_path).getroot()
+            for elem in root.iter():
+                tag = elem.tag
+                vid = elem.attrib.get(f"{ANDROID_NS}id", "")
+                eff = {}
+                if tag in theme_widget_map:
+                    eff.update(resolve_style(theme_widget_map[tag]))
+                if elem.attrib.get("style"):
+                    eff.update(resolve_style(elem.attrib["style"]))
+                for k, v in elem.attrib.items():
+                    if k.startswith(ANDROID_NS):
+                        eff["android:" + k[len(ANDROID_NS):]] = v
+
+                clickable = eff.get("android:clickable") == "true" or eff.get("android:focusable") == "true"
+                is_interactive = tag in interactive_tags or (tag in ("TextView", "LinearLayout") and clickable and vid)
+                if is_interactive:
+                    height_dp = parse_dp(eff.get("android:layout_height"))
+                    min_height_dp = parse_dp(eff.get("android:minHeight"))
+                    effective_height = height_dp if height_dp is not None else min_height_dp
+                    self.assertIsNotNone(
+                        effective_height,
+                        f"{layout_path.name}: {tag} {vid} is missing a >= 48dp height/minHeight",
+                    )
+                    self.assertGreaterEqual(
+                        effective_height, 48,
+                        f"{layout_path.name}: {tag} {vid} height/minHeight is {effective_height}dp (< 48dp)",
+                    )
+                    min_width_dp = parse_dp(eff.get("android:minWidth"))
+                    if min_width_dp is not None:
+                        self.assertGreaterEqual(
+                            min_width_dp, 48,
+                            f"{layout_path.name}: {tag} {vid} sets minWidth={min_width_dp}dp (< 48dp)",
+                        )
+
+                if tag in text_scaling_tags:
+                    height_dp = parse_dp(eff.get("android:layout_height"))
+                    width_dp = parse_dp(eff.get("android:layout_width"))
+                    self.assertFalse(
+                        height_dp is not None and height_dp > 0,
+                        f"{layout_path.name}: {tag} {vid} uses fixed layout_height={eff.get('android:layout_height')}",
+                    )
+                    self.assertFalse(
+                        width_dp is not None and width_dp > 0,
+                        f"{layout_path.name}: {tag} {vid} uses fixed layout_width={eff.get('android:layout_width')}",
+                    )
+                    self.assertNotEqual(
+                        eff.get("android:singleLine"), "true",
+                        f"{layout_path.name}: {tag} {vid} must not set android:singleLine='true'",
+                    )
+
+        # Verify two-row weekday layout (4 + 3) in dialog_alarm_edit.xml
+        alarm_edit = ET.parse(RES / "layout" / "dialog_alarm_edit.xml").getroot()
+        toggle_rows = [
+            row for row in alarm_edit.iter("LinearLayout")
+            if any(child.tag == "ToggleButton" for child in row)
+        ]
+        self.assertEqual(
+            [sum(1 for c in row if c.tag == "ToggleButton") for row in toggle_rows],
+            [4, 3],
+        )
+
+        # Verify scrollable TableLayout preserving gv_calendar_days and layout_calendar_header
+        cal_root = ET.parse(RES / "layout" / "dialog_vacation_calendar.xml").getroot()
+        tables = [
+            el for el in cal_root.iter("TableLayout")
+            if el.attrib.get(f"{ANDROID_NS}id") == "@+id/gv_calendar_days"
+        ]
+        self.assertEqual(len(tables), 1)
+        headers = [
+            el for el in tables[0].iter("TableRow")
+            if el.attrib.get(f"{ANDROID_NS}id") == "@+id/layout_calendar_header"
+        ]
+        self.assertEqual(len(headers), 1)
+        self.assertEqual(sum(1 for c in headers[0] if c.tag == "TextView"), 7)
 
     def test_custom_dialog_titles_are_headings(self):
         dialog_titles = {

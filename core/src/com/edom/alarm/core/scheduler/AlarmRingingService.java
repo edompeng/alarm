@@ -59,7 +59,6 @@ public final class AlarmRingingService extends Service {
 
     static final String CHANNEL_ID = "channel_smart_alarm_high_priority";
     private static final String TAG = "SmartAlarm:Ringing";
-    static final long SAFETY_TIMEOUT_MS = 10L * 60L * 1000L;
     private static final long RINGING_SCREEN_GRACE_MS = 5_000L;
 
     private PowerManager.WakeLock wakeLock;
@@ -263,7 +262,7 @@ public final class AlarmRingingService extends Service {
                 .setOngoing(true)
                 .setContentIntent(fullScreen);
         if (onFallbackDismiss == null) {
-            builder.setTimeoutAfter(SAFETY_TIMEOUT_MS);
+            builder.setTimeoutAfter(RingTimeoutPolicy.timeoutMs(context));
         } else {
             // The receiver removes a fallback only after it has finalized the claim.
             builder.setDeleteIntent(onFallbackDismiss);
@@ -321,7 +320,7 @@ public final class AlarmRingingService extends Service {
         if (manager != null) {
             wakeLock = manager.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK, "SmartAlarm:RingingService");
-            wakeLock.acquire(SAFETY_TIMEOUT_MS);
+            wakeLock.acquire(RingTimeoutPolicy.timeoutMs(this));
         }
     }
 
@@ -657,7 +656,7 @@ public final class AlarmRingingService extends Service {
             completeActiveOccurrence(activeAlarmId, activeOccurrenceId);
             stopSelf();
         };
-        mainHandler.postDelayed(timeoutAction, SAFETY_TIMEOUT_MS);
+        mainHandler.postDelayed(timeoutAction, RingTimeoutPolicy.timeoutMs(this));
     }
 
     private void releaseResources() {
