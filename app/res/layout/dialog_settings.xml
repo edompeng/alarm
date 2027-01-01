@@ -2,7 +2,7 @@
 <LinearLayout android:orientation="vertical" xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:padding="16dp">
+    android:padding="20dp">
 
     <ScrollView
         android:layout_width="match_parent"
@@ -51,26 +51,26 @@
 
             <RadioButton
                 android:id="@+id/rb_lang_system"
+                style="@style/DialogRadioButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:minHeight="48dp"
                 android:text="@string/language_system" />
 
             <RadioButton
                 android:id="@+id/rb_lang_zh"
+                style="@style/DialogRadioButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:minHeight="48dp"
                 android:text="@string/language_zh" />
 
             <RadioButton
                 android:id="@+id/rb_lang_en"
+                style="@style/DialogRadioButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:minHeight="48dp"
                 android:text="@string/language_en" />
         </RadioGroup>
 
@@ -119,46 +119,55 @@
                 android:layout_height="wrap_content" />
         </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/advance_lead_time"
-            android:textSize="14sp"
-            android:textColor="@color/text_primary"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="6dp" />
-
-        <RadioGroup
-            android:id="@+id/rg_advance_time"
+        <LinearLayout
+            android:id="@+id/layout_advance_window"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
+            android:layout_marginTop="10dp"
             android:layout_marginBottom="16dp">
 
-            <RadioButton
-                android:id="@+id/rb_adv_15"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/minutes_15" />
+            <TextView
+                style="@style/FormLabel"
+                android:layout_width="match_parent"
+                android:text="@string/advance_lead_time"
+                android:layout_marginBottom="6dp" />
 
-            <RadioButton
-                android:id="@+id/rb_adv_30"
-                android:layout_width="wrap_content"
+            <RadioGroup
+                android:id="@+id/rg_advance_time"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/minutes_30" />
+                android:orientation="vertical">
 
-            <RadioButton
-                android:id="@+id/rb_adv_45"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/minutes_45" />
+                <RadioButton
+                    android:id="@+id/rb_adv_15"
+                    style="@style/DialogRadioButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/minutes_15" />
 
-            <RadioButton
-                android:id="@+id/rb_adv_60"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/minutes_60" />
-        </RadioGroup>
+                <RadioButton
+                    android:id="@+id/rb_adv_30"
+                    style="@style/DialogRadioButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/minutes_30" />
+
+                <RadioButton
+                    android:id="@+id/rb_adv_45"
+                    style="@style/DialogRadioButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/minutes_45" />
+
+                <RadioButton
+                    android:id="@+id/rb_adv_60"
+                    style="@style/DialogRadioButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/minutes_60" />
+            </RadioGroup>
+        </LinearLayout>
 
         <!-- Divider -->
         <View
@@ -232,9 +241,9 @@
 
             <Spinner
                 android:id="@id/sp_volume_key_action"
+                style="@style/FormSpinner"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp" />
+                android:layout_height="wrap_content" />
         </LinearLayout>
 
         <!-- Ringing Behaviour: Optional Math Challenge -->
@@ -270,6 +279,7 @@
 
             <Switch
                 android:id="@id/sw_math_challenge"
+                android:minWidth="48dp"
                 android:minHeight="48dp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
@@ -299,16 +309,16 @@
 
                 <RadioButton
                     android:id="@+id/rb_math_easy"
-                    android:layout_width="wrap_content"
+                    style="@style/DialogRadioButton"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:minHeight="48dp"
                     android:text="@string/math_difficulty_easy" />
 
                 <RadioButton
                     android:id="@+id/rb_math_medium"
-                    android:layout_width="wrap_content"
+                    style="@style/DialogRadioButton"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:minHeight="48dp"
                     android:text="@string/math_difficulty_medium" />
             </RadioGroup>
         </LinearLayout>
@@ -377,9 +387,9 @@
 
             <Spinner
                 android:id="@id/sp_crescendo_default"
+                style="@style/FormSpinner"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp" />
+                android:layout_height="wrap_content" />
         </LinearLayout>
 
         <!-- 4. Quick Nap Presets Customization -->
@@ -399,8 +409,8 @@
                     android:labelFor="@+id/sp_snooze_minutes" />
                 <Spinner
                     android:id="@id/sp_snooze_minutes"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:minHeight="48dp" />
+                    style="@style/FormSpinner"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" />
             </LinearLayout>
             <LinearLayout
                 android:layout_width="0dp" android:layout_height="wrap_content"
@@ -412,8 +422,8 @@
                     android:labelFor="@+id/sp_snooze_limit" />
                 <Spinner
                     android:id="@id/sp_snooze_limit"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:minHeight="48dp" />
+                    style="@style/FormSpinner"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" />
             </LinearLayout>
         </LinearLayout>
 
@@ -439,9 +449,9 @@
                 android:textColor="@color/text_secondary" />
             <Spinner
                 android:id="@id/sp_ring_timeout_minutes"
+                style="@style/FormSpinner"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp" />
+                android:layout_height="wrap_content" />
         </LinearLayout>
 
         <TextView
@@ -606,6 +616,7 @@
 
                 <EditText
                     android:id="@id/et_holiday_sync_url"
+                    style="@style/FormInput"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:inputType="textUri"
@@ -736,24 +747,19 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:gravity="end"
+            android:baselineAligned="false"
             android:layout_marginTop="8dp">
 
-            <Button style="@style/AlarmButton"
+            <Button
                 android:id="@+id/btn_cancel_settings"
-                android:minWidth="96dp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                style="@style/AlarmButton.DialogAction"
                 android:text="@string/cancel"
                 android:layout_marginEnd="8dp" />
 
-            <Button style="@style/AlarmButton.Primary"
+            <Button
                 android:id="@+id/btn_save_settings"
-                android:minWidth="96dp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/save"
-                android:textColor="#FFFFFF" />
+                style="@style/AlarmButton.DialogPrimary"
+                android:text="@string/save" />
         </LinearLayout>
 
 </LinearLayout>

@@ -21,17 +21,18 @@
 
         <EditText
             android:id="@id/et_nap_slot_val"
+            style="@style/FormInput"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:minWidth="64dp"
             android:inputType="number"
             android:hint="@string/duration"
             android:selectAllOnFocus="true"
-            android:minHeight="48dp"
             android:gravity="center" />
 
         <Spinner
             android:id="@+id/sp_nap_slot_unit"
+            style="@style/FormSpinner"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"

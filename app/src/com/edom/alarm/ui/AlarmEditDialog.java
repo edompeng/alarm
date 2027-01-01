@@ -1,6 +1,5 @@
 package com.edom.alarm.ui;
 
-import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.Intent;
@@ -127,7 +126,7 @@ public class AlarmEditDialog extends AlarmDialog {
     private final List<String> mDraftSkippedDates = new ArrayList<>();
     private int mValidationErrorRes = R.string.choose_repeat_days;
     private boolean mPendingLocalRingtoneGrant;
-    private AlertDialog mDeleteConfirmDialog;
+    private AlarmConfirmDialog mDeleteConfirmDialog;
     private DatePickerDialog mDatePickerDialog;
     private VacationCalendarDialog mVacationDialog;
 
@@ -650,16 +649,17 @@ public class AlarmEditDialog extends AlarmDialog {
         if (mExistingItem == null || (mDeleteConfirmDialog != null && mDeleteConfirmDialog.isShowing())) {
             return;
         }
-        AlertDialog dialog = new AlertDialog.Builder(getContext())
+        AlarmConfirmDialog dialog = new AlarmConfirmDialog.Builder(getContext())
                 .setTitle(R.string.delete_alarm)
                 .setMessage(R.string.delete_alarm_confirm)
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.delete, (d, which) -> {
+                .setPositiveButton(R.string.delete, () -> {
                     if (mListener != null) {
                         mListener.onAlarmDeleted(mExistingItem);
                     }
                     dismiss();
                 })
+                .setDestructive(true)
                 .show();
         mDeleteConfirmDialog = dialog;
         dialog.setOnDismissListener(d -> {
@@ -671,7 +671,7 @@ public class AlarmEditDialog extends AlarmDialog {
 
     private void dismissDeleteConfirmation() {
         if (mDeleteConfirmDialog != null) {
-            AlertDialog dialog = mDeleteConfirmDialog;
+            AlarmConfirmDialog dialog = mDeleteConfirmDialog;
             mDeleteConfirmDialog = null;
             if (dialog.isShowing()) {
                 dialog.dismiss();

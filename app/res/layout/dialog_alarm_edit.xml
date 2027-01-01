@@ -47,6 +47,7 @@
 
             <EditText
                 android:id="@id/et_alarm_label"
+                style="@style/FormInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:hint="@string/alarm_label_hint"
@@ -57,11 +58,8 @@
 
             <!-- Recurrence Selection -->
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                style="@style/FormLabel"
                 android:text="@string/repeat_mode"
-                android:textStyle="bold"
-                android:textColor="@color/text_primary"
                 android:layout_marginBottom="6dp" />
 
             <RadioGroup
@@ -73,6 +71,7 @@
 
                 <RadioButton
                     android:id="@+id/rb_repeat_once"
+                    style="@style/DialogRadioButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/repeat_once_default"
@@ -80,12 +79,14 @@
 
                 <RadioButton
                     android:id="@+id/rb_repeat_workdays"
+                    style="@style/DialogRadioButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/repeat_statutory_workdays" />
 
                 <RadioButton
                     android:id="@+id/rb_repeat_rest_days"
+                    style="@style/DialogRadioButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/repeat_statutory_rest_days" />
@@ -103,12 +104,14 @@
 
                 <RadioButton
                     android:id="@+id/rb_repeat_custom"
+                    style="@style/DialogRadioButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/repeat_custom_days" />
 
                 <RadioButton
                     android:id="@+id/rb_repeat_interval"
+                    style="@style/DialogRadioButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/repeat_custom_interval" />
@@ -234,6 +237,7 @@
 
                 <EditText
                     android:id="@id/et_interval_days"
+                    style="@style/FormInput"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:hint="@string/interval_days_hint"
@@ -273,11 +277,8 @@
 
             <!-- Ringtone / Sound Picker Row -->
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                style="@style/FormLabel"
                 android:text="@string/alarm_ringtone"
-                android:textStyle="bold"
-                android:textColor="@color/text_primary"
                 android:layout_marginTop="8dp"
                 android:layout_marginBottom="4dp" />
 
@@ -347,12 +348,10 @@
                 android:layout_marginBottom="8dp">
 
                 <TextView
+                    style="@style/FormLabel"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:text="@string/vibrate_on_ring"
-                    android:textStyle="bold"
-                    android:textColor="@color/text_primary"
                     android:labelFor="@+id/sw_alarm_vibrate" />
 
                 <Switch
@@ -573,36 +572,26 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="end"
+        android:baselineAligned="false"
         android:layout_marginTop="8dp">
 
-        <Button style="@style/AlarmButton"
+        <Button
             android:id="@+id/btn_delete_alarm"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:paddingHorizontal="2dp"
-            android:layout_height="wrap_content"
+            style="@style/AlarmButton.DialogDanger"
             android:text="@string/delete"
-            android:textColor="@color/danger"
             android:visibility="gone"
             android:layout_marginEnd="8dp" />
 
-        <Button style="@style/AlarmButton"
+        <Button
             android:id="@+id/btn_cancel_alarm"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:paddingHorizontal="2dp"
-            android:layout_height="wrap_content"
+            style="@style/AlarmButton.DialogAction"
             android:text="@string/cancel"
             android:layout_marginEnd="8dp" />
 
-        <Button style="@style/AlarmButton.Primary"
+        <Button
             android:id="@+id/btn_save_alarm"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:paddingHorizontal="2dp"
-            android:layout_height="wrap_content"
-            android:text="@string/save"
-            android:textColor="#FFFFFF" />
+            style="@style/AlarmButton.DialogPrimary"
+            android:text="@string/save" />
     </LinearLayout>
 
 </LinearLayout>

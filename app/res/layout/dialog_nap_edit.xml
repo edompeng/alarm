@@ -3,17 +3,15 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:padding="20dp">
 
     <TextView
         android:id="@+id/tv_nap_edit_title"
+        style="@style/SectionHeading"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:accessibilityHeading="true"
         android:text="@string/nap_edit_title"
-        android:textSize="18sp"
-        android:textStyle="bold"
-        android:textColor="@color/text_primary"
         android:layout_marginBottom="16dp" />
 
     <LinearLayout
@@ -39,11 +37,11 @@
 
             <EditText
                 android:id="@id/et_nap_duration"
-                android:layout_width="wrap_content"
+                style="@style/FormInput"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minWidth="64dp"
                 android:selectAllOnFocus="true"
-                android:minHeight="48dp"
                 android:inputType="number"
                 android:text="15"
                 android:gravity="center" />
@@ -64,9 +62,9 @@
 
             <Spinner
                 android:id="@id/sp_nap_unit"
+                style="@style/FormSpinner"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="48dp"
                 android:prompt="@string/unit" />
         </LinearLayout>
     </LinearLayout>
@@ -75,21 +73,18 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:gravity="end">
+        android:baselineAligned="false">
 
-        <Button style="@style/AlarmButton"
+        <Button
             android:id="@+id/btn_cancel_nap_edit"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            style="@style/AlarmButton.DialogAction"
             android:text="@string/cancel"
             android:layout_marginEnd="8dp" />
 
-        <Button style="@style/AlarmButton.Primary"
+        <Button
             android:id="@+id/btn_save_nap_edit"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/save"
-            android:textColor="#FFFFFF" />
+            style="@style/AlarmButton.DialogPrimary"
+            android:text="@string/save" />
     </LinearLayout>
 
 </LinearLayout>
