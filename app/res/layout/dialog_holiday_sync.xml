@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        style="@style/SectionHeading"
+        android:layout_width="match_parent"
+        android:layout_marginBottom="12dp"
+        android:text="@string/holiday_sync_title" />
+
+    <TextView
+        style="@style/FormLabel"
+        android:layout_width="match_parent"
+        android:layout_marginBottom="4dp"
+        android:labelFor="@+id/et_holiday_sync_url"
+        android:text="@string/holiday_sync_url_label"
+        android:textColor="@color/text_secondary"
+        android:textSize="13sp"
+        android:textStyle="normal" />
+
+    <EditText
+        android:id="@id/et_holiday_sync_url"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="12dp"
+        android:inputType="textUri"
+        android:maxLines="3"
+        android:minHeight="48dp"
+        android:textSize="14sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btn_reset_sync_url"
+            style="@style/AlarmButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:text="@string/reset_url" />
+
+        <Button
+            android:id="@+id/btn_sync_holidays_now"
+            style="@style/AlarmButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/sync_now" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btn_cancel_holiday_sync"
+            style="@style/AlarmButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:minWidth="96dp"
+            android:text="@string/cancel" />
+
+        <Button
+            android:id="@+id/btn_save_holiday_sync"
+            style="@style/AlarmButton.Primary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="96dp"
+            android:text="@string/save" />
+    </LinearLayout>
+</LinearLayout>

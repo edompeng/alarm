@@ -10,6 +10,11 @@
     <string name="alarm_options">闹钟选项</string>
     <string name="alarm_ringing_toast_prefix">闹钟将在 </string>
     <string name="settings">设置</string>
+    <string name="settings_section_alarm_behavior">闹钟行为</string>
+    <string name="settings_section_general">常规</string>
+    <string name="settings_section_advanced">高级</string>
+    <string name="holiday_sync_summary">管理订阅源地址并手动同步</string>
+    <string name="holiday_sync_saved">订阅源地址已保存</string>
     <string name="language">语言设置</string>
     <string name="language_system">跟随系统</string>
     <string name="language_zh">简体中文</string>

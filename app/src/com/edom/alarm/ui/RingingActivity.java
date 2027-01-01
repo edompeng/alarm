@@ -206,7 +206,7 @@ public final class RingingActivity extends Activity {
             hint += (hint.isEmpty() ? "" : "\n") + snoozeHint;
         }
         if (DirectBootStorage.alarmPreferences(this)
-                .getBoolean(SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
+                .getBoolean(SettingsActivity.KEY_POWER_DISMISS, SettingsActivity.DEFAULT_POWER_DISMISS)) {
             hint += (hint.isEmpty() ? "" : "\n") + getString(R.string.dismiss_power_hint);
         }
         ((TextView) findViewById(R.id.tv_ring_hint)).setText(hint);

@@ -156,20 +156,20 @@ final class AlarmBackupStorage {
         BackupSettings settings = document.settings;
         List<NapPreset> presets = settings.quickNapPresets;
         boolean savedPrefs = prefs.edit()
-                .putBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, settings.advanceNotificationEnabled)
-                .putInt(SettingsDialog.KEY_ADVANCE_MINUTES, settings.advanceNotificationMinutes)
+                .putBoolean(SettingsActivity.KEY_ADVANCE_ENABLED, settings.advanceNotificationEnabled)
+                .putInt(SettingsActivity.KEY_ADVANCE_MINUTES, settings.advanceNotificationMinutes)
                 .putInt(SnoozePolicy.KEY_MINUTES, settings.snoozeIntervalMinutes)
                 .putInt(SnoozePolicy.KEY_LIMIT, settings.snoozeMaxCount)
-                .putBoolean(SettingsDialog.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
-                .putBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
-                .putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
-                .putString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, presets.get(0).unit)
-                .putInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, presets.get(1).value)
-                .putString(SettingsDialog.KEY_NAP_SLOT_2_UNIT, presets.get(1).unit)
-                .putInt(SettingsDialog.KEY_NAP_SLOT_3_VAL, presets.get(2).value)
-                .putString(SettingsDialog.KEY_NAP_SLOT_3_UNIT, presets.get(2).unit)
-                .putInt(SettingsDialog.KEY_NAP_SLOT_4_VAL, presets.get(3).value)
-                .putString(SettingsDialog.KEY_NAP_SLOT_4_UNIT, presets.get(3).unit)
+                .putBoolean(SettingsActivity.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
+                .putBoolean(SettingsActivity.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
+                .putInt(SettingsActivity.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
+                .putString(SettingsActivity.KEY_NAP_SLOT_1_UNIT, presets.get(0).unit)
+                .putInt(SettingsActivity.KEY_NAP_SLOT_2_VAL, presets.get(1).value)
+                .putString(SettingsActivity.KEY_NAP_SLOT_2_UNIT, presets.get(1).unit)
+                .putInt(SettingsActivity.KEY_NAP_SLOT_3_VAL, presets.get(2).value)
+                .putString(SettingsActivity.KEY_NAP_SLOT_3_UNIT, presets.get(2).unit)
+                .putInt(SettingsActivity.KEY_NAP_SLOT_4_VAL, presets.get(3).value)
+                .putString(SettingsActivity.KEY_NAP_SLOT_4_UNIT, presets.get(3).unit)
                 .commit();
         if (!savedPrefs) {
             throw new IllegalStateException("Unable to durably write imported settings");
@@ -216,8 +216,8 @@ final class AlarmBackupStorage {
                 && !AlarmBackupCodec.LANG_EN.equals(language)) {
             language = AlarmBackupCodec.LANG_SYSTEM;
         }
-        boolean advEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
-        int advMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
+        boolean advEnabled = prefs.getBoolean(SettingsActivity.KEY_ADVANCE_ENABLED, true);
+        int advMinutes = prefs.getInt(SettingsActivity.KEY_ADVANCE_MINUTES, 30);
         if (advMinutes != 15 && advMinutes != 30 && advMinutes != 45 && advMinutes != 60) {
             advMinutes = 30;
         }
@@ -230,24 +230,24 @@ final class AlarmBackupStorage {
             snoozeLimit = SnoozePolicy.DEFAULT_LIMIT;
         }
         boolean powerDismiss = prefs.getBoolean(
-                SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS);
+                SettingsActivity.KEY_POWER_DISMISS, SettingsActivity.DEFAULT_POWER_DISMISS);
         boolean deleteExpired = prefs.getBoolean(
-                SettingsDialog.KEY_DELETE_EXPIRED_ALARMS,
-                SettingsDialog.DEFAULT_DELETE_EXPIRED_ALARMS);
+                SettingsActivity.KEY_DELETE_EXPIRED_ALARMS,
+                SettingsActivity.DEFAULT_DELETE_EXPIRED_ALARMS);
         String holidayUrl = HolidaySyncManager.getSyncUrl(prefs);
         if (!HolidayRules.validSubscription(holidayUrl)) {
             holidayUrl = HolidaySyncManager.DEFAULT_SYNC_URL;
         }
 
         List<NapPreset> presets = new ArrayList<>(AlarmBackupCodec.NAP_PRESET_COUNT);
-        presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_1_VAL,
-                SettingsDialog.KEY_NAP_SLOT_1_UNIT, 15));
-        presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_2_VAL,
-                SettingsDialog.KEY_NAP_SLOT_2_UNIT, 30));
-        presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_3_VAL,
-                SettingsDialog.KEY_NAP_SLOT_3_UNIT, 45));
-        presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_4_VAL,
-                SettingsDialog.KEY_NAP_SLOT_4_UNIT, 60));
+        presets.add(readPreset(prefs, SettingsActivity.KEY_NAP_SLOT_1_VAL,
+                SettingsActivity.KEY_NAP_SLOT_1_UNIT, 15));
+        presets.add(readPreset(prefs, SettingsActivity.KEY_NAP_SLOT_2_VAL,
+                SettingsActivity.KEY_NAP_SLOT_2_UNIT, 30));
+        presets.add(readPreset(prefs, SettingsActivity.KEY_NAP_SLOT_3_VAL,
+                SettingsActivity.KEY_NAP_SLOT_3_UNIT, 45));
+        presets.add(readPreset(prefs, SettingsActivity.KEY_NAP_SLOT_4_VAL,
+                SettingsActivity.KEY_NAP_SLOT_4_UNIT, 60));
 
         return new BackupSettings(
                 language,
@@ -264,11 +264,11 @@ final class AlarmBackupStorage {
     private static NapPreset readPreset(
             SharedPreferences prefs, String valKey, String unitKey, int defaultMinutes) {
         int val = prefs.getInt(valKey, defaultMinutes);
-        String unit = prefs.getString(unitKey, SettingsDialog.UNIT_MINUTES);
-        boolean hours = SettingsDialog.UNIT_HOURS.equals(unit);
-        if ((!hours && !SettingsDialog.UNIT_MINUTES.equals(unit)) || !NapDuration.valid(val, hours)) {
-            return new NapPreset(defaultMinutes, SettingsDialog.UNIT_MINUTES);
+        String unit = prefs.getString(unitKey, SettingsActivity.UNIT_MINUTES);
+        boolean hours = SettingsActivity.UNIT_HOURS.equals(unit);
+        if ((!hours && !SettingsActivity.UNIT_MINUTES.equals(unit)) || !NapDuration.valid(val, hours)) {
+            return new NapPreset(defaultMinutes, SettingsActivity.UNIT_MINUTES);
         }
-        return new NapPreset(val, hours ? SettingsDialog.UNIT_HOURS : SettingsDialog.UNIT_MINUTES);
+        return new NapPreset(val, hours ? SettingsActivity.UNIT_HOURS : SettingsActivity.UNIT_MINUTES);
     }
 }

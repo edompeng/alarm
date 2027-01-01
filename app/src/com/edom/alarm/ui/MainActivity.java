@@ -3,11 +3,9 @@ package com.edom.alarm.ui;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,9 +17,6 @@ import android.widget.Toast;
 import com.edom.alarm.R;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
-import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
-import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
-import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
@@ -45,8 +40,7 @@ import java.util.List;
  */
 public class MainActivity extends Activity {
 
-    private static final int REQUEST_CODE_EXPORT_BACKUP = 2002;
-    private static final int REQUEST_CODE_IMPORT_BACKUP = 2003;
+    private static final int REQUEST_CODE_SETTINGS = 2001;
     private ListView mAlarmListView;
     private TextView mTvEmpty;
     private TextView mAlarmsTitle;
@@ -59,7 +53,6 @@ public class MainActivity extends Activity {
     private static final String KEY_DIALOG_DRAFT = "dialog_draft";
     private static final String KEY_NAP_SLOT = "nap_slot";
     private static final String DIALOG_ALARM_EDIT = "alarm_edit";
-    private static final String DIALOG_SETTINGS = "settings";
     private static final String DIALOG_VACATION = "vacation";
     private static final String DIALOG_NAP_EDIT = "nap_edit";
     private static final String DIALOG_ALARM_OPTIONS = "alarm_options";
@@ -110,13 +103,13 @@ public class MainActivity extends Activity {
     private Button mBtnNap4;
 
     private int mNapSlot1Val = 15;
-    private String mNapSlot1Unit = SettingsDialog.UNIT_MINUTES;
+    private String mNapSlot1Unit = SettingsActivity.UNIT_MINUTES;
     private int mNapSlot2Val = 30;
-    private String mNapSlot2Unit = SettingsDialog.UNIT_MINUTES;
+    private String mNapSlot2Unit = SettingsActivity.UNIT_MINUTES;
     private int mNapSlot3Val = 45;
-    private String mNapSlot3Unit = SettingsDialog.UNIT_MINUTES;
+    private String mNapSlot3Unit = SettingsActivity.UNIT_MINUTES;
     private int mNapSlot4Val = 60;
-    private String mNapSlot4Unit = SettingsDialog.UNIT_MINUTES;
+    private String mNapSlot4Unit = SettingsActivity.UNIT_MINUTES;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -162,13 +155,10 @@ public class MainActivity extends Activity {
 
         // Header Settings Button and Version
         TextView tvAppVersion = findViewById(R.id.tv_app_version);
-        String version = AppVersionUtils.getFormattedVersion(this);
-        tvAppVersion.setText(version);
-        View versionEntry = findViewById(R.id.app_version_entry);
-        versionEntry.setContentDescription(getString(R.string.updates_entry, getString(R.string.app_name), version));
-        versionEntry.setOnClickListener(v -> AppUpdateActivity.open(this));
+        tvAppVersion.setText(AppVersionUtils.getFormattedVersion(this));
 
-        findViewById(R.id.btn_settings).setOnClickListener(v -> openSettings(null));
+        findViewById(R.id.btn_settings).setOnClickListener(
+                v -> SettingsActivity.openForResult(this, REQUEST_CODE_SETTINGS));
 
         // Quick Nap Buttons
         mBtnNap1 = header.findViewById(R.id.btn_nap_15);
@@ -276,37 +266,6 @@ public class MainActivity extends Activity {
         showTrackedDialog(DIALOG_ALARM_EDIT, editor, item != null ? item.original : null, -1, draft);
     }
 
-    private void openSettings(Bundle draft) {
-        SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
-        boolean prevAdvEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
-        int prevAdvMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
-        SettingsDialog dialog = new SettingsDialog(this, languageChanged -> {
-            if (languageChanged) {
-                clearActiveDialog();
-                recreate();
-            } else {
-                loadNapPresets();
-                updateNapButtons();
-                boolean newAdvEnabled = prefs.getBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, true);
-                int newAdvMinutes = prefs.getInt(SettingsDialog.KEY_ADVANCE_MINUTES, 30);
-                if (newAdvEnabled != prevAdvEnabled || newAdvMinutes != prevAdvMinutes) {
-                    rescheduleAllAdvanceNotifications();
-                }
-            }
-        }, mHolidayRulesListener, new SettingsDialog.OnBackupActionListener() {
-            @Override
-            public void onExportBackup() {
-                startExportBackup();
-            }
-
-            @Override
-            public void onImportBackup() {
-                startImportBackup();
-            }
-        });
-        showTrackedDialog(DIALOG_SETTINGS, dialog, null, -1, draft);
-    }
-
     private void openVacationCalendar(AlarmListAdapter.AlarmItemModel item, Bundle draft) {
         VacationCalendarDialog dialog = new VacationCalendarDialog(
                 this, item, this::applyVacationResult);
@@ -386,9 +345,6 @@ public class MainActivity extends Activity {
                 }
                 return;
             }
-            case DIALOG_SETTINGS:
-                openSettings(draft);
-                return;
             case DIALOG_VACATION: {
                 AlarmListAdapter.AlarmItemModel match = findMatchingAlarm(dialogState);
                 if (match != null) {
@@ -459,112 +415,20 @@ public class MainActivity extends Activity {
                     data.getStringExtra(RingtonePickerActivity.EXTRA_SELECTED_TITLE),
                     data.getBooleanExtra(
                             RingtonePickerActivity.EXTRA_REQUIRES_PERSISTABLE_GRANT, false));
-        } else if (requestCode == REQUEST_CODE_EXPORT_BACKUP && resultCode == RESULT_OK
-                && data != null && data.getData() != null) {
-            handleExportBackupResult(data.getData());
-        } else if (requestCode == REQUEST_CODE_IMPORT_BACKUP && resultCode == RESULT_OK
-                && data != null && data.getData() != null) {
-            handleImportBackupResult(data.getData());
-        }
-    }
-
-    private void startExportBackup() {
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/json");
-        intent.putExtra(Intent.EXTRA_TITLE, AlarmBackupStorage.suggestedFileName());
-        try {
-            startActivityForResult(intent, REQUEST_CODE_EXPORT_BACKUP);
-        } catch (ActivityNotFoundException unavailable) {
-            Toast.makeText(this, R.string.backup_picker_unavailable, Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void startImportBackup() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES,
-                new String[]{"application/json", "text/plain", "application/octet-stream"});
-        try {
-            startActivityForResult(intent, REQUEST_CODE_IMPORT_BACKUP);
-        } catch (ActivityNotFoundException unavailable) {
-            Toast.makeText(this, R.string.backup_picker_unavailable, Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void handleExportBackupResult(Uri destinationUri) {
-        try {
-            String json = AlarmBackupStorage.exportJson(this, mAlarmStore);
-            AlarmBackupStorage.writeUtf8(this, destinationUri, json);
-            Toast.makeText(this, R.string.backup_export_success, Toast.LENGTH_SHORT).show();
-        } catch (Exception failed) {
-            Toast.makeText(this, R.string.backup_export_failed, Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void handleImportBackupResult(Uri sourceUri) {
-        BackupDocument document;
-        try {
-            document = AlarmBackupStorage.readAndValidate(this, sourceUri);
-        } catch (BackupFormatException invalid) {
-            int messageRes = invalid.reason == BackupFormatException.Reason.UNSUPPORTED_VERSION
-                    ? R.string.backup_import_unsupported_version
-                    : R.string.backup_import_invalid_json;
-            showImportError(messageRes);
-            return;
-        } catch (Exception failed) {
-            showImportError(R.string.backup_import_read_failed);
-            return;
-        }
-        promptImportMode(document);
-    }
-
-    private void promptImportMode(BackupDocument document) {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.backup_import_mode_title)
-                .setMessage(getString(R.string.backup_import_mode_message, document.alarms.size()))
-                .setPositiveButton(R.string.backup_import_merge,
-                        (dialog, which) -> applyBackupImport(document, ImportMode.MERGE))
-                .setNegativeButton(R.string.backup_import_replace,
-                        (dialog, which) -> applyBackupImport(document, ImportMode.REPLACE))
-                .setNeutralButton(R.string.cancel, null)
-                .show();
-    }
-
-    private void applyBackupImport(BackupDocument document, ImportMode mode) {
-        try {
-            AlarmBackupStorage.ImportResult result = AlarmBackupStorage.applyImport(
-                    this, mAlarmStore, mApplication.registrationGateway(), document, mode);
-            ReconcileReport report = mApplication.reconciler()
-                    .reconcile(ReconcileReason.BACKUP_RESTORED);
-            mApplication.ringtoneUriPermissionManager()
-                    .pruneUnreferencedPermissions(mAlarmStore.loadAll());
-            if (result.holidayUrlChanged) {
-                HolidaySyncManager.checkAndSyncAuto(this, mHolidayRulesListener);
-            }
-            Toast.makeText(this,
-                    getString(R.string.backup_import_success, result.importedAlarmCount),
-                    Toast.LENGTH_LONG).show();
-            if (result.languageChanged) {
+        } else if (requestCode == REQUEST_CODE_SETTINGS && resultCode == RESULT_OK && data != null) {
+            if (data.getBooleanExtra(SettingsActivity.EXTRA_LANGUAGE_CHANGED, false)) {
                 recreate();
                 return;
             }
-            loadNapPresets();
-            updateNapButtons();
-            loadAlarms();
-            mProtectionPresenter.present(report);
-        } catch (RuntimeException failed) {
-            showImportError(R.string.backup_import_read_failed);
+            if (data.getBooleanExtra(SettingsActivity.EXTRA_ADVANCE_CHANGED, false)) {
+                rescheduleAllAdvanceNotifications();
+            }
+            if (data.getBooleanExtra(SettingsActivity.EXTRA_BACKUP_RESTORED, false)) {
+                loadNapPresets();
+                updateNapButtons();
+                loadAlarms();
+            }
         }
-    }
-
-    private void showImportError(int messageRes) {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.backup_import_failed_title)
-                .setMessage(messageRes)
-                .setPositiveButton(R.string.confirm, null)
-                .show();
     }
 
     @Override
@@ -635,17 +499,17 @@ public class MainActivity extends Activity {
             SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
             SharedPreferences.Editor edit = prefs.edit();
             if (idx == 1) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, newUnit);
+                edit.putInt(SettingsActivity.KEY_NAP_SLOT_1_VAL, newVal);
+                edit.putString(SettingsActivity.KEY_NAP_SLOT_1_UNIT, newUnit);
             } else if (idx == 2) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_2_UNIT, newUnit);
+                edit.putInt(SettingsActivity.KEY_NAP_SLOT_2_VAL, newVal);
+                edit.putString(SettingsActivity.KEY_NAP_SLOT_2_UNIT, newUnit);
             } else if (idx == 3) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_3_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_3_UNIT, newUnit);
+                edit.putInt(SettingsActivity.KEY_NAP_SLOT_3_VAL, newVal);
+                edit.putString(SettingsActivity.KEY_NAP_SLOT_3_UNIT, newUnit);
             } else if (idx == 4) {
-                edit.putInt(SettingsDialog.KEY_NAP_SLOT_4_VAL, newVal);
-                edit.putString(SettingsDialog.KEY_NAP_SLOT_4_UNIT, newUnit);
+                edit.putInt(SettingsActivity.KEY_NAP_SLOT_4_VAL, newVal);
+                edit.putString(SettingsActivity.KEY_NAP_SLOT_4_UNIT, newUnit);
             }
             edit.apply();
             loadNapPresets();
@@ -657,14 +521,14 @@ public class MainActivity extends Activity {
 
     private void loadNapPresets() {
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(this);
-        mNapSlot1Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, 15);
-        mNapSlot1Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, SettingsDialog.UNIT_MINUTES);
-        mNapSlot2Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, 30);
-        mNapSlot2Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_2_UNIT, SettingsDialog.UNIT_MINUTES);
-        mNapSlot3Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_3_VAL, 45);
-        mNapSlot3Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_3_UNIT, SettingsDialog.UNIT_MINUTES);
-        mNapSlot4Val = prefs.getInt(SettingsDialog.KEY_NAP_SLOT_4_VAL, 60);
-        mNapSlot4Unit = prefs.getString(SettingsDialog.KEY_NAP_SLOT_4_UNIT, SettingsDialog.UNIT_MINUTES);
+        mNapSlot1Val = prefs.getInt(SettingsActivity.KEY_NAP_SLOT_1_VAL, 15);
+        mNapSlot1Unit = prefs.getString(SettingsActivity.KEY_NAP_SLOT_1_UNIT, SettingsActivity.UNIT_MINUTES);
+        mNapSlot2Val = prefs.getInt(SettingsActivity.KEY_NAP_SLOT_2_VAL, 30);
+        mNapSlot2Unit = prefs.getString(SettingsActivity.KEY_NAP_SLOT_2_UNIT, SettingsActivity.UNIT_MINUTES);
+        mNapSlot3Val = prefs.getInt(SettingsActivity.KEY_NAP_SLOT_3_VAL, 45);
+        mNapSlot3Unit = prefs.getString(SettingsActivity.KEY_NAP_SLOT_3_UNIT, SettingsActivity.UNIT_MINUTES);
+        mNapSlot4Val = prefs.getInt(SettingsActivity.KEY_NAP_SLOT_4_VAL, 60);
+        mNapSlot4Unit = prefs.getString(SettingsActivity.KEY_NAP_SLOT_4_UNIT, SettingsActivity.UNIT_MINUTES);
     }
 
     private void updateNapButtons() {
@@ -675,13 +539,13 @@ public class MainActivity extends Activity {
     }
 
     private String formatNapButtonText(int val, String unit) {
-        String unitSuffix = SettingsDialog.UNIT_HOURS.equals(unit) ? getString(R.string.unit_hr_short) : getString(R.string.unit_min_short);
+        String unitSuffix = SettingsActivity.UNIT_HOURS.equals(unit) ? getString(R.string.unit_hr_short) : getString(R.string.unit_min_short);
         return val + unitSuffix;
     }
 
     private void triggerQuickNapBySlot(int slotIndex, int val, String unit) {
-        boolean hours = SettingsDialog.UNIT_HOURS.equals(unit);
-        if ((!hours && !SettingsDialog.UNIT_MINUTES.equals(unit)) || !NapDuration.valid(val, hours)) {
+        boolean hours = SettingsActivity.UNIT_HOURS.equals(unit);
+        if ((!hours && !SettingsActivity.UNIT_MINUTES.equals(unit)) || !NapDuration.valid(val, hours)) {
             Toast.makeText(this, R.string.nap_preset_invalid, Toast.LENGTH_LONG).show();
             openNapEdit(slotIndex, val, unit);
             return;
