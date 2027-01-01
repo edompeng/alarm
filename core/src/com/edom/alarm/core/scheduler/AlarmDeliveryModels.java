@@ -75,6 +75,8 @@ public final class AlarmDeliveryModels {
         public final MissedState missedState;
         public final String sourceJson;
         public final int snoozeCount;
+        public final Integer snoozeIntervalMinutes;
+        public final Integer snoozeMaxCount;
 
         public StoredAlarm(
                 long id,
@@ -97,7 +99,7 @@ public final class AlarmDeliveryModels {
                 String sourceJson) {
             this(id, hour, minute, enabled, repeatMode, daysBitmask, label, quickNap, ringtoneUri,
                     ringtoneTitle, vibrateEnabled, skippedDates, nextTriggerAtMs, occurrenceGeneration,
-                    occurrenceId, lastClaimedOccurrenceId, missedState, sourceJson, 0);
+                    occurrenceId, lastClaimedOccurrenceId, missedState, sourceJson, 0, null, null);
         }
 
         private StoredAlarm(
@@ -105,7 +107,8 @@ public final class AlarmDeliveryModels {
                 String label, boolean quickNap, String ringtoneUri, String ringtoneTitle,
                 boolean vibrateEnabled, Set<String> skippedDates, long nextTriggerAtMs,
                 long occurrenceGeneration, String occurrenceId, String lastClaimedOccurrenceId,
-                MissedState missedState, String sourceJson, int snoozeCount) {
+                MissedState missedState, String sourceJson, int snoozeCount,
+                Integer snoozeIntervalMinutes, Integer snoozeMaxCount) {
             if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
                 throw new IllegalArgumentException("Invalid alarm time");
             }
@@ -133,6 +136,8 @@ public final class AlarmDeliveryModels {
             this.missedState = missedState == null ? MissedState.NONE : missedState;
             this.sourceJson = sourceJson == null ? "" : sourceJson;
             this.snoozeCount = Math.max(0, snoozeCount);
+            this.snoozeIntervalMinutes = snoozeIntervalMinutes;
+            this.snoozeMaxCount = snoozeMaxCount;
         }
 
         public boolean isSnoozed() {
@@ -144,7 +149,14 @@ public final class AlarmDeliveryModels {
             return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
                     quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates,
                     nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
-                    missedState, sourceJson, count);
+                    missedState, sourceJson, count, snoozeIntervalMinutes, snoozeMaxCount);
+        }
+
+        public StoredAlarm withSnoozeOverrides(Integer intervalMinutes, Integer maxCount) {
+            return new StoredAlarm(id, hour, minute, enabled, repeatMode, daysBitmask, label,
+                    quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates,
+                    nextTriggerAtMs, occurrenceGeneration, occurrenceId, lastClaimedOccurrenceId,
+                    missedState, sourceJson, snoozeCount, intervalMinutes, maxCount);
         }
 
         public StoredAlarm withEnabled(boolean value) {
@@ -176,7 +188,8 @@ public final class AlarmDeliveryModels {
                 MissedState nextMissed) {
             return new StoredAlarm(id, hour, minute, nextEnabled, repeatMode, daysBitmask, label,
                     quickNap, ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates, nextTrigger,
-                    nextGeneration, nextOccurrence, nextClaimed, nextMissed, sourceJson, snoozeCount);
+                    nextGeneration, nextOccurrence, nextClaimed, nextMissed, sourceJson, snoozeCount,
+                    snoozeIntervalMinutes, snoozeMaxCount);
         }
     }
 

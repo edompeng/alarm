@@ -30,6 +30,8 @@ public class AlarmListAdapter extends BaseAdapter {
         public String ringtoneTitle;
         public boolean vibrateEnabled;
         public List<String> skippedDates;
+        public Integer snoozeIntervalMinutes;
+        public Integer snoozeMaxCount;
         /** Durable next trigger; 0 when the alarm has no scheduled occurrence. */
         public long nextTriggerAtMs;
         StoredAlarm original;
@@ -43,6 +45,15 @@ public class AlarmListAdapter extends BaseAdapter {
                               int repeatMode, int daysBitmask, String label,
                               boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
                               boolean vibrateEnabled, List<String> skippedDates) {
+            this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
+                    ringtoneUri, ringtoneTitle, vibrateEnabled, skippedDates, null, null);
+        }
+
+        public AlarmItemModel(long id, int hour, int minute, boolean isEnabled,
+                              int repeatMode, int daysBitmask, String label,
+                              boolean isQuickNap, String ringtoneUri, String ringtoneTitle,
+                              boolean vibrateEnabled, List<String> skippedDates,
+                              Integer snoozeIntervalMinutes, Integer snoozeMaxCount) {
             this.id = id;
             this.hour = hour;
             this.minute = minute;
@@ -55,6 +66,8 @@ public class AlarmListAdapter extends BaseAdapter {
             this.ringtoneTitle = ringtoneTitle != null ? ringtoneTitle : "Default Alarm Sound";
             this.vibrateEnabled = vibrateEnabled;
             this.skippedDates = skippedDates != null ? new ArrayList<>(skippedDates) : new ArrayList<>();
+            this.snoozeIntervalMinutes = snoozeIntervalMinutes;
+            this.snoozeMaxCount = snoozeMaxCount;
         }
 
         /** Both the editor preview and save path must preserve the same occurrence. */
@@ -87,7 +100,8 @@ public class AlarmListAdapter extends BaseAdapter {
                     scheduleChanged ? "" : existing.lastClaimedOccurrenceId,
                     existing == null ? MissedState.NONE : existing.missedState,
                     existing == null ? "" : existing.sourceJson)
-                    .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount);
+                    .withSnoozeCount(scheduleChanged ? 0 : existing.snoozeCount)
+                    .withSnoozeOverrides(snoozeIntervalMinutes, snoozeMaxCount);
         }
     }
 

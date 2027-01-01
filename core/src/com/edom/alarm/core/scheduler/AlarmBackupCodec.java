@@ -166,7 +166,9 @@ public final class AlarmBackupCodec {
                 "",
                 "",
                 MissedState.NONE,
-                "").withSnoozeCount(0);
+                "")
+                .withSnoozeCount(0)
+                .withSnoozeOverrides(alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount);
     }
 
     /**
@@ -253,7 +255,9 @@ public final class AlarmBackupCodec {
                 "",
                 "",
                 MissedState.NONE,
-                "").withSnoozeCount(0);
+                "")
+                .withSnoozeCount(0)
+                .withSnoozeOverrides(alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount);
     }
 
     private static StoredAlarm withId(StoredAlarm alarm, long newId) {
@@ -275,7 +279,9 @@ public final class AlarmBackupCodec {
                 alarm.occurrenceId,
                 alarm.lastClaimedOccurrenceId,
                 alarm.missedState,
-                alarm.sourceJson).withSnoozeCount(alarm.snoozeCount);
+                alarm.sourceJson)
+                .withSnoozeCount(alarm.snoozeCount)
+                .withSnoozeOverrides(alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount);
     }
 
     private static boolean hasEquivalentAlarm(List<StoredAlarm> existing, StoredAlarm candidate) {

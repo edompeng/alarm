@@ -126,7 +126,7 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         try {
             AlarmManager manager = app.getSystemService(AlarmManager.class);
             PendingIntent timeout = claimTimeout(app, id, occurrence, PendingIntent.FLAG_UPDATE_CURRENT);
-            long deadline = SystemClock.elapsedRealtime() + AlarmRingingService.SAFETY_TIMEOUT_MS;
+            long deadline = SystemClock.elapsedRealtime() + RingTimeoutPolicy.timeoutMs(app);
             if (app.capabilityEvaluator().evaluate().exactAlarmAvailable) {
                 try {
                     manager.setExact(AlarmManager.ELAPSED_REALTIME, deadline, timeout);
@@ -255,7 +255,9 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
                 alarm.daysBitmask, alarm.label, alarm.quickNap, alarm.ringtoneUri,
                 alarm.ringtoneTitle, alarm.vibrateEnabled, skippedDates,
                 alarm.nextTriggerAtMs, alarm.occurrenceGeneration, alarm.occurrenceId,
-                alarm.lastClaimedOccurrenceId, alarm.missedState, alarm.sourceJson);
+                alarm.lastClaimedOccurrenceId, alarm.missedState, alarm.sourceJson)
+                .withSnoozeCount(alarm.snoozeCount)
+                .withSnoozeOverrides(alarm.snoozeIntervalMinutes, alarm.snoozeMaxCount);
     }
 
     /** Fallback surface for a claimed occurrence that cannot start its ringing service. */

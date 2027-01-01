@@ -74,6 +74,63 @@ public final class AlarmScheduleStoreContractTest {
 
         batchedMissedTransitionsPreserveDeduplicationUnknownKeysAndOrdering();
         silentAndCustomRingtoneUrisSurviveRoundTrip();
+        perAlarmSnoozeOverridesRoundTripResetAndDisable();
+    }
+
+    private static void perAlarmSnoozeOverridesRoundTripResetAndDisable() {
+        MemoryPersistence persistence = new MemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+
+        StoredAlarm withOverrides = alarmWithId(30L, LEGACY_FIXTURE)
+                .withOccurrence(5_000L, 1L)
+                .withSnoozeOverrides(15, 2);
+        store.save(withOverrides);
+
+        StoredAlarm loaded = store.findById(30L);
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(15), loaded.snoozeIntervalMinutes,
+                "per-alarm snooze interval persists across store round-trip");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(2), loaded.snoozeMaxCount,
+                "per-alarm snooze max count persists across store round-trip");
+
+        // State transitions must preserve per-alarm snooze overrides.
+        StoredAlarm transitioned = loaded
+                .withEnabled(false)
+                .withOccurrence(9_000L, 2L)
+                .withClaimedOccurrence("30:2:9000")
+                .withMissedState(MissedState.MISSED_RECURRING)
+                .withSnoozeCount(1);
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(15), transitioned.snoozeIntervalMinutes,
+                "state transitions preserve snooze interval override");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(2), transitioned.snoozeMaxCount,
+                "state transitions preserve snooze max count override");
+
+        // Disabled per-alarm snooze (limit == 0) persists distinct from Follow default (null).
+        store.save(loaded.withSnoozeOverrides(5, 0));
+        StoredAlarm disabledSnooze = store.findById(30L);
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(5), disabledSnooze.snoozeIntervalMinutes,
+                "snooze interval override persists alongside disabled snooze");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(0), disabledSnooze.snoozeMaxCount,
+                "disabled snooze limit (0) persists without collapsing to null");
+        AlarmDeliveryTestSupport.assertFalse(
+                new SnoozePolicy(disabledSnooze.snoozeIntervalMinutes, disabledSnooze.snoozeMaxCount, 0)
+                        .available(),
+                "disabled per-alarm snooze policy rejects snoozing");
+
+        // Legacy non-preset values survive round-trip safely.
+        store.save(disabledSnooze.withSnoozeOverrides(7, 4));
+        StoredAlarm legacyValues = store.findById(30L);
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(7), legacyValues.snoozeIntervalMinutes,
+                "non-preset snooze interval survives round-trip");
+        AlarmDeliveryTestSupport.assertEquals(Integer.valueOf(4), legacyValues.snoozeMaxCount,
+                "non-preset snooze max count survives round-trip");
+
+        // Resetting back to Follow default clears both overrides to null.
+        store.save(legacyValues.withSnoozeOverrides(null, null));
+        StoredAlarm followDefault = store.findById(30L);
+        AlarmDeliveryTestSupport.assertEquals(null, followDefault.snoozeIntervalMinutes,
+                "resetting snooze interval to Follow default persists null");
+        AlarmDeliveryTestSupport.assertEquals(null, followDefault.snoozeMaxCount,
+                "resetting snooze limit to Follow default persists null");
     }
 
     private static void silentAndCustomRingtoneUrisSurviveRoundTrip() {

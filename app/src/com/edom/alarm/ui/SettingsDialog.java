@@ -18,7 +18,10 @@ import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
+import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Dialog for application settings:
@@ -64,6 +67,7 @@ public class SettingsDialog extends AlarmDialog {
     private static final String STATE_DELETE_EXPIRED = "delete_expired";
     private static final String STATE_SNOOZE_MINUTES_POS = "snooze_minutes_pos";
     private static final String STATE_SNOOZE_LIMIT_POS = "snooze_limit_pos";
+    private static final String STATE_RING_TIMEOUT_POS = "ring_timeout_pos";
     private static final String STATE_NAP_1_VAL = "nap_1_val";
     private static final String STATE_NAP_1_UNIT = "nap_1_unit";
     private static final String STATE_NAP_2_VAL = "nap_2_val";
@@ -89,6 +93,8 @@ public class SettingsDialog extends AlarmDialog {
     private RadioGroup mRgAdvanceTime;
     private Spinner mSpSnoozeMinutes;
     private Spinner mSpSnoozeLimit;
+    private Spinner mSpRingTimeout;
+    private final List<Integer> mRingTimeoutOptions = new ArrayList<>();
     private EditText mEtSlot1Val;
     private Spinner mSpSlot1Unit;
     private EditText mEtSlot2Val;
@@ -182,10 +188,13 @@ public class SettingsDialog extends AlarmDialog {
         int[] limits = {0, 1, 2, 3, 5, -1};
         mSpSnoozeMinutes = findViewById(R.id.sp_snooze_minutes);
         mSpSnoozeLimit = findViewById(R.id.sp_snooze_limit);
+        mSpRingTimeout = findViewById(R.id.sp_ring_timeout_minutes);
         populateSnooze(mSpSnoozeMinutes, intervals, true,
                 prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES));
         populateSnooze(mSpSnoozeLimit, limits, false,
                 prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT));
+        populateRingTimeout(RingTimeoutPolicy.clampMinutes(
+                prefs.getInt(RingTimeoutPolicy.KEY_MINUTES, RingTimeoutPolicy.DEFAULT_MINUTES)));
         mSwAdvance.setOnCheckedChangeListener((view, checked) ->
                 mRgAdvanceTime.setVisibility(checked ? View.VISIBLE : View.GONE));
         mRgAdvanceTime.setVisibility(advEnabled ? View.VISIBLE : View.GONE);
@@ -328,6 +337,7 @@ public class SettingsDialog extends AlarmDialog {
                     .putInt(KEY_ADVANCE_MINUTES, selectedAdvMinutes)
                     .putInt(SnoozePolicy.KEY_MINUTES, intervals[mSpSnoozeMinutes.getSelectedItemPosition()])
                     .putInt(SnoozePolicy.KEY_LIMIT, limits[mSpSnoozeLimit.getSelectedItemPosition()])
+                    .putInt(RingTimeoutPolicy.KEY_MINUTES, selectedRingTimeoutMinutes())
                     .putBoolean(KEY_POWER_DISMISS, mSwPowerDismiss.isChecked())
                     .putBoolean(KEY_DELETE_EXPIRED_ALARMS, mSwDeleteExpired.isChecked())
                     .putInt(KEY_NAP_SLOT_1_VAL, s1)
@@ -399,6 +409,9 @@ public class SettingsDialog extends AlarmDialog {
         if (mSpSnoozeLimit != null) {
             state.putInt(STATE_SNOOZE_LIMIT_POS, mSpSnoozeLimit.getSelectedItemPosition());
         }
+        if (mSpRingTimeout != null) {
+            state.putInt(STATE_RING_TIMEOUT_POS, mSpRingTimeout.getSelectedItemPosition());
+        }
         saveNapSlotState(state, mEtSlot1Val, mSpSlot1Unit, STATE_NAP_1_VAL, STATE_NAP_1_UNIT);
         saveNapSlotState(state, mEtSlot2Val, mSpSlot2Unit, STATE_NAP_2_VAL, STATE_NAP_2_UNIT);
         saveNapSlotState(state, mEtSlot3Val, mSpSlot3Unit, STATE_NAP_3_VAL, STATE_NAP_3_UNIT);
@@ -443,6 +456,7 @@ public class SettingsDialog extends AlarmDialog {
         }
         restoreSpinnerSelection(mSpSnoozeMinutes, state, STATE_SNOOZE_MINUTES_POS);
         restoreSpinnerSelection(mSpSnoozeLimit, state, STATE_SNOOZE_LIMIT_POS);
+        restoreSpinnerSelection(mSpRingTimeout, state, STATE_RING_TIMEOUT_POS);
         restoreNapSlotState(state, mEtSlot1Val, mSpSlot1Unit, STATE_NAP_1_VAL, STATE_NAP_1_UNIT);
         restoreNapSlotState(state, mEtSlot2Val, mSpSlot2Unit, STATE_NAP_2_VAL, STATE_NAP_2_UNIT);
         restoreNapSlotState(state, mEtSlot3Val, mSpSlot3Unit, STATE_NAP_3_VAL, STATE_NAP_3_UNIT);
@@ -569,5 +583,39 @@ public class SettingsDialog extends AlarmDialog {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
         spinner.setSelection(index);
+    }
+
+    private void populateRingTimeout(int selectedMinutes) {
+        mRingTimeoutOptions.clear();
+        List<String> labels = new ArrayList<>();
+        int index = 0;
+        boolean found = false;
+        for (int value : RingTimeoutPolicy.PRESET_MINUTES) {
+            if (value == selectedMinutes || (!found && value == RingTimeoutPolicy.DEFAULT_MINUTES)) {
+                index = mRingTimeoutOptions.size();
+                found = value == selectedMinutes;
+            }
+            mRingTimeoutOptions.add(value);
+            labels.add(mActivity.getString(R.string.snooze_mins, value));
+        }
+        if (!found) {
+            index = mRingTimeoutOptions.size();
+            mRingTimeoutOptions.add(selectedMinutes);
+            labels.add(mActivity.getString(R.string.snooze_mins, selectedMinutes));
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                mActivity, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        mSpRingTimeout.setAdapter(adapter);
+        mSpRingTimeout.setSelection(index);
+    }
+
+    private int selectedRingTimeoutMinutes() {
+        if (mSpRingTimeout == null || mRingTimeoutOptions.isEmpty()) {
+            return RingTimeoutPolicy.DEFAULT_MINUTES;
+        }
+        int pos = mSpRingTimeout.getSelectedItemPosition();
+        return pos >= 0 && pos < mRingTimeoutOptions.size()
+                ? mRingTimeoutOptions.get(pos) : RingTimeoutPolicy.DEFAULT_MINUTES;
     }
 }

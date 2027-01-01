@@ -203,6 +203,9 @@
     <string name="ring_in_days_minutes">%1$d d %2$d min</string>
     <string name="snooze_duration">Snooze length</string>
     <string name="snooze_max">Snooze limit</string>
+    <string name="snooze_follow_default">Follow default</string>
+    <string name="ring_timeout_duration">Auto-stop ringing after</string>
+    <string name="ring_timeout_summary">Stop ringing automatically if not dismissed</string>
     <string name="snooze_off">Off</string>
     <string name="snooze_unlimited">Unlimited</string>
     <string name="snooze_mins">%1$d min</string>

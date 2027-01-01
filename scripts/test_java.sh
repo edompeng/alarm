@@ -71,6 +71,7 @@ PLATFORM_JAR="$(find_platform_jar)"
 POLICY_SOURCES=(
   "core/src/com/edom/alarm/core/scheduler/AlarmAudioGate.java"
   "core/src/com/edom/alarm/core/scheduler/NapDuration.java"
+  "core/src/com/edom/alarm/core/scheduler/RingTimeoutPolicy.java"
   "core/src/com/edom/alarm/core/scheduler/SnoozePolicy.java"
   "app/src/com/edom/alarm/ui/HolidayRules.java"
   "app/src/com/edom/alarm/ui/HolidaySyncCoordinator.java"

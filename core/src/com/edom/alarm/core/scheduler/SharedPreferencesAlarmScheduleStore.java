@@ -495,6 +495,10 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         if (ringtoneUri != null && ringtoneUri.isEmpty()) {
             ringtoneUri = null;
         }
+        Integer snoozeIntervalMinutes =
+                getNullableInt(json, SnoozePolicy.KEY_MINUTES, "snoozeIntervalMinutes");
+        Integer snoozeMaxCount =
+                getNullableInt(json, SnoozePolicy.KEY_LIMIT, "snoozeMaxCount");
         return new StoredAlarm(
                 json.optLong("id", 0L),
                 hour,
@@ -513,8 +517,9 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 json.optString("occurrence_id", ""),
                 json.optString("last_claimed_occurrence_id", ""),
                 parseMissedState(json.optString("missed_state", MissedState.NONE.name())),
-                json.toString()).withSnoozeCount(
-                        json.optInt("snooze_count", json.optInt("snoozeCount", 0)));
+                json.toString())
+                .withSnoozeCount(json.optInt("snooze_count", json.optInt("snoozeCount", 0)))
+                .withSnoozeOverrides(snoozeIntervalMinutes, snoozeMaxCount);
     }
 
     private static void validateAlarmFields(int hour, int minute, int repeatMode) {
@@ -534,15 +539,32 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         return json.has(key) && !json.isNull(key) ? json.getInt(key) : defaultValue;
     }
 
+    private static Integer getNullableInt(JSONObject json, String primaryKey, String legacyKey)
+            throws JSONException {
+        if (json.has(primaryKey) && !json.isNull(primaryKey)) {
+            return json.getInt(primaryKey);
+        }
+        if (json.has(legacyKey) && !json.isNull(legacyKey)) {
+            return json.getInt(legacyKey);
+        }
+        return null;
+    }
+
     public static SnoozePolicy snoozePolicy(Context context, StoredAlarm alarm) {
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        try {
-            JSONObject source = alarm == null || alarm.sourceJson.isEmpty()
-                    ? new JSONObject() : new JSONObject(alarm.sourceJson);
-            return snoozePolicy(prefs, source, alarm == null ? 0 : alarm.snoozeCount);
-        } catch (JSONException invalid) {
-            return snoozePolicy(prefs, new JSONObject(), 0);
+        if (alarm == null) {
+            return new SnoozePolicy(
+                    prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES),
+                    prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT),
+                    0);
         }
+        int minutes = alarm.snoozeIntervalMinutes != null
+                ? alarm.snoozeIntervalMinutes
+                : prefs.getInt(SnoozePolicy.KEY_MINUTES, SnoozePolicy.DEFAULT_MINUTES);
+        int max = alarm.snoozeMaxCount != null
+                ? alarm.snoozeMaxCount
+                : prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT);
+        return new SnoozePolicy(minutes, max, alarm.snoozeCount);
     }
 
     private static SnoozePolicy snoozePolicy(SharedPreferences prefs, JSONObject source, int count) {
@@ -661,6 +683,18 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             json.put("missed_state", alarm.missedState.name());
             json.put("snooze_count", alarm.snoozeCount);
             json.remove("snoozeCount");
+            json.remove("snoozeIntervalMinutes");
+            json.remove("snoozeMaxCount");
+            if (alarm.snoozeIntervalMinutes != null) {
+                json.put(SnoozePolicy.KEY_MINUTES, alarm.snoozeIntervalMinutes.intValue());
+            } else {
+                json.remove(SnoozePolicy.KEY_MINUTES);
+            }
+            if (alarm.snoozeMaxCount != null) {
+                json.put(SnoozePolicy.KEY_LIMIT, alarm.snoozeMaxCount.intValue());
+            } else {
+                json.remove(SnoozePolicy.KEY_LIMIT);
+            }
             return json;
         } catch (JSONException exception) {
             throw new IllegalArgumentException("Invalid alarm source JSON", exception);
