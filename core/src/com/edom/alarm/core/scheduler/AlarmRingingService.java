@@ -629,7 +629,12 @@ public final class AlarmRingingService extends Service {
             return false;
         }
         Registration registration = AlarmDeliveryPolicy.registerSnooze(
-                store, application.registrationGateway(), claimed, snoozed, System.currentTimeMillis());
+                store,
+                application.registrationGateway(),
+                application.reconciler(),
+                claimed,
+                snoozed,
+                System.currentTimeMillis());
         if (!registration.isRegistered()) {
             Log.e(TAG, "Failed to register snooze for alarm " + alarmId
                     + ": " + registration.failureMessage);
@@ -654,16 +659,22 @@ public final class AlarmRingingService extends Service {
                 return;
             }
             if (alarm.quickNap || (deleteExpired && alarm.repeatMode == 0)) {
-                application.alarmStore().delete(alarmId);
+                application.alarmStore().applyAlarmIfUnchanged(alarm, null, true);
             } else if (alarm.repeatMode == 0) {
-                application.alarmStore().save(alarm.withEnabled(false));
+                application.alarmStore().applyAlarmIfUnchanged(alarm, alarm.withEnabled(false), false);
             }
         }
         AlarmTriggerReceiver.cancelClaimTimeout(this, alarmId, occurrenceId);
-        StoredAlarm remaining = application.alarmStore().findById(alarmId);
-        if (remaining == null || !remaining.enabled) {
-            application.registrationGateway().cancel(alarmId);
-            application.registrationGateway().cancelAdvanceNotification(alarmId);
+        StoredAlarm remaining;
+        synchronized (AlarmScheduleReconciler.gatewayLockFor(alarmId)) {
+            remaining = application.alarmStore().findById(alarmId);
+            if (remaining == null || !remaining.enabled) {
+                application.registrationGateway().cancel(alarmId);
+                application.registrationGateway().cancelAdvanceNotification(alarmId);
+                if (application.reconciler() != null) {
+                    application.reconciler().clearVerifiedRegistration(alarmId);
+                }
+            }
         }
         if (remaining == null) {
             application.ringtoneUriPermissionManager()

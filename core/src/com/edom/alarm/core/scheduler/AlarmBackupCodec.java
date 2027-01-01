@@ -637,6 +637,16 @@ public final class AlarmBackupCodec {
         return true;
     }
 
+    public static boolean hasSameAlarmState(StoredAlarm expected, StoredAlarm actual) {
+        if (expected == actual) {
+            return true;
+        }
+        if (expected == null || actual == null) {
+            return false;
+        }
+        return sameAlarmState(expected, actual);
+    }
+
     private static boolean sameAlarmState(StoredAlarm a, StoredAlarm b) {
         return a.id == b.id
                 && a.hour == b.hour

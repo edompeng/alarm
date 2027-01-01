@@ -24,8 +24,6 @@ import com.edom.alarm.ui.LocalizationManager;
 import com.edom.alarm.ui.RingCountdownFormatter;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.LinkedHashSet;
-import java.util.Set;
 
 /** Canonical AlarmManager entry point; claims an occurrence before service handoff. */
 public final class AlarmTriggerReceiver extends BroadcastReceiver {
@@ -85,21 +83,40 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
             AlarmApplication application, Intent intent, long alarmId) {
         String occurrenceId = intent.getStringExtra(EXTRA_OCCURRENCE_ID);
         long triggerAtMs = intent.getLongExtra(EXTRA_TRIGGER_AT_MS, 0L);
+        if (occurrenceId == null || occurrenceId.isEmpty()) {
+            Log.i(TAG, "Rejected alarm " + alarmId + " claim=" + ClaimResult.INVALID);
+            return;
+        }
         String scheduledDate = Instant.ofEpochMilli(triggerAtMs)
                 .atZone(ZoneId.systemDefault()).toLocalDate().toString();
-        ClaimResult claim = application.alarmStore().claimOccurrence(
-                alarmId, occurrenceId, triggerAtMs, scheduledDate);
-        if (claim != ClaimResult.CLAIMED) {
-            Log.i(TAG, "Rejected alarm " + alarmId + " claim=" + claim);
-            return;
-        }
+        StoredAlarm claimed;
+        AlarmScheduleReconciler.beginClaimHandoff(alarmId, occurrenceId);
+        try {
+            ClaimResult claim = application.alarmStore().claimOccurrence(
+                    alarmId, occurrenceId, triggerAtMs, scheduledDate);
+            if (claim != ClaimResult.CLAIMED) {
+                Log.i(TAG, "Rejected alarm " + alarmId + " claim=" + claim);
+                return;
+            }
 
-        StoredAlarm claimed = application.alarmStore().findById(alarmId);
-        if (claimed == null) {
+            synchronized (AlarmScheduleReconciler.gatewayLockFor(alarmId)) {
+                claimed = application.alarmStore().findById(alarmId);
+                if (!AlarmDeliveryPolicy.matchesClaimedTrigger(
+                        claimed, occurrenceId, triggerAtMs)) {
+                    Log.i(TAG, "Claimed alarm " + alarmId + " superseded before handoff");
+                    return;
+                }
+                application.registrationGateway().cancelAdvanceNotification(alarmId);
+            }
+            transitionClaimedOccurrence(application, claimed, occurrenceId, triggerAtMs);
+        } finally {
+            AlarmScheduleReconciler.endClaimHandoff(alarmId, occurrenceId);
+        }
+        if (!AlarmDeliveryPolicy.ownsClaim(
+                application.alarmStore().findById(alarmId), occurrenceId)) {
+            Log.i(TAG, "Claimed alarm " + alarmId + " lost claim before service handoff");
             return;
         }
-        application.registrationGateway().cancelAdvanceNotification(alarmId);
-        transitionClaimedOccurrence(application, claimed);
         scheduleClaimTimeout(application, alarmId, occurrenceId);
         try {
             application.serviceHandoff().start(claimed);
@@ -169,11 +186,18 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
     }
 
     private void transitionClaimedOccurrence(
-            AlarmApplication application, StoredAlarm claimed) {
+            AlarmApplication application,
+            StoredAlarm claimed,
+            String occurrenceId,
+            long triggerAtMs) {
+        if (!AlarmDeliveryPolicy.matchesClaimedTrigger(claimed, occurrenceId, triggerAtMs)) {
+            return;
+        }
         if (claimed.quickNap || claimed.repeatMode == 0) {
             // Keep the disabled record until completion so snooze can re-enable it. Quick Naps
             // are deleted only when the active ringing occurrence is dismissed or times out.
-            application.alarmStore().save(claimed.withEnabled(false));
+            AlarmDeliveryPolicy.disableClaimedOneTimeOccurrence(
+                    application.alarmStore(), application.reconciler(), claimed);
             return;
         }
         scheduleFollowingOccurrence(application, claimed, System.currentTimeMillis());
@@ -201,25 +225,38 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         if (!isCurrentOccurrence(alarm, occurrenceId, triggerAtMs)) {
             return;
         }
-        application.registrationGateway().cancelAdvanceNotification(alarmId);
         if (alarm.repeatMode == 0) {
-            application.registrationGateway().cancel(alarmId);
-            if (alarm.quickNap || ExpiredAlarmPolicy.shouldDeleteExpired(application)) {
-                application.alarmStore().delete(alarmId);
+            boolean deleted = AlarmDeliveryPolicy.skipTodayOneTime(
+                    application.alarmStore(),
+                    application.registrationGateway(),
+                    application.reconciler(),
+                    alarmId,
+                    occurrenceId,
+                    triggerAtMs,
+                    ExpiredAlarmPolicy.shouldDeleteExpired(application));
+            if (deleted) {
                 application.ringtoneUriPermissionManager()
                         .pruneUnreferencedPermissions(application.alarmStore().loadAll());
-            } else {
-                application.alarmStore().save(alarm.withEnabled(false));
             }
             return;
         }
 
-        Set<String> skipped = new LinkedHashSet<>(alarm.skippedDates);
-        skipped.add(Instant.ofEpochMilli(triggerAtMs)
-                .atZone(ZoneId.systemDefault()).toLocalDate().toString());
-        StoredAlarm updated = copyWithSkippedDates(alarm, skipped);
-        application.alarmStore().save(updated);
-        scheduleFollowingOccurrence(application, updated, System.currentTimeMillis());
+        Registration registration = AlarmDeliveryPolicy.skipTodayRecurring(
+                application.alarmStore(),
+                application.nextOccurrenceCalculator(),
+                application.registrationGateway(),
+                application.reconciler(),
+                alarmId,
+                occurrenceId,
+                triggerAtMs,
+                System.currentTimeMillis(),
+                ZoneId.systemDefault());
+        if (registration == null) {
+            Log.e(TAG, "No future occurrence for recurring alarm " + alarmId);
+        } else if (!registration.isRegistered()) {
+            Log.e(TAG, "Failed to register next occurrence for alarm " + alarmId
+                    + ": " + registration.failureMessage);
+        }
     }
 
     private boolean isCurrentOccurrence(
@@ -231,27 +268,20 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
 
     private void scheduleFollowingOccurrence(
             AlarmApplication application, StoredAlarm alarm, long nowMs) {
-        long nextTriggerAtMs = application.nextOccurrenceCalculator().calculateNextTriggerAtMs(
-                alarm, Instant.ofEpochMilli(nowMs), ZoneId.systemDefault());
-        if (nextTriggerAtMs <= nowMs) {
+        Registration registration = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
+                application.alarmStore(),
+                application.nextOccurrenceCalculator(),
+                application.registrationGateway(),
+                application.reconciler(),
+                alarm,
+                nowMs,
+                ZoneId.systemDefault());
+        if (registration == null) {
             Log.e(TAG, "No future occurrence for recurring alarm " + alarm.id);
-            application.registrationGateway().cancel(alarm.id);
-            return;
-        }
-        StoredAlarm next = AlarmDeliveryPolicy.createNextOccurrence(alarm, nextTriggerAtMs)
-                .withClaimedOccurrence(alarm.lastClaimedOccurrenceId);
-        application.alarmStore().save(next);
-        Registration registration = application.registrationGateway().schedule(next);
-        if (registration.isRegistered()) {
-            application.registrationGateway().scheduleAdvanceNotification(next, nextTriggerAtMs);
-        } else {
+        } else if (!registration.isRegistered()) {
             Log.e(TAG, "Failed to register next occurrence for alarm " + alarm.id
                     + ": " + registration.failureMessage);
         }
-    }
-
-    private StoredAlarm copyWithSkippedDates(StoredAlarm alarm, Set<String> skippedDates) {
-        return alarm.withSkippedDates(skippedDates);
     }
 
     /** Fallback surface for a claimed occurrence that cannot start its ringing service. */
