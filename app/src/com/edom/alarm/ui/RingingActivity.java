@@ -189,8 +189,9 @@ public final class RingingActivity extends Activity {
         long trigger = getIntent().getLongExtra(AlarmTriggerReceiver.EXTRA_TRIGGER_AT_MS,
                 System.currentTimeMillis());
         ((TextView) findViewById(R.id.tv_ring_time)).setText(RingCountdownFormatter.time(this, trigger));
-        ((TextView) findViewById(R.id.tv_ring_label)).setText(alarm.label.isEmpty()
-                ? getString(R.string.default_alarm_label) : alarm.label);
+        ((TextView) findViewById(R.id.tv_ring_label)).setText(
+                AlarmUiFormatter.resolveDisplayLabel(
+                        alarm.label, getString(R.string.default_alarm_label)));
 
         SnoozePolicy policy = SharedPreferencesAlarmScheduleStore.snoozePolicy(this, alarm);
         canSnooze = policy.available();
