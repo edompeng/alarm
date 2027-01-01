@@ -25,18 +25,7 @@ public interface NextOccurrenceCalculator {
         Objects.requireNonNull(date);
         Objects.requireNonNull(now);
         Objects.requireNonNull(zoneId);
-        StoredAlarm query = new StoredAlarm(
-                alarm.id, alarm.hour, alarm.minute, true, alarm.repeatMode, alarm.daysBitmask,
-                alarm.label, alarm.quickNap, alarm.ringtoneUri, alarm.ringtoneTitle,
-                alarm.vibrateEnabled, Collections.emptySet(), alarm.nextTriggerAtMs,
-                alarm.occurrenceGeneration, alarm.occurrenceId, alarm.lastClaimedOccurrenceId,
-                alarm.missedState, alarm.sourceJson)
-                .withSnoozeCount(alarm.snoozeCount)
-                .withAudioHaptics(
-                        alarm.crescendoSeconds,
-                        alarm.targetVolumePercent,
-                        alarm.vibrationPattern,
-                        alarm.vibrationIntensity);
+        StoredAlarm query = alarm.withEnabled(true).withSkippedDates(Collections.emptySet());
         Instant probe = now;
         if (!alarm.quickNap && alarm.repeatMode != 0) {
             Instant dayStart = date.atStartOfDay(zoneId).toInstant();

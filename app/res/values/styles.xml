@@ -82,6 +82,10 @@
         <item name="android:accessibilityHeading">true</item>
     </style>
 
+    <style name="SectionHeading.Card">
+        <item name="android:textSize">16sp</item>
+    </style>
+
     <style name="FormLabel">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>

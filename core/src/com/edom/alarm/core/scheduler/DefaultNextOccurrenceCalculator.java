@@ -9,6 +9,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Objects;
@@ -34,7 +35,8 @@ public final class DefaultNextOccurrenceCalculator implements NextOccurrenceCalc
         if (alarm.quickNap) {
             return alarm.nextTriggerAtMs > now.toEpochMilli() ? alarm.nextTriggerAtMs : 0L;
         }
-        if (alarm.repeatMode == 1 && (alarm.daysBitmask & 0x7f) == 0) {
+        if (alarm.repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_WEEKDAYS
+                && (alarm.daysBitmask & 0x7f) == 0) {
             return 0L;
         }
 
@@ -42,12 +44,38 @@ public final class DefaultNextOccurrenceCalculator implements NextOccurrenceCalc
         LocalDate startDate = zonedNow.toLocalDate();
         LocalTime alarmTime = LocalTime.of(alarm.hour, alarm.minute);
         Set<LocalDate> skippedDates = parseSkippedDates(alarm.skippedDates);
-        // A "Ring Once" alarm has a single occurrence: today when the time is still
-        // ahead, otherwise tomorrow. Skipping that occurrence must not roll the
-        // one-shot alarm over to another day.
-        int lastOffset = alarm.repeatMode == 0 ? 1 : MAX_SEARCH_DAYS;
+
+        if (alarm.repeatMode == AlarmDeliveryModels.REPEAT_ONCE && !alarm.targetDate.isEmpty()) {
+            LocalDate target = parseIsoDate(alarm.targetDate);
+            if (target == null || skippedDates.contains(target)) {
+                return 0L;
+            }
+            ZonedDateTime candidate = ZonedDateTime.of(
+                    LocalDateTime.of(target, alarmTime), zoneId);
+            return candidate.toInstant().isAfter(now) ? candidate.toInstant().toEpochMilli() : 0L;
+        }
+
+        LocalDate searchStart = startDate;
+        if (alarm.repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL) {
+            if (alarm.intervalDays < AlarmDeliveryModels.MIN_INTERVAL_DAYS
+                    || alarm.intervalDays > AlarmDeliveryModels.MAX_INTERVAL_DAYS) {
+                return 0L;
+            }
+            LocalDate anchor = parseIsoDate(alarm.anchorDate);
+            if (anchor == null) {
+                return 0L;
+            }
+            if (anchor.isAfter(searchStart)) {
+                searchStart = anchor;
+            }
+        }
+
+        // A "Ring Once" alarm without a targetDate has a single occurrence: today when
+        // the time is still ahead, otherwise tomorrow. Skipping that occurrence must
+        // not roll the one-shot alarm over to another day.
+        int lastOffset = alarm.repeatMode == AlarmDeliveryModels.REPEAT_ONCE ? 1 : MAX_SEARCH_DAYS;
         for (int offset = 0; offset <= lastOffset; offset++) {
-            LocalDate candidateDate = startDate.plusDays(offset);
+            LocalDate candidateDate = searchStart.plusDays(offset);
             if (!matchesRecurrence(alarm, candidateDate)) {
                 continue;
             }
@@ -55,7 +83,7 @@ public final class DefaultNextOccurrenceCalculator implements NextOccurrenceCalc
                     LocalDateTime.of(candidateDate, alarmTime), zoneId);
             if (candidate.toInstant().isAfter(now)) {
                 if (skippedDates.contains(candidateDate)) {
-                    if (alarm.repeatMode == 0) {
+                    if (alarm.repeatMode == AlarmDeliveryModels.REPEAT_ONCE) {
                         return 0L;
                     }
                     continue;
@@ -81,7 +109,16 @@ public final class DefaultNextOccurrenceCalculator implements NextOccurrenceCalc
                             .equals(date);
         }
         LocalTime alarmTime = LocalTime.of(alarm.hour, alarm.minute);
-        if (alarm.repeatMode == 0) {
+        if (alarm.repeatMode == AlarmDeliveryModels.REPEAT_ONCE) {
+            if (!alarm.targetDate.isEmpty()) {
+                LocalDate target = parseIsoDate(alarm.targetDate);
+                if (target == null || !date.equals(target)) {
+                    return false;
+                }
+                ZonedDateTime candidate = ZonedDateTime.of(
+                        LocalDateTime.of(target, alarmTime), zoneId);
+                return candidate.toInstant().isAfter(now);
+            }
             LocalDate startDate = now.atZone(zoneId).toLocalDate();
             ZonedDateTime todayCandidate = ZonedDateTime.of(
                     LocalDateTime.of(startDate, alarmTime), zoneId);
@@ -169,11 +206,30 @@ public final class DefaultNextOccurrenceCalculator implements NextOccurrenceCalc
     }
 
     private boolean matchesRecurrence(StoredAlarm alarm, LocalDate date) {
-        if (alarm.repeatMode == 0) {
-            return true;
+        if (alarm.repeatMode == AlarmDeliveryModels.REPEAT_ONCE) {
+            if (alarm.targetDate.isEmpty()) {
+                return true;
+            }
+            LocalDate target = parseIsoDate(alarm.targetDate);
+            return target != null && target.equals(date);
         }
-        if (alarm.repeatMode == 2) {
+        if (alarm.repeatMode == AlarmDeliveryModels.REPEAT_STATUTORY_WORKDAYS) {
             return holidayCalendar.isStatutoryWorkday(date);
+        }
+        if (alarm.repeatMode == AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS) {
+            return !holidayCalendar.isStatutoryWorkday(date);
+        }
+        if (alarm.repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL) {
+            if (alarm.intervalDays < AlarmDeliveryModels.MIN_INTERVAL_DAYS
+                    || alarm.intervalDays > AlarmDeliveryModels.MAX_INTERVAL_DAYS) {
+                return false;
+            }
+            LocalDate anchor = parseIsoDate(alarm.anchorDate);
+            if (anchor == null) {
+                return false;
+            }
+            long daysBetween = ChronoUnit.DAYS.between(anchor, date);
+            return daysBetween >= 0 && daysBetween % alarm.intervalDays == 0;
         }
         int sundayBasedIndex = date.getDayOfWeek().getValue() % 7;
         return (alarm.daysBitmask & (1 << sundayBasedIndex)) != 0;
