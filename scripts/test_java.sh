@@ -72,6 +72,7 @@ POLICY_SOURCES=(
   "core/src/com/edom/alarm/core/audio/AlarmAudioCrescendo.java"
   "core/src/com/edom/alarm/core/audio/HapticWaveformFactory.java"
   "core/src/com/edom/alarm/core/scheduler/AlarmAudioGate.java"
+  "core/src/com/edom/alarm/core/scheduler/CrescendoPolicy.java"
   "core/src/com/edom/alarm/core/scheduler/NapDuration.java"
   "core/src/com/edom/alarm/core/scheduler/SnoozePolicy.java"
   "app/src/com/edom/alarm/ui/AlarmDisplayFormatter.java"

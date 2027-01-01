@@ -620,10 +620,10 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         if (ringtoneUri != null && ringtoneUri.isEmpty()) {
             ringtoneUri = null;
         }
-        int crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
+        int crescendoSeconds = CrescendoPolicy.normalizeAlarmOverride(
                 json.optInt("crescendoSeconds",
                         json.optInt("crescendo_seconds",
-                                AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS)));
+                                CrescendoPolicy.USE_GLOBAL_DEFAULT)));
         int targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
                 json.optInt("targetVolumePercent",
                         json.optInt("target_volume_percent",
@@ -698,6 +698,15 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         } catch (JSONException invalid) {
             return snoozePolicy(prefs, new JSONObject(), 0);
         }
+    }
+
+    public static CrescendoPolicy crescendoPolicy(Context context, StoredAlarm alarm) {
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
+        int globalSeconds = prefs.getInt(
+                CrescendoPolicy.KEY_CRESCENDO_SECONDS, CrescendoPolicy.DEFAULT_SECONDS);
+        int overrideSeconds = alarm == null
+                ? CrescendoPolicy.USE_GLOBAL_DEFAULT : alarm.crescendoSeconds;
+        return new CrescendoPolicy(overrideSeconds, globalSeconds);
     }
 
     private static SnoozePolicy snoozePolicy(SharedPreferences prefs, JSONObject source, int count) {

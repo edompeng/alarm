@@ -87,6 +87,7 @@ public final class AlarmBackupCodec {
         public final boolean deleteExpiredAlarmsEnabled;
         public final String holidaySyncUrl;
         public final List<NapPreset> quickNapPresets;
+        public final int crescendoSeconds;
 
         public BackupSettings(
                 String language,
@@ -98,6 +99,23 @@ public final class AlarmBackupCodec {
                 boolean deleteExpiredAlarmsEnabled,
                 String holidaySyncUrl,
                 List<NapPreset> quickNapPresets) {
+            this(language, advanceNotificationEnabled, advanceNotificationMinutes,
+                    snoozeIntervalMinutes, snoozeMaxCount, powerButtonDismissEnabled,
+                    deleteExpiredAlarmsEnabled, holidaySyncUrl, quickNapPresets,
+                    CrescendoPolicy.DEFAULT_SECONDS);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                boolean powerButtonDismissEnabled,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                int crescendoSeconds) {
             this.language = validateLanguage(language);
             this.advanceNotificationEnabled = advanceNotificationEnabled;
             this.advanceNotificationMinutes = validateAdvanceMinutes(advanceNotificationMinutes);
@@ -114,6 +132,7 @@ public final class AlarmBackupCodec {
                 copy.add(Objects.requireNonNull(preset, "preset"));
             }
             this.quickNapPresets = Collections.unmodifiableList(copy);
+            this.crescendoSeconds = CrescendoPolicy.normalizeGlobalDefault(crescendoSeconds);
         }
     }
 
@@ -357,6 +376,7 @@ public final class AlarmBackupCodec {
         appendField(out, 4, "snoozeMaxCount", s.snoozeMaxCount, true);
         appendBoolField(out, 4, "powerButtonDismissEnabled", s.powerButtonDismissEnabled, true);
         appendBoolField(out, 4, "deleteExpiredAlarmsEnabled", s.deleteExpiredAlarmsEnabled, true);
+        appendField(out, 4, "crescendoSeconds", s.crescendoSeconds, true);
         appendStringField(out, 4, "holidaySyncUrl", s.holidaySyncUrl, true);
         out.append("    \"quickNapPresets\": [\n");
         for (int i = 0; i < s.quickNapPresets.size(); i++) {
@@ -531,6 +551,10 @@ public final class AlarmBackupCodec {
                 presets = defaultNapPresets();
             }
 
+            int crescendoSeconds = map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null
+                    ? requireInt(map.get("crescendoSeconds"), "settings.crescendoSeconds")
+                    : CrescendoPolicy.DEFAULT_SECONDS;
+
             return new BackupSettings(
                     language,
                     advEnabled,
@@ -540,7 +564,8 @@ public final class AlarmBackupCodec {
                     powerDismiss,
                     deleteExpired,
                     holidayUrl,
-                    presets);
+                    presets,
+                    crescendoSeconds);
         } catch (IllegalArgumentException invalid) {
             throw new BackupFormatException(
                     BackupFormatException.Reason.INVALID_SCHEMA, invalid.getMessage());
@@ -579,10 +604,10 @@ public final class AlarmBackupCodec {
                     : "Default Alarm Sound";
             boolean vibrateEnabled = map.containsKey("vibrateEnabled")
                     ? requireBoolean(map.get("vibrateEnabled"), prefix + ".vibrateEnabled") : true;
-            int crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
+            int crescendoSeconds = CrescendoPolicy.normalizeAlarmOverride(
                     map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null
                             ? requireInt(map.get("crescendoSeconds"), prefix + ".crescendoSeconds")
-                            : AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS);
+                            : CrescendoPolicy.USE_GLOBAL_DEFAULT);
             int targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
                     map.containsKey("targetVolumePercent") && map.get("targetVolumePercent") != null
                             ? requireInt(map.get("targetVolumePercent"), prefix + ".targetVolumePercent")
