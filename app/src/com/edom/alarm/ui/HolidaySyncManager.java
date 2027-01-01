@@ -167,7 +167,7 @@ public class HolidaySyncManager {
                 });
             } catch (Exception e) {
                 COORDINATOR.recordSyncFailure(storage, syncContext.capturedGeneration);
-                android.util.Log.w("SmartAlarm:Calendar", "Manual holiday sync failed", e);
+                android.util.Log.w("SmartAlarm:Calendar", SyncError.formatLogSummary(e));
 
                 if (callback != null) {
                     final String msg = formatSyncError(context, e);

@@ -20,6 +20,7 @@ public final class UiFormattingTest {
 
     private static void run() {
         testSyncErrorClassification();
+        testSyncErrorLogSummaryRedactsUntrustedDetails();
         testDefaultAlarmLabelResolution();
         testClockTimeFormatting();
         testCustomDayFormatting();
@@ -63,6 +64,65 @@ public final class UiFormattingTest {
         assertEquals(SyncError.STORAGE,
                 SyncError.classify(new IllegalStateException("Cannot save holiday calendar")),
                 "IllegalStateException maps to STORAGE");
+    }
+
+    private static void testSyncErrorLogSummaryRedactsUntrustedDetails() {
+        String rawDate = "2026-02-30";
+        SyncError.SyncException dateError = new SyncError.SyncException(
+                SyncError.PAYLOAD,
+                "Invalid calendar date: " + rawDate,
+                new DateTimeParseException("Text '" + rawDate + "' could not be parsed", rawDate, 0));
+        String dateLog = SyncError.formatLogSummary(dateError);
+        assertEquals("Manual holiday sync failed: category=PAYLOAD", dateLog,
+                "payload date error logs only controlled category");
+        assertFalse(dateLog.contains(rawDate), "log summary must not contain raw subscription date");
+
+        String rawJson = "{\"secret_token\":\"tok_123\",\"holidays\":[\"bad-9999\"]}";
+        SyncError.SyncException jsonError = new SyncError.SyncException(
+                SyncError.PAYLOAD,
+                "Invalid holiday JSON",
+                new RuntimeException("Unterminated object at " + rawJson));
+        String jsonLog = SyncError.formatLogSummary(jsonError);
+        assertEquals("Manual holiday sync failed: category=PAYLOAD", jsonLog,
+                "payload JSON error logs only controlled category");
+        assertFalse(jsonLog.contains("secret_token") || jsonLog.contains("tok_123") || jsonLog.contains("bad-9999"),
+                "log summary must not contain raw subscription JSON");
+
+        SyncError.SyncException http503 = new SyncError.SyncException(
+                SyncError.HTTP, 503, "HTTP 503 {\"upstream\":\"internal-host\"}");
+        String httpLog = SyncError.formatLogSummary(http503);
+        assertEquals("Manual holiday sync failed: category=HTTP status=503", httpLog,
+                "HTTP error logs controlled category and status code");
+        assertFalse(httpLog.contains("internal-host"),
+                "HTTP log summary must not contain raw response or host text");
+
+        SyncError.SyncException httpNoStatus = new SyncError.SyncException(SyncError.HTTP, 0, "HTTP error");
+        assertEquals("Manual holiday sync failed: category=HTTP", SyncError.formatLogSummary(httpNoStatus),
+                "HTTP error without positive status omits status field");
+
+        MalformedURLException urlError = new MalformedURLException("https://private.example/cal.json?token=abc");
+        String urlLog = SyncError.formatLogSummary(urlError);
+        assertEquals("Manual holiday sync failed: category=URL", urlLog,
+                "URL error logs only controlled category");
+        assertFalse(urlLog.contains("private.example") || urlLog.contains("token=abc"),
+                "URL log summary must not contain subscription URL or query token");
+
+        UnknownHostException networkError = new UnknownHostException("internal.corp.example");
+        String networkLog = SyncError.formatLogSummary(networkError);
+        assertEquals("Manual holiday sync failed: category=NETWORK", networkLog,
+                "network error logs only controlled category");
+        assertFalse(networkLog.contains("internal.corp.example"),
+                "network log summary must not contain hostnames");
+
+        assertEquals("Manual holiday sync failed: category=REDIRECT",
+                SyncError.formatLogSummary(new SyncError.SyncException(SyncError.REDIRECT, "http://evil.example")),
+                "redirect error logs only controlled category");
+        assertEquals("Manual holiday sync failed: category=STORAGE",
+                SyncError.formatLogSummary(new IllegalStateException("prefs write failed")),
+                "storage error logs only controlled category");
+        assertEquals("Manual holiday sync failed: category=NETWORK",
+                SyncError.formatLogSummary(null),
+                "null error safely logs NETWORK category");
     }
 
     private static void testDefaultAlarmLabelResolution() {

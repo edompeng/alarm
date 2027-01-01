@@ -83,4 +83,18 @@ public enum SyncError {
         }
         return 0;
     }
+
+    /**
+     * Formats a sanitized log message containing only the controlled {@link SyncError}
+     * category and optional HTTP status code, omitting raw exception messages and causes
+     * that may include untrusted subscription payloads, dates, or URLs.
+     */
+    public static String formatLogSummary(Throwable error) {
+        SyncError kind = classify(error);
+        int status = httpStatus(error);
+        if (kind == HTTP && status > 0) {
+            return "Manual holiday sync failed: category=" + kind.name() + " status=" + status;
+        }
+        return "Manual holiday sync failed: category=" + kind.name();
+    }
 }
