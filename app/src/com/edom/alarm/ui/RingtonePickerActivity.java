@@ -9,6 +9,8 @@ import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -79,9 +81,9 @@ public final class RingtonePickerActivity extends Activity {
     private Button preview;
     private Button confirm;
     private TextView status;
-    private MediaPlayer player;
     private Thread loader;
     private AlarmAudioGate audioGate;
+    private RingtonePreviewAudioController previewController;
     private int hint = R.string.ringtone_loading;
     private final Runnable playbackChanged = () -> {
         stopPreview();
@@ -96,12 +98,41 @@ public final class RingtonePickerActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        setVolumeControlStream(AudioManager.STREAM_ALARM);
         setContentView(R.layout.activity_ringtone_picker);
         audioGate = AlarmApplication.from(this).audioGate();
         list = findViewById(R.id.ringtone_list);
         preview = findViewById(R.id.btn_preview_ringtone);
         confirm = findViewById(R.id.btn_confirm_ringtone);
         status = findViewById(R.id.ringtone_status);
+        previewController = new RingtonePreviewAudioController(
+                audioGate,
+                this::requestPreviewAudioFocus,
+                new RingtonePreviewAudioController.UiCallbacks() {
+                    @Override
+                    public void onPreviewStarted() {
+                        preview.setText(R.string.ringtone_stop);
+                    }
+
+                    @Override
+                    public void onPreviewStopped() {
+                        preview.removeCallbacks(endPreview);
+                        preview.setText(audioGate.isRinging()
+                                ? R.string.view_active_ring : R.string.ringtone_preview);
+                    }
+
+                    @Override
+                    public void onFocusDenied() {
+                        Toast.makeText(RingtonePickerActivity.this,
+                                R.string.ringtone_preview_focus_denied, Toast.LENGTH_SHORT).show();
+                    }
+
+                    @Override
+                    public void onPreviewError() {
+                        Toast.makeText(RingtonePickerActivity.this,
+                                R.string.ringtone_preview_error, Toast.LENGTH_SHORT).show();
+                    }
+                });
         selectedUri = state == null ? getIntent().getStringExtra(EXTRA_SELECTED_URI)
                 : state.getString(EXTRA_SELECTED_URI);
         customToneTitle = state == null ? null : state.getString(EXTRA_SELECTED_TITLE);
@@ -129,7 +160,7 @@ public final class RingtonePickerActivity extends Activity {
             if (position < 0 || position >= tones.size() || isSilentSelected()) {
                 return;
             }
-            if (player == null) {
+            if (!previewController.isActive()) {
                 playPreview(tones.get(position).uri);
             } else {
                 stopPreview();
@@ -402,55 +433,108 @@ public final class RingtonePickerActivity extends Activity {
                 && AlarmRingtoneMode.isSilent(tones.get(position).uri.toString());
     }
 
-    private void playPreview(Uri uri) {
+    private static AudioAttributes previewAudioAttributes() {
+        return new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+    }
+
+    private static RingtonePreviewAudioController.FocusChange mapFocusChange(int focusChange) {
+        switch (focusChange) {
+            case AudioManager.AUDIOFOCUS_LOSS:
+                return RingtonePreviewAudioController.FocusChange.LOSS;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                return RingtonePreviewAudioController.FocusChange.LOSS_TRANSIENT;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                return RingtonePreviewAudioController.FocusChange.LOSS_TRANSIENT_CAN_DUCK;
+            case AudioManager.AUDIOFOCUS_GAIN:
+                return RingtonePreviewAudioController.FocusChange.GAIN;
+            default:
+                return null;
+        }
+    }
+
+    private RingtonePreviewAudioController.FocusSession requestPreviewAudioFocus(
+            RingtonePreviewAudioController.FocusChangeListener listener) {
+        AudioManager manager = getSystemService(AudioManager.class);
+        if (manager == null) {
+            return null;
+        }
+        AudioManager.OnAudioFocusChangeListener androidListener = focusChange -> {
+            RingtonePreviewAudioController.FocusChange mapped = mapFocusChange(focusChange);
+            if (mapped != null) {
+                runOnUiThread(() -> listener.onFocusChange(mapped));
+            }
+        };
+        AudioFocusRequest request = new AudioFocusRequest.Builder(
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(previewAudioAttributes())
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener(androidListener)
+                .build();
         try {
-            player = new MediaPlayer();
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
-            player.setVolume(0.5f, 0.5f);
-            player.setDataSource(this, uri);
-            player.setOnPreparedListener(ready -> {
-                if (ready == player) {
+            int result = manager.requestAudioFocus(request);
+            if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                return null;
+            }
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+        return () -> {
+            AudioManager currentManager = getSystemService(AudioManager.class);
+            if (currentManager != null) {
+                try {
+                    currentManager.abandonAudioFocusRequest(request);
+                } catch (RuntimeException ignored) {
+                    // Best-effort cleanup during preview teardown.
+                }
+            }
+        };
+    }
+
+    private void playPreview(Uri uri) {
+        AudioAttributes attributes = previewAudioAttributes();
+        previewController.start(sessionId -> {
+            MediaPlayer mediaPlayer = new MediaPlayer();
+            try {
+                mediaPlayer.setAudioAttributes(attributes);
+                mediaPlayer.setVolume(0.5f, 0.5f);
+                mediaPlayer.setDataSource(this, uri);
+                mediaPlayer.setOnPreparedListener(ready -> {
+                    if (!previewController.canStartPrepared(sessionId)) {
+                        return;
+                    }
                     try {
                         ready.start();
                         preview.postDelayed(endPreview, PREVIEW_MS);
                     } catch (IllegalStateException failed) {
-                        previewFailed();
+                        previewController.failSession(sessionId);
                     }
+                });
+                mediaPlayer.setOnErrorListener((failed, what, extra) -> {
+                    previewController.failSession(sessionId);
+                    return true;
+                });
+                mediaPlayer.setOnCompletionListener(
+                        done -> previewController.completeSession(sessionId));
+                mediaPlayer.prepareAsync();
+                return mediaPlayer::release;
+            } catch (IOException | RuntimeException unavailable) {
+                try {
+                    mediaPlayer.release();
+                } catch (RuntimeException ignored) {
+                    // Best-effort cleanup if setup fails before registration.
                 }
-            });
-            player.setOnErrorListener((failed, what, extra) -> {
-                if (failed == player) previewFailed();
-                return true;
-            });
-            player.setOnCompletionListener(done -> {
-                if (done == player) stopPreview();
-            });
-            preview.setText(R.string.ringtone_stop);
-            player.prepareAsync();
-        } catch (IOException | RuntimeException unavailable) {
-            previewFailed();
-        }
-    }
-
-    private void previewFailed() {
-        stopPreview();
-        Toast.makeText(this, R.string.ringtone_preview_error, Toast.LENGTH_SHORT).show();
+                throw unavailable;
+            }
+        });
     }
 
     private void stopPreview() {
-        preview.removeCallbacks(endPreview);
-        if (player != null) {
-            MediaPlayer old = player;
-            player = null;
-            try {
-                old.release();
-            } catch (RuntimeException ignored) {
-                // A failed preview cleanup must never interrupt a real alarm.
-            }
+        if (previewController != null) {
+            previewController.stop();
         }
-        preview.setText(R.string.ringtone_preview);
     }
 
     @Override

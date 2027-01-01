@@ -64,6 +64,7 @@ public final class AlarmBackupCodecTest {
         concurrentCleanInstallReplaceDetectsNewlyAddedAlarm();
         multiThreadedWritersAndMergeImportsLoseNoAlarms();
         audioHapticsRoundTripDeduplicationAndSnapshotComparison();
+        resolveRingtoneAvailabilityMemoizesFiftyAlarmsAcrossThreeCustomUris();
         snoozeOverridesSnapshotComparisonAndReplaceConflictDetection();
     }
 
@@ -85,7 +86,8 @@ public final class AlarmBackupCodecTest {
                 "https://example.com/holidays.json",
                 presets,
                 new LinkedHashSet<>(Arrays.asList("2026-01-01", "2026-10-01")),
-                new LinkedHashSet<>(Collections.singletonList("2026-02-14")));
+                new LinkedHashSet<>(Collections.singletonList("2026-02-14")),
+                30);
     }
 
     private static StoredAlarm alarmWithTransientState(long id, int hour, int minute, String label) {
@@ -133,6 +135,7 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(20, decoded.settings.ringTimeoutMinutes, "ring timeout mins");
         AlarmDeliveryTestSupport.assertFalse(decoded.settings.powerButtonDismissEnabled, "power dismiss");
         AlarmDeliveryTestSupport.assertFalse(decoded.settings.deleteExpiredAlarmsEnabled, "delete expired");
+        AlarmDeliveryTestSupport.assertEquals(30, decoded.settings.crescendoSeconds, "global crescendoSeconds");
         AlarmDeliveryTestSupport.assertEquals(
                 "https://example.com/holidays.json", decoded.settings.holidaySyncUrl, "holiday url");
         AlarmDeliveryTestSupport.assertEquals(4, decoded.settings.quickNapPresets.size(), "nap preset count");
@@ -807,6 +810,20 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals("", alarm.targetDate, "legacy targetDate defaults empty");
         AlarmDeliveryTestSupport.assertEquals(0, alarm.intervalDays, "legacy intervalDays defaults 0");
         AlarmDeliveryTestSupport.assertEquals("", alarm.anchorDate, "legacy anchorDate defaults empty");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.DEFAULT_SECONDS,
+                decoded.settings.crescendoSeconds,
+                "legacy settings crescendoSeconds defaults to 15");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT,
+                alarm.crescendoSeconds,
+                "legacy alarm crescendoSeconds defaults to USE_GLOBAL_DEFAULT (-1)");
+        AlarmDeliveryTestSupport.assertEquals(
+                100, alarm.targetVolumePercent, "legacy targetVolumePercent defaults to 100");
+        AlarmDeliveryTestSupport.assertEquals(
+                "CONTINUOUS", alarm.vibrationPattern, "legacy vibrationPattern defaults to CONTINUOUS");
+        AlarmDeliveryTestSupport.assertEquals(
+                100, alarm.vibrationIntensity, "legacy vibrationIntensity defaults to 100");
     }
 
     private static void mergePreservesAndDeduplicatesTargetDateAndIntervalFields() {
@@ -1633,19 +1650,79 @@ public final class AlarmBackupCodecTest {
                 Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "")
                 .withAudioHaptics(30, 80, "HEARTBEAT", 70);
 
-        // 1. Round-trip encode/decode preserves all four audio/haptics parameters.
+        // 1. Round-trip encode/decode preserves inherit (-1), explicit off (0), explicit 0..300s
+        //    values from #58, and all target volume / vibration parameters.
+        StoredAlarm inheritAlarm = new StoredAlarm(
+                502L, 7, 30, true, 1, 0x1F, "Inherit Global", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "")
+                .withAudioHaptics(CrescendoPolicy.USE_GLOBAL_DEFAULT, 65, "WAVE", 55);
+        StoredAlarm explicitOffAlarm = new StoredAlarm(
+                503L, 7, 30, true, 1, 0x1F, "Explicit Off", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "")
+                .withAudioHaptics(CrescendoPolicy.OFF_SECONDS, 65, "WAVE", 55);
+        StoredAlarm maxExplicitAlarm = new StoredAlarm(
+                504L, 8, 0, true, 1, 0x1F, "Max 300s Ramp", false,
+                "content://media/missing/audio/99", "Missing Tone", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "")
+                .withAudioHaptics(300, 85, "STACCATO", 90);
+
         BackupDocument encodedDoc = new BackupDocument(
                 AlarmBackupCodec.SCHEMA_VERSION,
                 1_750_000_000_000L,
                 sampleSettings(),
-                Collections.singletonList(base));
+                Arrays.asList(base, inheritAlarm, explicitOffAlarm, maxExplicitAlarm));
         BackupDocument decodedDoc = AlarmBackupCodec.decode(AlarmBackupCodec.encode(encodedDoc));
-        AlarmDeliveryTestSupport.assertEquals(1, decodedDoc.alarms.size(), "decoded audio/haptics count");
+        AlarmDeliveryTestSupport.assertEquals(4, decodedDoc.alarms.size(), "decoded audio/haptics count");
         StoredAlarm decoded = decodedDoc.alarms.get(0);
         AlarmDeliveryTestSupport.assertEquals(30, decoded.crescendoSeconds, "decoded crescendoSeconds");
         AlarmDeliveryTestSupport.assertEquals(80, decoded.targetVolumePercent, "decoded targetVolumePercent");
         AlarmDeliveryTestSupport.assertEquals("HEARTBEAT", decoded.vibrationPattern, "decoded vibrationPattern");
         AlarmDeliveryTestSupport.assertEquals(70, decoded.vibrationIntensity, "decoded vibrationIntensity");
+
+        StoredAlarm decodedInherit = decodedDoc.alarms.get(1);
+        StoredAlarm decodedExplicitOff = decodedDoc.alarms.get(2);
+        StoredAlarm decodedMaxExplicit = decodedDoc.alarms.get(3);
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT,
+                decodedInherit.crescendoSeconds,
+                "inherit (-1) survives encode/decode");
+        AlarmDeliveryTestSupport.assertEquals(65, decodedInherit.targetVolumePercent, "inherit volume");
+        AlarmDeliveryTestSupport.assertEquals("WAVE", decodedInherit.vibrationPattern, "inherit pattern");
+        AlarmDeliveryTestSupport.assertEquals(55, decodedInherit.vibrationIntensity, "inherit intensity");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.OFF_SECONDS,
+                decodedExplicitOff.crescendoSeconds,
+                "explicit off (0) survives encode/decode");
+        AlarmDeliveryTestSupport.assertEquals(
+                300,
+                decodedMaxExplicit.crescendoSeconds,
+                "explicit 300s crescendo from #58 survives encode/decode");
+        AlarmDeliveryTestSupport.assertEquals(85, decodedMaxExplicit.targetVolumePercent, "300s volume");
+        AlarmDeliveryTestSupport.assertEquals("STACCATO", decodedMaxExplicit.vibrationPattern, "300s pattern");
+        AlarmDeliveryTestSupport.assertEquals(90, decodedMaxExplicit.vibrationIntensity, "300s intensity");
+
+        // Ringtone fallback + ID remap preserve crescendo (0..300), target volume, and vibration params.
+        MergeResult fallbackMerge = AlarmBackupCodec.mergeAlarmsWithReport(
+                Collections.singletonList(base.withAudioHaptics(45, 50, "CONTINUOUS", 20)),
+                Collections.singletonList(new StoredAlarm(
+                        base.id, 8, 0, true, 1, 0x1F, "Max 300s Ramp", false,
+                        "content://media/missing/audio/99", "Missing Tone", true,
+                        Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "")
+                        .withAudioHaptics(300, 85, "STACCATO", 90)),
+                ImportMode.MERGE,
+                uri -> false,
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertEquals(1, fallbackMerge.ringtoneFallbackCount, "fallback count");
+        AlarmDeliveryTestSupport.assertEquals(2, fallbackMerge.alarms.size(), "merged with remap");
+        StoredAlarm remappedMax = fallbackMerge.alarms.get(1);
+        AlarmDeliveryTestSupport.assertTrue(remappedMax.id != base.id, "colliding id remapped");
+        AlarmDeliveryTestSupport.assertEquals(null, remappedMax.ringtoneUri, "missing tone fell back");
+        AlarmDeliveryTestSupport.assertEquals(300, remappedMax.crescendoSeconds, "300s preserved across fallback");
+        AlarmDeliveryTestSupport.assertEquals(85, remappedMax.targetVolumePercent, "volume preserved across fallback");
+        AlarmDeliveryTestSupport.assertEquals("STACCATO", remappedMax.vibrationPattern, "pattern preserved across fallback");
+        AlarmDeliveryTestSupport.assertEquals(90, remappedMax.vibrationIntensity, "intensity preserved across fallback");
 
         // 2. MERGE deduplicates exact match (including all four audio/haptics fields).
         MergeResult exactMerge = AlarmBackupCodec.mergeAlarmsWithReport(
@@ -1657,7 +1734,47 @@ public final class AlarmBackupCodecTest {
         AlarmDeliveryTestSupport.assertEquals(
                 1, exactMerge.alarms.size(), "identical audio/haptics alarm is deduplicated");
 
-        // 3. Differing in any of the four audio/haptics parameters must NOT be deduplicated
+        // 3. Inherit (-1) and explicit off (0) are strictly distinct in MERGE and REPLACE snapshots.
+        StoredAlarm baseInherit = base.withAudioHaptics(CrescendoPolicy.USE_GLOBAL_DEFAULT, 80, "HEARTBEAT", 70);
+        StoredAlarm baseExplicitOff = base.withAudioHaptics(CrescendoPolicy.OFF_SECONDS, 80, "HEARTBEAT", 70);
+        MergeResult inheritVsOffMerge = AlarmBackupCodec.mergeAlarmsWithReport(
+                Collections.singletonList(baseInherit),
+                Collections.singletonList(baseExplicitOff),
+                ImportMode.MERGE,
+                uri -> true,
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertEquals(
+                2, inheritVsOffMerge.alarms.size(), "MERGE must not deduplicate inherit (-1) vs explicit off (0)");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT, inheritVsOffMerge.alarms.get(0).crescendoSeconds, "inherit kept");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.OFF_SECONDS, inheritVsOffMerge.alarms.get(1).crescendoSeconds, "explicit off kept");
+        AlarmDeliveryTestSupport.assertFalse(
+                AlarmBackupCodec.hasSameAlarmState(
+                        Collections.singletonList(baseInherit),
+                        Collections.singletonList(baseExplicitOff)),
+                "hasSameAlarmState must distinguish inherit (-1) from explicit off (0)");
+        {
+            InMemoryPersistence persistence = new InMemoryPersistence();
+            SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+            store.save(baseInherit);
+            List<StoredAlarm> confirmedSnapshot = store.loadAll();
+            store.save(baseExplicitOff);
+            ImportCommitResult conflictResult = store.applyBackupImportAtomically(
+                    Collections.singletonList(base),
+                    ImportMode.REPLACE,
+                    confirmedSnapshot,
+                    uri -> true,
+                    "Default Alarm Sound");
+            AlarmDeliveryTestSupport.assertTrue(
+                    conflictResult.conflictDetected,
+                    "REPLACE must detect concurrent switch from inherit (-1) to explicit off (0)");
+            AlarmDeliveryTestSupport.assertFalse(
+                    conflictResult.committed,
+                    "REPLACE must not commit when inherit (-1) changed to explicit off (0)");
+        }
+
+        // 4. Differing in any of the four audio/haptics parameters must NOT be deduplicated
         //    and must be detected by hasSameAlarmState / REPLACE conflict detection.
         StoredAlarm diffCrescendo = base.withAudioHaptics(60, 80, "HEARTBEAT", 70);
         StoredAlarm diffVolume = base.withAudioHaptics(30, 95, "HEARTBEAT", 70);
@@ -1709,6 +1826,81 @@ public final class AlarmBackupCodecTest {
                     conflictResult.committed,
                     "REPLACE must not commit when " + name + " changed concurrently");
         }
+    }
+
+    private static void resolveRingtoneAvailabilityMemoizesFiftyAlarmsAcrossThreeCustomUris() {
+        String[] customUris = {
+                "content://media/external/audio/media/101",
+                "content://media/external/audio/media/102",
+                "content://media/external/audio/media/103"
+        };
+        List<StoredAlarm> imported = new ArrayList<>(50);
+        int unavailableExpected = 0;
+        for (int i = 0; i < 50; i++) {
+            String uri;
+            if (i == 0) {
+                uri = null;
+            } else if (i == 1) {
+                uri = AlarmBackupCodec.SILENT_RINGTONE_URI;
+            } else {
+                uri = customUris[(i - 2) % customUris.length];
+                if (customUris[2].equals(uri)) {
+                    unavailableExpected++;
+                }
+            }
+            imported.add(new StoredAlarm(
+                    5000L + i,
+                    (7 + (i / 5)) % 24,
+                    (i * 3) % 60,
+                    true,
+                    1,
+                    0x1F,
+                    "Memoized " + i,
+                    false,
+                    uri,
+                    "Tone " + i,
+                    true,
+                    Collections.emptySet(),
+                    0L,
+                    0L,
+                    "",
+                    "",
+                    MissedState.NONE,
+                    ""));
+        }
+
+        AtomicInteger resolverCalls = new AtomicInteger();
+        Map<String, Boolean> availability = AlarmBackupCodec.resolveRingtoneAvailability(
+                imported,
+                uri -> {
+                    resolverCalls.incrementAndGet();
+                    return !customUris[2].equals(uri);
+                });
+
+        AlarmDeliveryTestSupport.assertEquals(
+                3,
+                resolverCalls.get(),
+                "50 alarms sharing 3 custom URIs must invoke ringtone availability check exactly 3 times");
+        AlarmDeliveryTestSupport.assertEquals(
+                3, availability.size(), "memoized availability map has 3 entries");
+        AlarmDeliveryTestSupport.assertTrue(
+                Boolean.TRUE.equals(availability.get(customUris[0])), "uri 1 available");
+        AlarmDeliveryTestSupport.assertTrue(
+                Boolean.TRUE.equals(availability.get(customUris[1])), "uri 2 available");
+        AlarmDeliveryTestSupport.assertTrue(
+                Boolean.FALSE.equals(availability.get(customUris[2])), "uri 3 unavailable");
+
+        MergeResult merged = AlarmBackupCodec.mergeAlarmsWithReport(
+                Collections.emptyList(),
+                imported,
+                ImportMode.REPLACE,
+                uri -> Boolean.TRUE.equals(availability.get(uri)),
+                "Default Alarm Sound");
+        AlarmDeliveryTestSupport.assertEquals(50, merged.alarms.size(), "all 50 alarms merged");
+        AlarmDeliveryTestSupport.assertEquals(
+                unavailableExpected,
+                merged.ringtoneFallbackCount,
+                "fallback count matches alarms referencing unavailable custom URI");
     }
 
     private static void snoozeOverridesSnapshotComparisonAndReplaceConflictDetection()

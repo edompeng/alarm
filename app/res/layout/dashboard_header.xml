@@ -61,12 +61,15 @@
             android:layout_width="20dp" android:layout_height="20dp"
             android:src="@drawable/ic_moon" android:importantForAccessibility="no" />
         <TextView
-            style="@style/SectionHeading" android:layout_marginStart="6dp"
-            android:text="@string/quick_nap" />
-        <TextView
-            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
-            android:layout_marginStart="8dp" android:gravity="end" android:textColor="@color/text_secondary"
-            android:text="@string/nap_edit_hint" android:textSize="13sp" />
+            style="@style/SectionHeading" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_marginStart="6dp" android:text="@string/quick_nap" />
+        <Button
+            android:id="@+id/btn_edit_nap_presets" style="@style/AlarmButton"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="8dp" android:minHeight="48dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:textColor="@color/primary" android:textSize="14sp"
+            android:text="@string/nap_edit_presets" />
     </LinearLayout>
     <LinearLayout
         android:layout_width="match_parent" android:layout_height="wrap_content"

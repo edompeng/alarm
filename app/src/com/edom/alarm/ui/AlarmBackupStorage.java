@@ -18,6 +18,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
 import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.NapDuration;
 import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
@@ -203,6 +204,7 @@ final class AlarmBackupStorage {
                     .putBoolean(SettingsDialog.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
                     .putString(SettingsDialog.KEY_VOLUME_KEY_ACTION, settings.volumeKeyAction)
                     .putBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
+                    .putInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS, settings.crescendoSeconds)
                     .putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
                     .putString(SettingsDialog.KEY_NAP_SLOT_1_UNIT, presets.get(0).unit)
                     .putInt(SettingsDialog.KEY_NAP_SLOT_2_VAL, presets.get(1).value)
@@ -356,6 +358,8 @@ final class AlarmBackupStorage {
         presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_4_VAL,
                 SettingsDialog.KEY_NAP_SLOT_4_UNIT, 60));
 
+        int crescendoSeconds = CrescendoPolicy.normalizeGlobalDefault(
+                prefs.getInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         HolidayRules holidayRules = HolidaySyncManager.rules(context);
         return new BackupSettings(
                 language,
@@ -370,7 +374,8 @@ final class AlarmBackupStorage {
                 holidayUrl,
                 presets,
                 holidayRules.holidays,
-                holidayRules.workdays);
+                holidayRules.workdays,
+                crescendoSeconds);
     }
 
     private static NapPreset readPreset(
