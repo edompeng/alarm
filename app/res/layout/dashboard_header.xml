@@ -3,7 +3,6 @@
     android:layout_width="match_parent" android:layout_height="wrap_content"
     android:orientation="vertical" android:paddingTop="4dp">
     <FrameLayout
-        android:id="@+id/next_alarm_panel"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:background="@drawable/bg_horizon" android:clipToOutline="true">
         <ImageView
