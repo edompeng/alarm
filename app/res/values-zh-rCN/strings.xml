@@ -201,6 +201,14 @@
     <string name="next_day_today">今天</string>
     <string name="next_day_tomorrow">明天</string>
     <string name="nap_edit_hint">长按修改时长</string>
+    <string name="nap_edit_presets">编辑档位</string>
+    <string name="nap_edit_action_label">修改档位</string>
+    <string name="nap_slot_option">%1$s · %2$s</string>
+    <string name="nap_button_desc">快速小憩，%1$s</string>
+    <string name="nap_duration_minutes_one">%1$d 分钟</string>
+    <string name="nap_duration_minutes_other">%1$d 分钟</string>
+    <string name="nap_duration_hours_one">%1$d 小时</string>
+    <string name="nap_duration_hours_other">%1$d 小时</string>
     <string name="alarms_count">我的闹钟  ·  %1$d</string>
     <string name="next_ring_summary">%1$s  ·  %2$s</string>
     <string name="ring_in_short">%1$s后响铃</string>

@@ -201,6 +201,14 @@
     <string name="next_day_today">Today</string>
     <string name="next_day_tomorrow">Tomorrow</string>
     <string name="nap_edit_hint">Hold to edit</string>
+    <string name="nap_edit_presets">Edit presets</string>
+    <string name="nap_edit_action_label">edit preset</string>
+    <string name="nap_slot_option">%1$s · %2$s</string>
+    <string name="nap_button_desc">Quick Nap, %1$s</string>
+    <string name="nap_duration_minutes_one">%1$d minute</string>
+    <string name="nap_duration_minutes_other">%1$d minutes</string>
+    <string name="nap_duration_hours_one">%1$d hour</string>
+    <string name="nap_duration_hours_other">%1$d hours</string>
     <string name="alarms_count">Alarms  ·  %1$d</string>
     <string name="next_ring_summary">%1$s  ·  %2$s</string>
     <string name="ring_in_short">In %1$s</string>

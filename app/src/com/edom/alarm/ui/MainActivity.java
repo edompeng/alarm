@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -67,6 +68,7 @@ public class MainActivity extends Activity {
     private static final String DIALOG_ALARM_EDIT = "alarm_edit";
     private static final String DIALOG_SETTINGS = "settings";
     private static final String DIALOG_VACATION = "vacation";
+    private static final String DIALOG_NAP_CHOOSER = "nap_chooser";
     private static final String DIALOG_NAP_EDIT = "nap_edit";
     private static final String DIALOG_ALARM_OPTIONS = "alarm_options";
     private static final String DIALOG_ALARM_DELETE = "alarm_delete";
@@ -177,6 +179,8 @@ public class MainActivity extends Activity {
         findViewById(R.id.btn_settings).setOnClickListener(v -> openSettings(null));
 
         // Quick Nap Buttons
+        header.findViewById(R.id.btn_edit_nap_presets)
+                .setOnClickListener(v -> openNapSlotChooser(null));
         mBtnNap1 = header.findViewById(R.id.btn_nap_15);
         mBtnNap2 = header.findViewById(R.id.btn_nap_30);
         mBtnNap3 = header.findViewById(R.id.btn_nap_45);
@@ -498,6 +502,9 @@ public class MainActivity extends Activity {
                 }
                 return;
             }
+            case DIALOG_NAP_CHOOSER:
+                openNapSlotChooser(draft);
+                return;
             case DIALOG_NAP_EDIT: {
                 int slotIndex = dialogState.getInt(KEY_NAP_SLOT, -1);
                 if (slotIndex == 1) {
@@ -706,6 +713,52 @@ public class MainActivity extends Activity {
         mBtnNap2.setOnLongClickListener(v -> { openNapEdit(2, mNapSlot2Val, mNapSlot2Unit); return true; });
         mBtnNap3.setOnLongClickListener(v -> { openNapEdit(3, mNapSlot3Val, mNapSlot3Unit); return true; });
         mBtnNap4.setOnLongClickListener(v -> { openNapEdit(4, mNapSlot4Val, mNapSlot4Unit); return true; });
+
+        attachNapLongClickAccessibilityAction(mBtnNap1);
+        attachNapLongClickAccessibilityAction(mBtnNap2);
+        attachNapLongClickAccessibilityAction(mBtnNap3);
+        attachNapLongClickAccessibilityAction(mBtnNap4);
+    }
+
+    private void attachNapLongClickAccessibilityAction(Button button) {
+        button.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                        AccessibilityNodeInfo.ACTION_LONG_CLICK,
+                        getString(R.string.nap_edit_action_label)));
+            }
+        });
+    }
+
+    private void openNapSlotChooser(Bundle draft) {
+        CharSequence[] options = new CharSequence[] {
+                getString(R.string.nap_slot_option, getString(R.string.nap_slot_1),
+                        formatNapDurationSpoken(mNapSlot1Val, mNapSlot1Unit)),
+                getString(R.string.nap_slot_option, getString(R.string.nap_slot_2),
+                        formatNapDurationSpoken(mNapSlot2Val, mNapSlot2Unit)),
+                getString(R.string.nap_slot_option, getString(R.string.nap_slot_3),
+                        formatNapDurationSpoken(mNapSlot3Val, mNapSlot3Unit)),
+                getString(R.string.nap_slot_option, getString(R.string.nap_slot_4),
+                        formatNapDurationSpoken(mNapSlot4Val, mNapSlot4Unit))
+        };
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.nap_edit_title)
+                .setItems(options, (d, which) -> {
+                    if (which == 0) {
+                        openNapEdit(1, mNapSlot1Val, mNapSlot1Unit);
+                    } else if (which == 1) {
+                        openNapEdit(2, mNapSlot2Val, mNapSlot2Unit);
+                    } else if (which == 2) {
+                        openNapEdit(3, mNapSlot3Val, mNapSlot3Unit);
+                    } else if (which == 3) {
+                        openNapEdit(4, mNapSlot4Val, mNapSlot4Unit);
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .create();
+        showTrackedDialog(DIALOG_NAP_CHOOSER, dialog, null, -1, draft);
     }
 
     private void openNapEdit(int slotIndex, int currentVal, String currentUnit) {
@@ -754,11 +807,29 @@ public class MainActivity extends Activity {
         mBtnNap2.setText(formatNapButtonText(mNapSlot2Val, mNapSlot2Unit));
         mBtnNap3.setText(formatNapButtonText(mNapSlot3Val, mNapSlot3Unit));
         mBtnNap4.setText(formatNapButtonText(mNapSlot4Val, mNapSlot4Unit));
+        mBtnNap1.setContentDescription(formatNapButtonContentDescription(mNapSlot1Val, mNapSlot1Unit));
+        mBtnNap2.setContentDescription(formatNapButtonContentDescription(mNapSlot2Val, mNapSlot2Unit));
+        mBtnNap3.setContentDescription(formatNapButtonContentDescription(mNapSlot3Val, mNapSlot3Unit));
+        mBtnNap4.setContentDescription(formatNapButtonContentDescription(mNapSlot4Val, mNapSlot4Unit));
     }
 
     private String formatNapButtonText(int val, String unit) {
         String unitSuffix = SettingsDialog.UNIT_HOURS.equals(unit) ? getString(R.string.unit_hr_short) : getString(R.string.unit_min_short);
         return val + unitSuffix;
+    }
+
+    private String formatNapDurationSpoken(int val, String unit) {
+        int resId;
+        if (SettingsDialog.UNIT_HOURS.equals(unit)) {
+            resId = val == 1 ? R.string.nap_duration_hours_one : R.string.nap_duration_hours_other;
+        } else {
+            resId = val == 1 ? R.string.nap_duration_minutes_one : R.string.nap_duration_minutes_other;
+        }
+        return getString(resId, val);
+    }
+
+    private String formatNapButtonContentDescription(int val, String unit) {
+        return getString(R.string.nap_button_desc, formatNapDurationSpoken(val, unit));
     }
 
     private void triggerQuickNapBySlot(int slotIndex, int val, String unit) {

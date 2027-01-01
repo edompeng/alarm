@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -64,9 +66,16 @@ public final class RingtonePickerActivity extends Activity {
     private Button confirm;
     private TextView status;
     private MediaPlayer player;
+    private AudioFocusRequest previewFocusRequest;
     private Thread loader;
     private AlarmAudioGate audioGate;
     private int hint = R.string.ringtone_loading;
+    private final AudioManager.OnAudioFocusChangeListener previewFocusListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS
+                || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            runOnUiThread(this::stopPreview);
+        }
+    };
     private final Runnable playbackChanged = () -> {
         stopPreview();
         updatePlayback();
@@ -80,6 +89,7 @@ public final class RingtonePickerActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        setVolumeControlStream(AudioManager.STREAM_ALARM);
         setContentView(R.layout.activity_ringtone_picker);
         audioGate = AlarmApplication.from(this).audioGate();
         list = findViewById(R.id.ringtone_list);
@@ -325,12 +335,52 @@ public final class RingtonePickerActivity extends Activity {
                 && AlarmRingtoneMode.isSilent(tones.get(position).uri.toString());
     }
 
+    private static AudioAttributes previewAudioAttributes() {
+        return new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+    }
+
+    private void requestPreviewAudioFocus(AudioAttributes attributes) {
+        abandonPreviewAudioFocus();
+        AudioManager manager = getSystemService(AudioManager.class);
+        if (manager == null) {
+            return;
+        }
+        AudioFocusRequest request = new AudioFocusRequest.Builder(
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(attributes)
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener(previewFocusListener)
+                .build();
+        int result = manager.requestAudioFocus(request);
+        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            previewFocusRequest = request;
+        }
+    }
+
+    private void abandonPreviewAudioFocus() {
+        if (previewFocusRequest == null) {
+            return;
+        }
+        AudioManager manager = getSystemService(AudioManager.class);
+        if (manager != null) {
+            try {
+                manager.abandonAudioFocusRequest(previewFocusRequest);
+            } catch (RuntimeException ignored) {
+                // Best-effort cleanup during preview teardown.
+            }
+        }
+        previewFocusRequest = null;
+    }
+
     private void playPreview(Uri uri) {
         try {
+            AudioAttributes attributes = previewAudioAttributes();
+            requestPreviewAudioFocus(attributes);
             player = new MediaPlayer();
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            player.setAudioAttributes(attributes);
             player.setVolume(0.5f, 0.5f);
             player.setDataSource(this, uri);
             player.setOnPreparedListener(ready -> {
@@ -373,6 +423,7 @@ public final class RingtonePickerActivity extends Activity {
                 // A failed preview cleanup must never interrupt a real alarm.
             }
         }
+        abandonPreviewAudioFocus();
         preview.setText(R.string.ringtone_preview);
     }
 
