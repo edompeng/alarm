@@ -341,6 +341,7 @@ final class AlarmBackupStorage {
         presets.add(readPreset(prefs, SettingsDialog.KEY_NAP_SLOT_4_VAL,
                 SettingsDialog.KEY_NAP_SLOT_4_UNIT, 60));
 
+        HolidayRules holidayRules = HolidaySyncManager.rules(context);
         return new BackupSettings(
                 language,
                 advEnabled,
@@ -351,8 +352,8 @@ final class AlarmBackupStorage {
                 deleteExpired,
                 holidayUrl,
                 presets,
-                HolidaySyncManager.getCachedHolidays(context),
-                HolidaySyncManager.getCachedWorkdays(context));
+                holidayRules.holidays,
+                holidayRules.workdays);
     }
 
     private static NapPreset readPreset(

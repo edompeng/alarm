@@ -12,8 +12,7 @@ bool HolidayCloudSyncService::ProcessRemotePayload(const std::string& remote_jso
     return holiday_engine_->LoadBaselineJson(remote_json_response);
 }
 
-bool HolidayCloudSyncService::EnsureYearCoverage(int target_year,
-                                                 const std::string& fallback_baseline_json) {
+bool HolidayCloudSyncService::EnsureYearCoverage(const std::string& fallback_baseline_json) {
     if (!holiday_engine_) {
         return false;
     }

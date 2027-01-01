@@ -27,13 +27,15 @@ public class LocalizationManager {
 
     public static String getLanguage(Context context) {
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        return prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM);
+        String loaded = prefs.getString(KEY_APP_LANGUAGE, LANG_SYSTEM);
+        return loaded != null ? loaded : LANG_SYSTEM;
     }
 
     public static void setLanguage(Context context, String langCode) {
+        String normalized = langCode != null ? langCode : LANG_SYSTEM;
         SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        prefs.edit().putString(KEY_APP_LANGUAGE, langCode).apply();
-        applySystemLocale(context, langCode);
+        prefs.edit().putString(KEY_APP_LANGUAGE, normalized).apply();
+        applySystemLocale(context, normalized);
     }
 
     static void applySystemLocale(Context context, String langCode) {
@@ -76,9 +78,7 @@ public class LocalizationManager {
         Locale.setDefault(targetLocale);
         Configuration config = new Configuration(context.getResources().getConfiguration());
         config.setLocale(targetLocale);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            config.setLocales(new LocaleList(targetLocale));
-        }
+        config.setLocales(new LocaleList(targetLocale));
         return context.createConfigurationContext(config);
     }
 
@@ -100,9 +100,7 @@ public class LocalizationManager {
         Resources res = activity.getResources();
         Configuration config = new Configuration(res.getConfiguration());
         config.setLocale(targetLocale);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            config.setLocales(new LocaleList(targetLocale));
-        }
+        config.setLocales(new LocaleList(targetLocale));
         res.updateConfiguration(config, res.getDisplayMetrics());
     }
 }

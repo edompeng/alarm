@@ -4,7 +4,9 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -228,8 +230,28 @@ public final class SynchronizedAlarmScheduleStore implements AlarmScheduleStore 
 
     @Override
     public synchronized void acknowledgeMissedOutcome(String outcomeId) {
+        if (outcomeId == null) {
+            return;
+        }
+        acknowledgeMissedOutcomes(Collections.singletonList(outcomeId));
+    }
+
+    @Override
+    public synchronized void acknowledgeMissedOutcomes(Collection<String> outcomeIds) {
+        if (outcomeIds == null || outcomeIds.isEmpty()) {
+            return;
+        }
+        Set<String> targetIds = new HashSet<>(outcomeIds.size());
+        for (String outcomeId : outcomeIds) {
+            if (outcomeId != null) {
+                targetIds.add(outcomeId);
+            }
+        }
+        if (targetIds.isEmpty()) {
+            return;
+        }
         List<MissedAlarmOutcome> outcomes = new ArrayList<>(persistence.readOutcomes());
-        if (outcomes.removeIf(outcome -> outcome.outcomeId.equals(outcomeId))) {
+        if (outcomes.removeIf(outcome -> targetIds.contains(outcome.outcomeId))) {
             persistence.writeOutcomes(outcomes);
         }
     }

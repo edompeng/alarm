@@ -242,6 +242,12 @@ public final class AlarmBackupCodec {
         if (uri != null && uri.trim().isEmpty()) {
             uri = null;
         }
+        String targetDate = alarm.repeatMode == AlarmDeliveryModels.REPEAT_ONCE
+                ? alarm.targetDate : "";
+        int intervalDays = alarm.repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL
+                ? alarm.intervalDays : 0;
+        String anchorDate = alarm.repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL
+                ? alarm.anchorDate : "";
         return new StoredAlarm(
                 alarm.id,
                 alarm.hour,
@@ -261,9 +267,9 @@ public final class AlarmBackupCodec {
                 "",
                 MissedState.NONE,
                 "",
-                alarm.targetDate,
-                alarm.intervalDays,
-                alarm.anchorDate).withSnoozeCount(0);
+                targetDate,
+                intervalDays,
+                anchorDate).withSnoozeCount(0);
     }
 
     /**
@@ -545,10 +551,6 @@ public final class AlarmBackupCodec {
                         alarm.ringtoneUri == null ? "" : alarm.ringtoneUri, true);
                 appendStringField(out, 6, "ringtoneTitle", alarm.ringtoneTitle, true);
                 appendBoolField(out, 6, "vibrateEnabled", alarm.vibrateEnabled, true);
-                boolean hasTargetDate = !alarm.targetDate.isEmpty();
-                boolean hasIntervalDays = alarm.intervalDays > 0;
-                boolean hasAnchorDate = !alarm.anchorDate.isEmpty();
-                boolean hasExtraFields = hasTargetDate || hasIntervalDays || hasAnchorDate;
                 out.append("      \"skippedDates\": [");
                 int idx = 0;
                 for (String date : alarm.skippedDates) {
@@ -557,17 +559,10 @@ public final class AlarmBackupCodec {
                     }
                     appendJsonString(out, date);
                 }
-                out.append(hasExtraFields ? "],\n" : "]\n");
-                if (hasTargetDate) {
-                    appendStringField(out, 6, "targetDate", alarm.targetDate,
-                            hasIntervalDays || hasAnchorDate);
-                }
-                if (hasIntervalDays) {
-                    appendField(out, 6, "intervalDays", alarm.intervalDays, hasAnchorDate);
-                }
-                if (hasAnchorDate) {
-                    appendStringField(out, 6, "anchorDate", alarm.anchorDate, false);
-                }
+                out.append("],\n");
+                appendStringField(out, 6, "targetDate", alarm.targetDate, true);
+                appendField(out, 6, "intervalDays", alarm.intervalDays, true);
+                appendStringField(out, 6, "anchorDate", alarm.anchorDate, false);
                 out.append("    }");
                 if (i + 1 < document.alarms.size()) {
                     out.append(',');
@@ -766,22 +761,42 @@ public final class AlarmBackupCodec {
             }
             int intervalDays = map.containsKey("intervalDays") && map.get("intervalDays") != null
                     ? requireInt(map.get("intervalDays"), prefix + ".intervalDays") : 0;
+            if (intervalDays != 0
+                    && (intervalDays < AlarmDeliveryModels.MIN_INTERVAL_DAYS
+                            || intervalDays > AlarmDeliveryModels.MAX_INTERVAL_DAYS)) {
+                throw new BackupFormatException(BackupFormatException.Reason.INVALID_SCHEMA,
+                        prefix + ".intervalDays must be between "
+                                + AlarmDeliveryModels.MIN_INTERVAL_DAYS + " and "
+                                + AlarmDeliveryModels.MAX_INTERVAL_DAYS);
+            }
+
             String anchorDate = map.containsKey("anchorDate") && map.get("anchorDate") != null
                     ? requireString(map.get("anchorDate"), prefix + ".anchorDate").trim() : "";
             if (!anchorDate.isEmpty()) {
                 validateIsoDate(anchorDate, prefix + ".anchorDate");
             }
+
             if (repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL) {
                 if (intervalDays < AlarmDeliveryModels.MIN_INTERVAL_DAYS
                         || intervalDays > AlarmDeliveryModels.MAX_INTERVAL_DAYS) {
                     throw new BackupFormatException(BackupFormatException.Reason.INVALID_SCHEMA,
-                            prefix + ".intervalDays must be between 2 and 365 for custom interval alarms");
+                            prefix + ".intervalDays must be between "
+                                    + AlarmDeliveryModels.MIN_INTERVAL_DAYS + " and "
+                                    + AlarmDeliveryModels.MAX_INTERVAL_DAYS
+                                    + " for custom interval alarms");
                 }
                 if (anchorDate.isEmpty()) {
                     throw new BackupFormatException(BackupFormatException.Reason.INVALID_SCHEMA,
                             prefix + ".anchorDate is required for custom interval alarms");
                 }
             }
+
+            String effectiveTargetDate = repeatMode == AlarmDeliveryModels.REPEAT_ONCE
+                    ? targetDate : "";
+            int effectiveIntervalDays = repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL
+                    ? intervalDays : 0;
+            String effectiveAnchorDate = repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL
+                    ? anchorDate : "";
 
             // Always strip transient delivery fields regardless of whether they appeared in JSON.
             return new StoredAlarm(
@@ -803,9 +818,9 @@ public final class AlarmBackupCodec {
                     "",
                     MissedState.NONE,
                     "",
-                    targetDate,
-                    intervalDays,
-                    anchorDate).withSnoozeCount(0);
+                    effectiveTargetDate,
+                    effectiveIntervalDays,
+                    effectiveAnchorDate).withSnoozeCount(0);
         } catch (IllegalArgumentException invalid) {
             throw new BackupFormatException(
                     BackupFormatException.Reason.INVALID_SCHEMA, prefix + ": " + invalid.getMessage());

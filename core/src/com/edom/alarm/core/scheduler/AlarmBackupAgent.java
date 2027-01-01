@@ -47,7 +47,18 @@ public final class AlarmBackupAgent extends BackupAgent {
             }
             SharedPreferencesAlarmScheduleStore store =
                     new SharedPreferencesAlarmScheduleStore(context);
-            store.sanitizeRestoredState();
+            AutoBackupRestorePolicy.RestoreGateway restoreGateway =
+                    new AutoBackupRestorePolicy.RestoreGateway() {
+                        @Override
+                        public void sanitizeRestoredState() {
+                            store.sanitizeRestoredState();
+                        }
+
+                        @Override
+                        public boolean clearPendingRestoreReconcile() {
+                            return store.clearPendingRestoreReconcile();
+                        }
+                    };
 
             AlarmScheduleReconciler reconciler;
             if (context instanceof AlarmApplication) {
@@ -69,7 +80,10 @@ public final class AlarmBackupAgent extends BackupAgent {
                         ZoneId::systemDefault,
                         alarm -> ExpiredAlarmPolicy.shouldDeleteExpired(context));
             }
-            reconciler.reconcile(ReconcileReason.BACKUP_RESTORED);
+            AutoBackupRestorePolicy.finishRestore(
+                    restoreGateway,
+                    () -> reconciler.reconcile(ReconcileReason.BACKUP_RESTORED),
+                    message -> Log.e(TAG, message));
         } catch (RuntimeException failure) {
             Log.w(TAG, "Failed to reconcile alarms after Auto Backup restore", failure);
         }
