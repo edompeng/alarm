@@ -86,6 +86,7 @@ public final class RingingSwipeBar extends View {
     private String dismissLabel = "";
     private OnSwipeActionListener listener;
 
+    private int activePointerId = MotionEvent.INVALID_POINTER_ID;
     private float dragStartX;
     private float dragStartOffset;
     private float tapDownX;
@@ -196,6 +197,7 @@ public final class RingingSwipeBar extends View {
         guard.setLocked(locked);
         setEnabled(!locked);
         if (locked) {
+            activePointerId = MotionEvent.INVALID_POINTER_ID;
             cancelAnimation();
         }
         setAlpha(locked ? 0.65f : 1f);
@@ -204,6 +206,7 @@ public final class RingingSwipeBar extends View {
 
     /** Immediately returns the thumb to center and cancels any active drag/animation. */
     public void resetPosition() {
+        activePointerId = MotionEvent.INVALID_POINTER_ID;
         cancelAnimation();
         guard.reset();
         invalidate();
@@ -419,14 +422,22 @@ public final class RingingSwipeBar extends View {
 
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
+                if (event.getPointerCount() != 1) {
+                    cancelMultiTouchGesture(maxOffset);
+                    return true;
+                }
+                guard.beginSinglePointerTouch();
+                activePointerId = event.getPointerId(0);
+                float x = event.getX(0);
+                float y = event.getY(0);
                 RingingSwipeGuard.HitZone zone = RingingSwipeGuard.resolveHitZone(
-                        event.getX(), trackLeft, trackRight, thumbCenterX, hitRadius,
+                        x, trackLeft, trackRight, thumbCenterX, hitRadius,
                         guard.isSnoozeEnabled());
                 if (zone == RingingSwipeGuard.HitZone.THUMB) {
                     cancelAnimation();
                     guard.clearArmedAction();
                     guard.beginDrag();
-                    dragStartX = event.getX();
+                    dragStartX = x;
                     dragStartOffset = guard.getOffsetPx();
                     requestParentDisallowIntercept(true);
                     invalidate();
@@ -440,28 +451,48 @@ public final class RingingSwipeBar extends View {
                         guard.setOffsetPx(0f, maxOffset);
                     }
                     if (!guard.beginTap(zone)) {
+                        activePointerId = MotionEvent.INVALID_POINTER_ID;
                         return false;
                     }
-                    tapDownX = event.getX();
-                    tapDownY = event.getY();
+                    tapDownX = x;
+                    tapDownY = y;
                     requestParentDisallowIntercept(true);
                     invalidate();
                     return true;
                 }
+                activePointerId = MotionEvent.INVALID_POINTER_ID;
                 return false;
             }
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_POINTER_UP: {
+                cancelMultiTouchGesture(maxOffset);
+                return true;
+            }
             case MotionEvent.ACTION_MOVE: {
+                if (guard.isTouchGestureCancelled() || event.getPointerCount() > 1) {
+                    if (!guard.isTouchGestureCancelled()) {
+                        cancelMultiTouchGesture(maxOffset);
+                    }
+                    return true;
+                }
+                int pointerIndex = findActivePointerIndex(event);
+                if (pointerIndex < 0) {
+                    cancelMultiTouchGesture(maxOffset);
+                    return true;
+                }
+                float x = event.getX(pointerIndex);
+                float y = event.getY(pointerIndex);
                 if (guard.isDragging()) {
-                    float rawOffset = dragStartOffset + (event.getX() - dragStartX);
+                    float rawOffset = dragStartOffset + (x - dragStartX);
                     guard.updateDrag(rawOffset, maxOffset);
                     invalidate();
                     return true;
                 }
                 if (guard.getPendingTapZone() != RingingSwipeGuard.HitZone.NONE) {
-                    float dx = event.getX() - tapDownX;
-                    float dy = event.getY() - tapDownY;
+                    float dx = x - tapDownX;
+                    float dy = y - tapDownY;
                     RingingSwipeGuard.HitZone currentZone = resolveTouchZone(
-                            event.getX(), event.getY(), trackLeft, trackRight, thumbCenterX, hitRadius);
+                            x, y, trackLeft, trackRight, thumbCenterX, hitRadius);
                     if (currentZone != guard.getPendingTapZone()
                             || (dx * dx + dy * dy) > touchSlopPx * touchSlopPx) {
                         guard.cancelTap();
@@ -473,12 +504,27 @@ public final class RingingSwipeBar extends View {
             }
             case MotionEvent.ACTION_UP: {
                 requestParentDisallowIntercept(false);
+                if (guard.isTouchGestureCancelled() || event.getPointerCount() > 1) {
+                    if (!guard.isTouchGestureCancelled()) {
+                        cancelMultiTouchGesture(maxOffset);
+                    }
+                    activePointerId = MotionEvent.INVALID_POINTER_ID;
+                    return true;
+                }
+                int pointerIndex = findActivePointerIndex(event);
+                activePointerId = MotionEvent.INVALID_POINTER_ID;
+                if (pointerIndex < 0) {
+                    cancelMultiTouchGesture(maxOffset);
+                    return true;
+                }
+                float x = event.getX(pointerIndex);
+                float y = event.getY(pointerIndex);
                 if (guard.isDragging()) {
                     RingingSwipeGuard.Action action = guard.endDrag(maxOffset);
                     if (action != RingingSwipeGuard.Action.NONE) {
                         dispatchAction(action, maxOffset);
                     } else {
-                        if (Math.abs(event.getX() - dragStartX) < dp(4f)) {
+                        if (Math.abs(x - dragStartX) < dp(4f)) {
                             performClick();
                         }
                         if (guard.shouldSpringBack()) {
@@ -491,11 +537,11 @@ public final class RingingSwipeBar extends View {
                 }
                 if (guard.getPendingTapZone() != RingingSwipeGuard.HitZone.NONE) {
                     RingingSwipeGuard.HitZone releaseZone = resolveTouchZone(
-                            event.getX(), event.getY(), trackLeft, trackRight, thumbCenterX, hitRadius);
+                            x, y, trackLeft, trackRight, thumbCenterX, hitRadius);
                     RingingSwipeGuard.Action action = guard.endTap(
                             releaseZone,
-                            event.getX() - tapDownX,
-                            event.getY() - tapDownY,
+                            x - tapDownX,
+                            y - tapDownY,
                             touchSlopPx);
                     if (action != RingingSwipeGuard.Action.NONE) {
                         performClick();
@@ -508,6 +554,7 @@ public final class RingingSwipeBar extends View {
                 return false;
             }
             case MotionEvent.ACTION_CANCEL: {
+                activePointerId = MotionEvent.INVALID_POINTER_ID;
                 requestParentDisallowIntercept(false);
                 resetPosition();
                 return true;
@@ -562,6 +609,27 @@ public final class RingingSwipeBar extends View {
             return false;
         }
         return super.performAccessibilityAction(action, arguments);
+    }
+
+    private int findActivePointerIndex(MotionEvent event) {
+        if (activePointerId == MotionEvent.INVALID_POINTER_ID) {
+            return -1;
+        }
+        return event.findPointerIndex(activePointerId);
+    }
+
+    private void cancelMultiTouchGesture(float maxOffset) {
+        activePointerId = MotionEvent.INVALID_POINTER_ID;
+        requestParentDisallowIntercept(false);
+        boolean wasCancelled = guard.isTouchGestureCancelled();
+        guard.cancelTouchGesture();
+        if (!wasCancelled) {
+            if (guard.shouldSpringBack()) {
+                animateBackToCenter(maxOffset);
+            } else {
+                invalidate();
+            }
+        }
     }
 
     private RingingSwipeGuard.HitZone resolveTouchZone(

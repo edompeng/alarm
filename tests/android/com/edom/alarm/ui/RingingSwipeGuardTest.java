@@ -22,6 +22,7 @@ public final class RingingSwipeGuardTest {
         testTapZoneRouting();
         testTapConfirmationAndSlop();
         testKeyboardArmAndConfirm();
+        testMultiTouchCancelsGestureUntilNextSinglePointerDown();
     }
 
     private static void testPowerDismissDisabledByDefault() {
@@ -271,5 +272,75 @@ public final class RingingSwipeGuardTest {
                 "locked guard ignores keyboard arming");
         assertEquals(RingingSwipeGuard.Action.NONE, guard.confirmArmedAction(),
                 "locked guard ignores keyboard confirmation");
+    }
+
+    private static void testMultiTouchCancelsGestureUntilNextSinglePointerDown() {
+        float maxOffset = 200f;
+        float touchSlop = 24f;
+        RingingSwipeGuard guard = new RingingSwipeGuard();
+
+        // Simulate center thumb press followed by second finger pressing on the right
+        // and first finger lifting (pointer handoff).
+        guard.beginSinglePointerTouch();
+        guard.beginDrag();
+        guard.updateDrag(80f, maxOffset);
+        assertTrue(guard.isDragging(), "single-pointer center press starts drag");
+
+        // Second finger lands (ACTION_POINTER_DOWN): cancels active gesture.
+        guard.cancelTouchGesture();
+        assertTrue(guard.isTouchGestureCancelled(), "multi-touch latches gesture cancellation");
+        assertFalse(guard.isDragging(), "multi-touch cancels active thumb drag");
+        assertTrue(guard.shouldSpringBack(), "cancelled mid-drag thumb still requests spring-back");
+
+        // First finger lifts (ACTION_POINTER_UP) and second finger moves/releases on right.
+        assertEquals(80f, guard.updateDrag(200f, maxOffset),
+                "pointer handoff move must not jump thumb offset after multi-touch cancel");
+        assertEquals(RingingSwipeGuard.Action.NONE, guard.endDrag(maxOffset),
+                "pointer handoff release must not dismiss alarm");
+
+        // Subsequent drag/tap attempts remain blocked until the next single-pointer DOWN.
+        guard.beginDrag();
+        assertFalse(guard.isDragging(), "cannot start drag while multi-touch cancel latch is active");
+        assertFalse(guard.beginTap(RingingSwipeGuard.HitZone.DISMISS),
+                "cannot start right-zone tap while multi-touch cancel latch is active");
+        assertEquals(RingingSwipeGuard.Action.NONE,
+                guard.endTap(RingingSwipeGuard.HitZone.DISMISS, 0f, 0f, touchSlop),
+                "blocked tap never triggers dismiss");
+
+        // Keyboard controls remain unaffected even while touch gesture is cancelled.
+        assertTrue(guard.armAction(RingingSwipeGuard.Action.SNOOZE),
+                "keyboard arming remains available during touch cancellation");
+        assertEquals(RingingSwipeGuard.Action.SNOOZE, guard.confirmArmedAction(),
+                "keyboard confirmation remains available during touch cancellation");
+
+        // Next single-pointer DOWN clears the multi-touch cancel latch and restores single-finger drag.
+        guard.setOffsetPx(0f, maxOffset);
+        guard.beginSinglePointerTouch();
+        assertFalse(guard.isTouchGestureCancelled(),
+                "next single-pointer DOWN clears multi-touch cancel latch");
+        guard.beginDrag();
+        assertTrue(guard.isDragging(), "single-pointer drag resumes on next DOWN");
+        guard.updateDrag(180f, maxOffset);
+        assertEquals(RingingSwipeGuard.Action.DISMISS, guard.endDrag(maxOffset),
+                "subsequent single-pointer drag still dismisses normally");
+
+        // Side-zone tap interrupted by a second finger must also cancel without firing.
+        guard.reset();
+        guard.beginSinglePointerTouch();
+        assertTrue(guard.beginTap(RingingSwipeGuard.HitZone.DISMISS),
+                "single-pointer dismiss tap starts");
+        guard.cancelTouchGesture();
+        assertEquals(RingingSwipeGuard.HitZone.NONE, guard.getPendingTapZone(),
+                "multi-touch clears pending side-zone tap");
+        assertEquals(RingingSwipeGuard.Action.NONE,
+                guard.endTap(RingingSwipeGuard.HitZone.DISMISS, 0f, 0f, touchSlop),
+                "multi-touch interrupted tap must not dismiss");
+
+        guard.beginSinglePointerTouch();
+        assertTrue(guard.beginTap(RingingSwipeGuard.HitZone.SNOOZE),
+                "next single-pointer DOWN allows fresh tap");
+        assertEquals(RingingSwipeGuard.Action.SNOOZE,
+                guard.endTap(RingingSwipeGuard.HitZone.SNOOZE, 4f, -4f, touchSlop),
+                "fresh single-pointer snooze tap triggers normally");
     }
 }

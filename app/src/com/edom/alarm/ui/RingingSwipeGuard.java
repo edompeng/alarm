@@ -35,6 +35,7 @@ public final class RingingSwipeGuard {
     private boolean snoozeEnabled = true;
     private boolean locked;
     private boolean dragging;
+    private boolean touchGestureCancelled;
     private float offsetPx;
     private HitZone pendingTapZone = HitZone.NONE;
     private Action armedAction = Action.NONE;
@@ -67,6 +68,7 @@ public final class RingingSwipeGuard {
         this.locked = locked;
         if (locked) {
             dragging = false;
+            touchGestureCancelled = false;
             pendingTapZone = HitZone.NONE;
             armedAction = Action.NONE;
         }
@@ -74,6 +76,28 @@ public final class RingingSwipeGuard {
 
     public boolean isDragging() {
         return dragging;
+    }
+
+    public boolean isTouchGestureCancelled() {
+        return touchGestureCancelled;
+    }
+
+    /**
+     * Marks the start of a fresh single-pointer touch gesture, clearing any
+     * prior multi-touch cancellation latch.
+     */
+    public void beginSinglePointerTouch() {
+        touchGestureCancelled = false;
+    }
+
+    /**
+     * Cancels the current drag or tap gesture when multi-touch is detected and
+     * latches cancellation until the next single-pointer {@code ACTION_DOWN}.
+     */
+    public void cancelTouchGesture() {
+        touchGestureCancelled = true;
+        dragging = false;
+        pendingTapZone = HitZone.NONE;
     }
 
     public float getOffsetPx() {
@@ -89,7 +113,7 @@ public final class RingingSwipeGuard {
     }
 
     public void beginDrag() {
-        if (locked) {
+        if (locked || touchGestureCancelled) {
             return;
         }
         pendingTapZone = HitZone.NONE;
@@ -101,7 +125,7 @@ public final class RingingSwipeGuard {
      * dismiss zone. Returns {@code true} if the zone is actionable.
      */
     public boolean beginTap(HitZone zone) {
-        if (locked || zone == null || zone == HitZone.NONE || zone == HitZone.THUMB) {
+        if (locked || touchGestureCancelled || zone == null || zone == HitZone.NONE || zone == HitZone.THUMB) {
             pendingTapZone = HitZone.NONE;
             return false;
         }
@@ -127,7 +151,7 @@ public final class RingingSwipeGuard {
     public Action endTap(HitZone releaseZone, float deltaX, float deltaY, float touchSlopPx) {
         HitZone downZone = pendingTapZone;
         pendingTapZone = HitZone.NONE;
-        if (locked || downZone == HitZone.NONE || releaseZone != downZone) {
+        if (locked || touchGestureCancelled || downZone == HitZone.NONE || releaseZone != downZone) {
             return Action.NONE;
         }
         if (touchSlopPx < 0f || Float.isNaN(touchSlopPx) || Float.isNaN(deltaX) || Float.isNaN(deltaY)) {
@@ -191,7 +215,7 @@ public final class RingingSwipeGuard {
      * current {@code snoozeEnabled} state.
      */
     public float updateDrag(float rawOffsetPx, float maxOffsetPx) {
-        if (locked || !dragging) {
+        if (locked || touchGestureCancelled || !dragging) {
             return offsetPx;
         }
         offsetPx = clampOffset(rawOffsetPx, maxOffsetPx, snoozeEnabled);
@@ -204,7 +228,7 @@ public final class RingingSwipeGuard {
      * back to center if {@link #shouldSpringBack()} is {@code true}.
      */
     public Action endDrag(float maxOffsetPx) {
-        if (locked || !dragging) {
+        if (locked || touchGestureCancelled || !dragging) {
             dragging = false;
             return Action.NONE;
         }
@@ -223,6 +247,7 @@ public final class RingingSwipeGuard {
     /** Resets drag, tap, and keyboard armed state and returns the thumb offset to center. */
     public void reset() {
         dragging = false;
+        touchGestureCancelled = false;
         offsetPx = 0f;
         pendingTapZone = HitZone.NONE;
         armedAction = Action.NONE;
