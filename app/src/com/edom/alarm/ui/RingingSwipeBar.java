@@ -34,7 +34,7 @@ public final class RingingSwipeBar extends View {
     }
 
     private static final int COLOR_TRACK_BG = 0xFF112B2E;
-    private static final int COLOR_TRACK_BORDER = 0xCC1B3D41;
+    private static final int COLOR_TRACK_BORDER = 0xFF52818A;
     private static final int COLOR_THUMB_BG = 0xFF6FF7D0;
     private static final int COLOR_THUMB_ICON = 0xFF031618;
     private static final int COLOR_SNOOZE_TEXT = 0xFF6FF7D0;
