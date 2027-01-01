@@ -25,6 +25,11 @@
     <string name="volume_action_dismiss">关闭闹钟</string>
     <string name="volume_action_volume">调节音量</string>
     <string name="volume_action_none">无操作</string>
+    <string name="math_challenge_title">数学题关闭闹钟</string>
+    <string name="math_challenge_summary">关闭闹钟前需答对一道算术题</string>
+    <string name="math_challenge_difficulty">题目难度</string>
+    <string name="math_difficulty_easy">简单（加法）</string>
+    <string name="math_difficulty_medium">中等（乘法）</string>
     <string name="delete_expired_alarms">自动删除失效闹钟</string>
     <string name="delete_expired_alarms_summary">单次闹钟响铃结束、或闹钟已无可响铃日期后自动移除（关闭则保留为已关闭状态）</string>
     <string name="advance_lead_time">提前提醒时间</string>
@@ -259,8 +264,14 @@
     <string name="ring_swipe_a11y_dismiss_only">闹钟控制。使用操作以%1$s。</string>
     <string name="volume_snooze">按音量键可稍后提醒</string>
     <string name="volume_dismiss">按音量键可关闭闹钟</string>
+    <string name="volume_dismiss_challenge">按音量键可打开数学题关闭闹钟</string>
     <string name="volume_control_hint">按音量键可调节闹钟音量</string>
     <string name="dismiss_power_hint">按电源键可关闭闹钟</string>
+    <string name="dismiss_power_challenge_hint">按电源键可打开数学题关闭闹钟</string>
+    <string name="math_challenge_prompt">答对算术题以关闭闹钟</string>
+    <string name="math_challenge_answer_hint">输入答案</string>
+    <string name="math_challenge_submit">验证并关闭闹钟</string>
+    <string name="math_challenge_wrong">答案不正确，请重试。</string>
     <string name="alarm_audio_fallback_hint">无法播放铃声 · 已切换振动提醒</string>
     <string name="snooze_success">将在 %1$s 再次响铃</string>
     <string name="alarm_at_time">闹钟 · %1$s</string>

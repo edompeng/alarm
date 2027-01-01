@@ -2,6 +2,7 @@ package com.edom.alarm.core.scheduler;
 
 import com.edom.alarm.core.audio.AlarmAudioCrescendo;
 import com.edom.alarm.core.audio.HapticWaveformFactory;
+import com.edom.alarm.core.challenge.MathChallenge;
 import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
@@ -93,6 +94,8 @@ public final class AlarmBackupCodec {
         public final int ringTimeoutMinutes;
         public final boolean powerButtonDismissEnabled;
         public final String volumeKeyAction;
+        public final boolean mathChallengeEnabled;
+        public final int mathChallengeDifficulty;
         public final boolean deleteExpiredAlarmsEnabled;
         public final String holidaySyncUrl;
         public final List<NapPreset> quickNapPresets;
@@ -144,6 +147,9 @@ public final class AlarmBackupCodec {
                     snoozeMaxCount,
                     ringTimeoutMinutes,
                     powerButtonDismissEnabled,
+                    RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                    MathChallenge.DEFAULT_ENABLED,
+                    MathChallenge.DEFAULT_DIFFICULTY,
                     deleteExpiredAlarmsEnabled,
                     holidaySyncUrl,
                     quickNapPresets,
@@ -199,6 +205,9 @@ public final class AlarmBackupCodec {
                     snoozeMaxCount,
                     RingTimeoutPolicy.DEFAULT_MINUTES,
                     powerButtonDismissEnabled,
+                    RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                    MathChallenge.DEFAULT_ENABLED,
+                    MathChallenge.DEFAULT_DIFFICULTY,
                     deleteExpiredAlarmsEnabled,
                     holidaySyncUrl,
                     quickNapPresets,
@@ -229,11 +238,45 @@ public final class AlarmBackupCodec {
                     ringTimeoutMinutes,
                     powerButtonDismissEnabled,
                     RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                    MathChallenge.DEFAULT_ENABLED,
+                    MathChallenge.DEFAULT_DIFFICULTY,
                     deleteExpiredAlarmsEnabled,
                     holidaySyncUrl,
                     quickNapPresets,
                     cachedHolidayDates,
                     cachedWorkdayDates,
+                    CrescendoPolicy.DEFAULT_SECONDS);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                boolean powerButtonDismissEnabled,
+                String volumeKeyAction,
+                boolean mathChallengeEnabled,
+                int mathChallengeDifficulty,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    RingTimeoutPolicy.DEFAULT_MINUTES,
+                    powerButtonDismissEnabled,
+                    volumeKeyAction,
+                    mathChallengeEnabled,
+                    mathChallengeDifficulty,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    Collections.emptySet(),
+                    Collections.emptySet(),
                     CrescendoPolicy.DEFAULT_SECONDS);
         }
 
@@ -260,6 +303,8 @@ public final class AlarmBackupCodec {
                     ringTimeoutMinutes,
                     powerButtonDismissEnabled,
                     RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                    MathChallenge.DEFAULT_ENABLED,
+                    MathChallenge.DEFAULT_DIFFICULTY,
                     deleteExpiredAlarmsEnabled,
                     holidaySyncUrl,
                     quickNapPresets,
@@ -291,6 +336,42 @@ public final class AlarmBackupCodec {
                     ringTimeoutMinutes,
                     powerButtonDismissEnabled,
                     volumeKeyAction,
+                    MathChallenge.DEFAULT_ENABLED,
+                    MathChallenge.DEFAULT_DIFFICULTY,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates,
+                    CrescendoPolicy.DEFAULT_SECONDS);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                boolean powerButtonDismissEnabled,
+                String volumeKeyAction,
+                boolean mathChallengeEnabled,
+                int mathChallengeDifficulty,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    RingTimeoutPolicy.DEFAULT_MINUTES,
+                    powerButtonDismissEnabled,
+                    volumeKeyAction,
+                    mathChallengeEnabled,
+                    mathChallengeDifficulty,
                     deleteExpiredAlarmsEnabled,
                     holidaySyncUrl,
                     quickNapPresets,
@@ -308,6 +389,43 @@ public final class AlarmBackupCodec {
                 int ringTimeoutMinutes,
                 boolean powerButtonDismissEnabled,
                 String volumeKeyAction,
+                boolean mathChallengeEnabled,
+                int mathChallengeDifficulty,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    ringTimeoutMinutes,
+                    powerButtonDismissEnabled,
+                    volumeKeyAction,
+                    mathChallengeEnabled,
+                    mathChallengeDifficulty,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates,
+                    CrescendoPolicy.DEFAULT_SECONDS);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                int ringTimeoutMinutes,
+                boolean powerButtonDismissEnabled,
+                String volumeKeyAction,
+                boolean mathChallengeEnabled,
+                int mathChallengeDifficulty,
                 boolean deleteExpiredAlarmsEnabled,
                 String holidaySyncUrl,
                 List<NapPreset> quickNapPresets,
@@ -323,6 +441,9 @@ public final class AlarmBackupCodec {
             this.powerButtonDismissEnabled = powerButtonDismissEnabled;
             this.volumeKeyAction =
                     RingingKeyPolicy.VolumeAction.fromPreference(volumeKeyAction).toPreference();
+            this.mathChallengeEnabled = mathChallengeEnabled;
+            this.mathChallengeDifficulty =
+                    MathChallenge.normalizeDifficulty(mathChallengeDifficulty);
             this.deleteExpiredAlarmsEnabled = deleteExpiredAlarmsEnabled;
             this.holidaySyncUrl = validateHolidayUrl(holidaySyncUrl);
             if (quickNapPresets == null || quickNapPresets.size() != NAP_PRESET_COUNT) {
@@ -743,6 +864,8 @@ public final class AlarmBackupCodec {
         appendField(out, 4, "ringTimeoutMinutes", s.ringTimeoutMinutes, true);
         appendBoolField(out, 4, "powerButtonDismissEnabled", s.powerButtonDismissEnabled, true);
         appendStringField(out, 4, "volumeKeyAction", s.volumeKeyAction, true);
+        appendBoolField(out, 4, "mathChallengeEnabled", s.mathChallengeEnabled, true);
+        appendField(out, 4, "mathChallengeDifficulty", s.mathChallengeDifficulty, true);
         appendBoolField(out, 4, "deleteExpiredAlarmsEnabled", s.deleteExpiredAlarmsEnabled, true);
         appendField(out, 4, "crescendoSeconds", s.crescendoSeconds, true);
         appendStringField(out, 4, "holidaySyncUrl", s.holidaySyncUrl, true);
@@ -910,6 +1033,10 @@ public final class AlarmBackupCodec {
                     ? map.get("volumeKeyAction")
                     : map.get(RingingKeyPolicy.KEY_VOLUME_ACTION);
             String volumeKeyAction = decodeVolumeKeyAction(rawVolumeKeyAction);
+            boolean mathChallengeEnabled =
+                    decodeMathChallengeEnabled(map.get("mathChallengeEnabled"));
+            int mathChallengeDifficulty =
+                    decodeMathChallengeDifficulty(map.get("mathChallengeDifficulty"));
             boolean deleteExpired = map.containsKey("deleteExpiredAlarmsEnabled")
                     ? requireBoolean(map.get("deleteExpiredAlarmsEnabled"),
                             "settings.deleteExpiredAlarmsEnabled")
@@ -957,6 +1084,8 @@ public final class AlarmBackupCodec {
                     ringTimeoutMinutes,
                     powerDismiss,
                     volumeKeyAction,
+                    mathChallengeEnabled,
+                    mathChallengeDifficulty,
                     deleteExpired,
                     holidayUrl,
                     presets,
@@ -1129,6 +1258,22 @@ public final class AlarmBackupCodec {
         return RingingKeyPolicy.DEFAULT_VOLUME_ACTION;
     }
 
+    private static boolean decodeMathChallengeEnabled(Object raw) {
+        if (raw instanceof Boolean) {
+            return (Boolean) raw;
+        }
+        return MathChallenge.DEFAULT_ENABLED;
+    }
+
+    private static int decodeMathChallengeDifficulty(Object raw) {
+        if (raw instanceof Long) {
+            long value = (Long) raw;
+            if (value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE) {
+                return MathChallenge.normalizeDifficulty((int) value);
+            }
+        }
+        return MathChallenge.DEFAULT_DIFFICULTY;
+    }
     private static String validateLanguage(String value) {
         if (LANG_SYSTEM.equals(value) || LANG_ZH.equals(value) || LANG_EN.equals(value)) {
             return value;

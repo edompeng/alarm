@@ -17,7 +17,6 @@ public final class RingingKeyPolicy {
 
     public static final String KEY_MATH_CHALLENGE_ENABLED = "math_challenge_enabled";
     public static final boolean DEFAULT_MATH_CHALLENGE_ENABLED = false;
-
     private RingingKeyPolicy() {}
 
     /** User-configurable behavior for pressing volume up/down on the ringing screen. */
@@ -115,5 +114,15 @@ public final class RingingKeyPolicy {
     /** Resolves tapping the Dismiss action button on the ringing notification. */
     public static ActionOutcome resolveNotificationDismiss(boolean mathChallengeEnabled) {
         return resolveDismissRequest(mathChallengeEnabled);
+    }
+
+    /**
+     * Returns {@code true} when a fallback ringing notification may bind its delete intent to
+     * immediate claim-timeout completion. When the math challenge is enabled, swiping away an
+     * ongoing fallback notification must not complete the occurrence and bypass the challenge;
+     * the independent scheduled safety timeout still finalizes unattended claims.
+     */
+    public static boolean shouldBindFallbackDeleteToTimeout(boolean mathChallengeEnabled) {
+        return !mathChallengeEnabled;
     }
 }
