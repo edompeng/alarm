@@ -50,6 +50,8 @@ public final class BackupTransferCoordinatorTest {
         activityFinishingOrDestroyedAllowsDurableCompletionWithoutUiCallback();
         rotationMidTransferUnlocksButtonsAndDeliversImportRefreshOutcome();
         errorsResetInFlightStateAndDeliverMainThreadCallbacks();
+        pendingConfirmationSurvivesRotationAndPreservesExpectedExistingUntilChoiceOrCancel();
+        postCommitIncompleteReconcileAndExceptionsPreserveCommitAndAllowScheduleOnlyRetry();
     }
 
     private static void exportImportReadAndApplyExecuteOffMainThreadAndStayUnder16msBudget()
@@ -618,6 +620,253 @@ public final class BackupTransferCoordinatorTest {
                     applyError.get() instanceof IllegalStateException,
                     "RuntimeException propagated to main thread");
             AlarmDeliveryTestSupport.assertFalse(coordinator.isInFlight(), "idle after apply error");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void
+            pendingConfirmationSurvivesRotationAndPreservesExpectedExistingUntilChoiceOrCancel()
+                    throws Exception {
+        ExecutorService executor = newNamedSingleThreadExecutor();
+        BlockingQueue<Runnable> mainQueue = new LinkedBlockingQueue<>();
+        try {
+            BackupTransferCoordinator coordinator =
+                    new BackupTransferCoordinator(executor, mainQueue::add);
+            InMemoryPersistence persistence = new InMemoryPersistence();
+            SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+            List<StoredAlarm> initialAlarms = buildFiftyAlarmsSharingThreeCustomUris().subList(0, 2);
+            persistence.writeAlarms(initialAlarms);
+            List<StoredAlarm> expectedSnapshot = store.loadAll();
+
+            BackupDocument importDoc = new BackupDocument(
+                    AlarmBackupCodec.SCHEMA_VERSION,
+                    1_750_000_000_000L,
+                    sampleSettings(),
+                    buildFiftyAlarmsSharingThreeCustomUris().subList(2, 5));
+
+            // 1. Read succeeds and stores pending confirmation in app-scoped coordinator.
+            coordinator.setPendingConfirmation(
+                    new BackupTransferCoordinator.PendingImportConfirmation(
+                            importDoc, expectedSnapshot, false));
+
+            // 2. Simulate rotation: old Activity dismisses its dialog without clearing coordinator;
+            // recreated Activity reads pendingConfirmation() and preserves expectedExisting.
+            BackupTransferCoordinator.PendingImportConfirmation restored =
+                    coordinator.pendingConfirmation();
+            AlarmDeliveryTestSupport.assertTrue(
+                    restored != null, "pending confirmation survives Activity rotation");
+            AlarmDeliveryTestSupport.assertEquals(
+                    3, restored.document.alarms.size(), "pending document alarms preserved");
+            AlarmDeliveryTestSupport.assertEquals(
+                    2, restored.expectedExisting.size(), "expectedExisting snapshot preserved");
+            AlarmDeliveryTestSupport.assertFalse(
+                    restored.concurrentChangeDetected, "initial confirmation is not a conflict");
+
+            // 3. Concurrent change occurs while dialog is open; user confirms Replace after rotation.
+            List<StoredAlarm> concurrentlyModified = new ArrayList<>(initialAlarms);
+            concurrentlyModified.add(buildFiftyAlarmsSharingThreeCustomUris().get(10));
+            persistence.writeAlarms(concurrentlyModified);
+
+            ImportCommitResult conflictCommit = store.applyBackupImportAtomically(
+                    restored.document.alarms,
+                    ImportMode.REPLACE,
+                    restored.expectedExisting,
+                    uri -> true,
+                    "Default Alarm Sound");
+            AlarmDeliveryTestSupport.assertFalse(
+                    conflictCommit.committed, "concurrent modification blocks stale snapshot commit");
+            AlarmDeliveryTestSupport.assertTrue(
+                    conflictCommit.conflictDetected, "conflict detected using preserved snapshot");
+
+            // Store conflict confirmation and verify it also survives another rotation.
+            coordinator.setPendingConfirmation(
+                    new BackupTransferCoordinator.PendingImportConfirmation(
+                            restored.document, conflictCommit.previousAlarms, true));
+            BackupTransferCoordinator.PendingImportConfirmation restoredConflict =
+                    coordinator.pendingConfirmation();
+            AlarmDeliveryTestSupport.assertTrue(
+                    restoredConflict != null && restoredConflict.concurrentChangeDetected,
+                    "conflict confirmation survives rotation");
+            AlarmDeliveryTestSupport.assertEquals(
+                    3,
+                    restoredConflict.expectedExisting.size(),
+                    "updated snapshot preserved for conflict confirmation");
+
+            // 4. Explicit cancel clears pending confirmation.
+            coordinator.clearPendingConfirmation();
+            AlarmDeliveryTestSupport.assertTrue(
+                    coordinator.pendingConfirmation() == null,
+                    "explicit cancel clears pending confirmation");
+
+            // 5. Starting a new transfer also clears any stale pending confirmation.
+            coordinator.setPendingConfirmation(
+                    new BackupTransferCoordinator.PendingImportConfirmation(
+                            importDoc, expectedSnapshot, false));
+            coordinator.startExport(() -> {}, () -> true, ignored -> {});
+            drainOneMainTask(mainQueue);
+            AlarmDeliveryTestSupport.assertTrue(
+                    coordinator.pendingConfirmation() == null,
+                    "starting a new transfer clears stale pending confirmation");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void
+            postCommitIncompleteReconcileAndExceptionsPreserveCommitAndAllowScheduleOnlyRetry()
+                    throws Exception {
+        ExecutorService executor = newNamedSingleThreadExecutor();
+        BlockingQueue<Runnable> mainQueue = new LinkedBlockingQueue<>();
+        try {
+            BackupTransferCoordinator coordinator =
+                    new BackupTransferCoordinator(executor, mainQueue::add);
+            InMemoryPersistence persistence = new InMemoryPersistence();
+            SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+            List<StoredAlarm> importedAlarms =
+                    buildFiftyAlarmsSharingThreeCustomUris().subList(0, 3);
+
+            AtomicBoolean failScheduling = new AtomicBoolean(true);
+            AtomicInteger importCommitCalls = new AtomicInteger();
+            AtomicInteger scheduleAttempts = new AtomicInteger();
+
+            AlarmRegistrationGateway flakyGateway = new AlarmRegistrationGateway() {
+                @Override
+                public Registration schedule(StoredAlarm alarm) {
+                    scheduleAttempts.incrementAndGet();
+                    if (failScheduling.get()) {
+                        throw new SecurityException("exact alarm revoked temporarily");
+                    }
+                    return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs,
+                            RegistrationMode.EXACT_ALARM_CLOCK, 1, "act", "uri", "");
+                }
+
+                @Override public void cancel(long alarmId) {}
+                @Override public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+                @Override public void cancelAdvanceNotification(long alarmId) {}
+            };
+            AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                    store,
+                    new DefaultNextOccurrenceCalculator(date -> true),
+                    flakyGateway,
+                    () -> 1_750_000_000_000L,
+                    () -> ZoneId.of("UTC"),
+                    alarm -> false);
+
+            // 1. Import commit succeeds, but post-commit reconcile has failed alarms -> incomplete,
+            //    NOT onError (must never misreport as file read failed).
+            AtomicReference<BackupTransferCoordinator.ReconcileOutcome> applyOutcomeRef =
+                    new AtomicReference<>();
+            boolean applyStarted = coordinator.startImportApply(
+                    () -> {
+                        importCommitCalls.incrementAndGet();
+                        ImportCommitResult commit = store.applyBackupImportAtomically(
+                                importedAlarms,
+                                ImportMode.REPLACE,
+                                Collections.emptyList(),
+                                uri -> true,
+                                "Default Alarm Sound");
+                        AlarmDeliveryTestSupport.assertTrue(commit.committed, "import committed");
+                        return BackupTransferCoordinator.runPostCommitReconcile(
+                                () -> reconciler.reconcile(ReconcileReason.BACKUP_RESTORED),
+                                () -> {});
+                    },
+                    () -> true,
+                    new BackupTransferCoordinator.ImportApplyCallback<
+                            BackupTransferCoordinator.ReconcileOutcome>() {
+                        @Override
+                        public void onSuccess(BackupTransferCoordinator.ReconcileOutcome result) {
+                            applyOutcomeRef.set(result);
+                        }
+
+                        @Override
+                        public void onError(RuntimeException error) {
+                            throw new AssertionError("post-commit failure must not hit onError", error);
+                        }
+                    });
+            AlarmDeliveryTestSupport.assertTrue(applyStarted, "import apply started");
+            drainOneMainTask(mainQueue);
+
+            BackupTransferCoordinator.ReconcileOutcome firstOutcome = applyOutcomeRef.get();
+            AlarmDeliveryTestSupport.assertTrue(firstOutcome != null, "apply outcome delivered");
+            AlarmDeliveryTestSupport.assertFalse(
+                    firstOutcome.complete,
+                    "incomplete reconcile report must not be reported as full success");
+            AlarmDeliveryTestSupport.assertEquals(
+                    3, firstOutcome.failedAlarmCount, "all 3 failed alarm IDs recorded");
+            AlarmDeliveryTestSupport.assertEquals(
+                    3, store.loadAll().size(), "imported alarms remain durably committed");
+
+            // Pending schedule retry state survives Activity rotation.
+            coordinator.setPendingScheduleRetry(
+                    new BackupTransferCoordinator.PendingScheduleRetry(3, 0, 3));
+            AlarmDeliveryTestSupport.assertTrue(
+                    coordinator.pendingScheduleRetry() != null
+                            && coordinator.pendingScheduleRetry().importedAlarmCount == 3,
+                    "pending schedule retry preserved across rotation");
+
+            // 2. Schedule-only retry succeeds once gateway recovers, WITHOUT re-running import commit.
+            failScheduling.set(false);
+            AtomicBoolean uiActive = new AtomicBoolean(false); // Also test rotation mid-retry!
+            boolean retryStarted = coordinator.startScheduleRetry(
+                    () -> BackupTransferCoordinator.runPostCommitReconcile(
+                            () -> reconciler.reconcile(ReconcileReason.BACKUP_RESTORED),
+                            () -> {}),
+                    uiActive::get,
+                    new BackupTransferCoordinator.ImportApplyCallback<
+                            BackupTransferCoordinator.ReconcileOutcome>() {
+                        @Override public void onSuccess(BackupTransferCoordinator.ReconcileOutcome r) {}
+                        @Override public void onError(RuntimeException error) {}
+                    });
+            AlarmDeliveryTestSupport.assertTrue(retryStarted, "schedule retry started");
+            long retryTransferId = coordinator.activeTransferId();
+            drainOneMainTask(mainQueue);
+
+            BackupTransferCoordinator.PendingOutcome bufferedRetry =
+                    coordinator.consumePendingOutcome(retryTransferId);
+            AlarmDeliveryTestSupport.assertTrue(
+                    bufferedRetry != null
+                            && bufferedRetry.kind == BackupTransferCoordinator.TransferKind.SCHEDULE_RETRY,
+                    "schedule retry outcome buffered with SCHEDULE_RETRY kind");
+            BackupTransferCoordinator.ReconcileOutcome retryOutcome =
+                    (BackupTransferCoordinator.ReconcileOutcome) bufferedRetry.result;
+            AlarmDeliveryTestSupport.assertTrue(
+                    retryOutcome != null && retryOutcome.complete && retryOutcome.failedAlarmCount == 0,
+                    "schedule-only retry completed all alarms");
+            AlarmDeliveryTestSupport.assertEquals(
+                    1, importCommitCalls.get(), "schedule retry must never re-run import commit");
+            AlarmDeliveryTestSupport.assertEquals(
+                    6, scheduleAttempts.get(), "reconciler retried scheduling all 3 alarms");
+
+            // 3. Post-commit reconcile throwing RuntimeException is isolated as incomplete (not throw).
+            BackupTransferCoordinator.ReconcileOutcome reconcileExceptionOutcome =
+                    BackupTransferCoordinator.runPostCommitReconcile(
+                            () -> {
+                                throw new IllegalStateException("reconciler crashed");
+                            },
+                            () -> {});
+            AlarmDeliveryTestSupport.assertFalse(
+                    reconcileExceptionOutcome.complete, "reconcile exception marks incomplete");
+            AlarmDeliveryTestSupport.assertTrue(
+                    reconcileExceptionOutcome.reconcileThrew, "reconcile exception recorded");
+
+            // 4. Post-commit cleanup (e.g. pruneUnreferencedPermissions) throwing RuntimeException
+            //    is isolated and never reported as import read failure.
+            BackupTransferCoordinator.ReconcileOutcome cleanupExceptionOutcome =
+                    BackupTransferCoordinator.runPostCommitReconcile(
+                            () -> new ReconcileReport(
+                                    ReconcileReason.BACKUP_RESTORED,
+                                    true,
+                                    Collections.emptyList(),
+                                    Collections.emptyList(),
+                                    1_750_000_000_000L),
+                            () -> {
+                                throw new SecurityException("persistable URI grant already gone");
+                            });
+            AlarmDeliveryTestSupport.assertTrue(
+                    cleanupExceptionOutcome.complete, "cleanup exception does not fail completed schedule");
+            AlarmDeliveryTestSupport.assertTrue(
+                    cleanupExceptionOutcome.cleanupThrew, "cleanup exception recorded safely");
         } finally {
             executor.shutdownNow();
         }

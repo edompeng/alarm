@@ -173,6 +173,8 @@ public final class SettingsActivity extends Activity {
             mInitialLanguage = LocalizationManager.getLanguage(this);
             if (!mBackupCoordinator.isInFlight()) {
                 mBackupCoordinator.clearPendingOutcome();
+                mBackupCoordinator.clearPendingConfirmation();
+                mBackupCoordinator.clearPendingScheduleRetry();
             }
         }
 
@@ -669,11 +671,27 @@ public final class SettingsActivity extends Activity {
     private static final class BackupImportApplyOutcome {
         final BackupDocument document;
         final AlarmBackupStorage.ImportResult result;
+        final BackupTransferCoordinator.ReconcileOutcome reconcileOutcome;
 
         BackupImportApplyOutcome(
-                BackupDocument document, AlarmBackupStorage.ImportResult result) {
+                BackupDocument document,
+                AlarmBackupStorage.ImportResult result,
+                BackupTransferCoordinator.ReconcileOutcome reconcileOutcome) {
             this.document = document;
             this.result = result;
+            this.reconcileOutcome = reconcileOutcome;
+        }
+    }
+
+    private static final class BackupScheduleRetryOutcome {
+        final BackupTransferCoordinator.PendingScheduleRetry context;
+        final BackupTransferCoordinator.ReconcileOutcome reconcileOutcome;
+
+        BackupScheduleRetryOutcome(
+                BackupTransferCoordinator.PendingScheduleRetry context,
+                BackupTransferCoordinator.ReconcileOutcome reconcileOutcome) {
+            this.context = context;
+            this.reconcileOutcome = reconcileOutcome;
         }
     }
 
@@ -772,7 +790,10 @@ public final class SettingsActivity extends Activity {
             return;
         }
         if (!outcome.existingSnapshot.isEmpty()) {
-            promptImportMode(outcome.document, outcome.existingSnapshot, false);
+            mBackupCoordinator.setPendingConfirmation(
+                    new BackupTransferCoordinator.PendingImportConfirmation(
+                            outcome.document, outcome.existingSnapshot, false));
+            renderPendingBackupDialog();
         } else {
             applyBackupImport(outcome.document, ImportMode.REPLACE, outcome.existingSnapshot);
         }
@@ -795,27 +816,64 @@ public final class SettingsActivity extends Activity {
         showImportError(errorRes);
     }
 
-    private void promptImportMode(
-            BackupDocument document,
-            List<StoredAlarm> expectedExisting,
-            boolean concurrentChangeDetected) {
-        if (!isUiActive()) {
+    private void showPendingConfirmationDialog(
+            BackupTransferCoordinator.PendingImportConfirmation pending) {
+        if (!isUiActive() || pending == null) {
             return;
         }
         dismissBackupDialog();
-        int messageRes = concurrentChangeDetected
+        int messageRes = pending.concurrentChangeDetected
                 ? R.string.backup_import_conflict_message
                 : R.string.backup_import_mode_message;
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.backup_import_mode_title)
-                .setMessage(getString(messageRes, document.alarms.size()))
-                .setPositiveButton(R.string.backup_import_merge,
-                        (d, which) -> applyBackupImport(document, ImportMode.MERGE, expectedExisting))
-                .setNegativeButton(R.string.backup_import_replace,
-                        (d, which) -> applyBackupImport(document, ImportMode.REPLACE, expectedExisting))
-                .setNeutralButton(R.string.cancel, null)
+                .setMessage(getString(messageRes, pending.document.alarms.size()))
+                .setPositiveButton(R.string.backup_import_merge, (d, which) -> {
+                    mBackupCoordinator.clearPendingConfirmation();
+                    applyBackupImport(
+                            pending.document, ImportMode.MERGE, pending.expectedExisting);
+                })
+                .setNegativeButton(R.string.backup_import_replace, (d, which) -> {
+                    mBackupCoordinator.clearPendingConfirmation();
+                    applyBackupImport(
+                            pending.document, ImportMode.REPLACE, pending.expectedExisting);
+                })
+                .setNeutralButton(
+                        R.string.cancel, (d, which) -> mBackupCoordinator.clearPendingConfirmation())
+                .setOnCancelListener(d -> mBackupCoordinator.clearPendingConfirmation())
                 .create();
         showBackupDialog(dialog);
+    }
+
+    private void showPendingScheduleRetryDialog(
+            BackupTransferCoordinator.PendingScheduleRetry pending) {
+        if (!isUiActive() || pending == null) {
+            return;
+        }
+        dismissBackupDialog();
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.backup_import_schedule_incomplete_title)
+                .setMessage(buildScheduleIncompleteMessage(pending))
+                .setPositiveButton(R.string.backup_import_retry_schedule, (d, which) -> {
+                    mBackupCoordinator.clearPendingScheduleRetry();
+                    retryBackupScheduling(pending);
+                })
+                .setNegativeButton(
+                        R.string.cancel, (d, which) -> mBackupCoordinator.clearPendingScheduleRetry())
+                .setOnCancelListener(d -> mBackupCoordinator.clearPendingScheduleRetry())
+                .create();
+        showBackupDialog(dialog);
+    }
+
+    private String buildScheduleIncompleteMessage(
+            BackupTransferCoordinator.PendingScheduleRetry pending) {
+        String message = getString(
+                R.string.backup_import_schedule_incomplete_message, pending.importedAlarmCount);
+        if (pending.ringtoneFallbackCount > 0) {
+            message = message + "\n" + getString(
+                    R.string.backup_import_ringtone_fallback, pending.ringtoneFallbackCount);
+        }
+        return message;
     }
 
     private void applyBackupImport(
@@ -830,12 +888,17 @@ public final class SettingsActivity extends Activity {
                             document,
                             mode,
                             expectedExisting);
-                    if (!importResult.conflictDetected) {
-                        mApplication.reconciler().reconcile(ReconcileReason.BACKUP_RESTORED);
-                        mApplication.ringtoneUriPermissionManager()
-                                .pruneUnreferencedPermissions(mApplication.alarmStore().loadAll());
+                    if (importResult.conflictDetected) {
+                        return new BackupImportApplyOutcome(document, importResult, null);
                     }
-                    return new BackupImportApplyOutcome(document, importResult);
+                    BackupTransferCoordinator.ReconcileOutcome reconcileOutcome =
+                            BackupTransferCoordinator.runPostCommitReconcile(
+                                    () -> mApplication.reconciler()
+                                            .reconcile(ReconcileReason.BACKUP_RESTORED),
+                                    () -> mApplication.ringtoneUriPermissionManager()
+                                            .pruneUnreferencedPermissions(
+                                                    mApplication.alarmStore().loadAll()));
+                    return new BackupImportApplyOutcome(document, importResult, reconcileOutcome);
                 },
                 this::isUiActive,
                 new BackupTransferCoordinator.ImportApplyCallback<BackupImportApplyOutcome>() {
@@ -848,7 +911,38 @@ public final class SettingsActivity extends Activity {
                     @Override
                     public void onError(RuntimeException error) {
                         mObservedTransferId = 0L;
-                        showImportError(R.string.backup_import_read_failed);
+                        showImportError(R.string.backup_import_apply_failed);
+                    }
+                });
+        if (started) {
+            mObservedTransferId = mBackupCoordinator.activeTransferId();
+        }
+    }
+
+    private void retryBackupScheduling(BackupTransferCoordinator.PendingScheduleRetry context) {
+        boolean started = mBackupCoordinator.startScheduleRetry(
+                () -> {
+                    BackupTransferCoordinator.ReconcileOutcome reconcileOutcome =
+                            BackupTransferCoordinator.runPostCommitReconcile(
+                                    () -> mApplication.reconciler()
+                                            .reconcile(ReconcileReason.BACKUP_RESTORED),
+                                    () -> mApplication.ringtoneUriPermissionManager()
+                                            .pruneUnreferencedPermissions(
+                                                    mApplication.alarmStore().loadAll()));
+                    return new BackupScheduleRetryOutcome(context, reconcileOutcome);
+                },
+                this::isUiActive,
+                new BackupTransferCoordinator.ImportApplyCallback<BackupScheduleRetryOutcome>() {
+                    @Override
+                    public void onSuccess(BackupScheduleRetryOutcome outcome) {
+                        mObservedTransferId = 0L;
+                        handleScheduleRetrySuccess(outcome);
+                    }
+
+                    @Override
+                    public void onError(RuntimeException error) {
+                        mObservedTransferId = 0L;
+                        handleScheduleRetryFailure(context);
                     }
                 });
         if (started) {
@@ -862,7 +956,10 @@ public final class SettingsActivity extends Activity {
         }
         AlarmBackupStorage.ImportResult result = outcome.result;
         if (result.conflictDetected) {
-            promptImportMode(outcome.document, result.latestExistingAlarms, true);
+            mBackupCoordinator.setPendingConfirmation(
+                    new BackupTransferCoordinator.PendingImportConfirmation(
+                            outcome.document, result.latestExistingAlarms, true));
+            renderPendingBackupDialog();
             return;
         }
         if (result.holidayUrlChanged) {
@@ -874,17 +971,69 @@ public final class SettingsActivity extends Activity {
         mBackupRestored = true;
         mAdvanceChanged = true;
         updateResultIntent();
-        String message = getString(R.string.backup_import_success, result.importedAlarmCount);
-        if (result.ringtoneFallbackCount > 0) {
-            message = message + "\n" + getString(
-                    R.string.backup_import_ringtone_fallback, result.ringtoneFallbackCount);
+        boolean scheduleComplete =
+                outcome.reconcileOutcome != null && outcome.reconcileOutcome.complete;
+        if (scheduleComplete) {
+            mBackupCoordinator.clearPendingScheduleRetry();
+            String message = getString(R.string.backup_import_success, result.importedAlarmCount);
+            if (result.ringtoneFallbackCount > 0) {
+                message = message + "\n" + getString(
+                        R.string.backup_import_ringtone_fallback, result.ringtoneFallbackCount);
+            }
+            AccessibilityFeedback.showBannerStatus(mStatusBanner, message);
+            if (result.languageChanged) {
+                recreate();
+                return;
+            }
+            bindPreferences();
+            return;
         }
-        AccessibilityFeedback.showBannerStatus(mStatusBanner, message);
+
+        int failedAlarmCount =
+                outcome.reconcileOutcome != null ? outcome.reconcileOutcome.failedAlarmCount : 0;
+        BackupTransferCoordinator.PendingScheduleRetry retry =
+                new BackupTransferCoordinator.PendingScheduleRetry(
+                        result.importedAlarmCount, result.ringtoneFallbackCount, failedAlarmCount);
+        mBackupCoordinator.setPendingScheduleRetry(retry);
+        AccessibilityFeedback.showBannerError(
+                mStatusBanner, buildScheduleIncompleteMessage(retry));
         if (result.languageChanged) {
             recreate();
             return;
         }
         bindPreferences();
+        renderPendingBackupDialog();
+    }
+
+    private void handleScheduleRetrySuccess(BackupScheduleRetryOutcome outcome) {
+        if (!isUiActive() || outcome == null) {
+            return;
+        }
+        if (outcome.reconcileOutcome != null && outcome.reconcileOutcome.complete) {
+            mBackupCoordinator.clearPendingScheduleRetry();
+            AccessibilityFeedback.showBannerStatus(
+                    mStatusBanner, R.string.backup_import_schedule_retry_success);
+            return;
+        }
+        int failedAlarmCount =
+                outcome.reconcileOutcome != null ? outcome.reconcileOutcome.failedAlarmCount : 0;
+        BackupTransferCoordinator.PendingScheduleRetry nextRetry =
+                new BackupTransferCoordinator.PendingScheduleRetry(
+                        outcome.context.importedAlarmCount,
+                        outcome.context.ringtoneFallbackCount,
+                        failedAlarmCount);
+        handleScheduleRetryFailure(nextRetry);
+    }
+
+    private void handleScheduleRetryFailure(
+            BackupTransferCoordinator.PendingScheduleRetry retry) {
+        if (!isUiActive() || retry == null) {
+            return;
+        }
+        mBackupCoordinator.setPendingScheduleRetry(retry);
+        AccessibilityFeedback.showBannerError(
+                mStatusBanner, buildScheduleIncompleteMessage(retry));
+        renderPendingBackupDialog();
     }
 
     private void renderBackupState() {
@@ -896,16 +1045,38 @@ public final class SettingsActivity extends Activity {
             }
         }
         updateBackupButtonsEnabled();
-        if (inFlight || !isUiActive() || mObservedTransferId <= 0L) {
+        if (inFlight || !isUiActive()) {
             return;
         }
-        BackupTransferCoordinator.PendingOutcome outcome =
-                mBackupCoordinator.consumePendingOutcome(mObservedTransferId);
-        if (outcome == null) {
+        if (mObservedTransferId > 0L) {
+            BackupTransferCoordinator.PendingOutcome outcome =
+                    mBackupCoordinator.consumePendingOutcome(mObservedTransferId);
+            if (outcome != null) {
+                mObservedTransferId = 0L;
+                handlePendingBackupOutcome(outcome);
+            }
+        }
+        renderPendingBackupDialog();
+    }
+
+    private void renderPendingBackupDialog() {
+        if (!isUiActive() || mBackupCoordinator.isInFlight()) {
             return;
         }
-        mObservedTransferId = 0L;
-        handlePendingBackupOutcome(outcome);
+        if (mBackupDialog != null && mBackupDialog.isShowing()) {
+            return;
+        }
+        BackupTransferCoordinator.PendingImportConfirmation pendingConfirmation =
+                mBackupCoordinator.pendingConfirmation();
+        if (pendingConfirmation != null) {
+            showPendingConfirmationDialog(pendingConfirmation);
+            return;
+        }
+        BackupTransferCoordinator.PendingScheduleRetry pendingScheduleRetry =
+                mBackupCoordinator.pendingScheduleRetry();
+        if (pendingScheduleRetry != null) {
+            showPendingScheduleRetryDialog(pendingScheduleRetry);
+        }
     }
 
     private void handlePendingBackupOutcome(BackupTransferCoordinator.PendingOutcome outcome) {
@@ -919,9 +1090,13 @@ public final class SettingsActivity extends Activity {
             }
         } else if (outcome.kind == BackupTransferCoordinator.TransferKind.IMPORT_APPLY) {
             if (outcome.error != null) {
-                showImportError(R.string.backup_import_read_failed);
+                showImportError(R.string.backup_import_apply_failed);
             } else if (outcome.result instanceof BackupImportApplyOutcome) {
                 handleImportApplySuccess((BackupImportApplyOutcome) outcome.result);
+            }
+        } else if (outcome.kind == BackupTransferCoordinator.TransferKind.SCHEDULE_RETRY) {
+            if (outcome.result instanceof BackupScheduleRetryOutcome) {
+                handleScheduleRetrySuccess((BackupScheduleRetryOutcome) outcome.result);
             }
         }
     }

@@ -204,13 +204,24 @@ test_vacation_calendar_skip_flow() {
 }
 run_step "Verifying long-press Vacation Mode calendar date selection and badge" test_vacation_calendar_skip_flow
 
-# Step 20: Settings Dialog & Dynamic Language Switching
+# Step 20: Settings Screen Auto-Save & Dynamic Language Switching
 # shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_settings_and_language_switch() {
-    open_test_app && alarm_ui tap btn_settings && alarm_ui tap rb_lang_en \
-        && alarm_ui tap btn_save_settings && alarm_ui has 'text:Smart Alarm'
+    open_test_app && alarm_ui tap btn_settings || return 1
+    local scrolled=0
+    while ! alarm_ui has rb_lang_en 2>/dev/null; do
+        [ "${scrolled}" -lt 4 ] || return 1
+        "${ADB}" -s "${SERIAL}" shell input swipe 300 700 300 250 250 || return 1
+        sleep 0.3
+        scrolled=$((scrolled + 1))
+    done
+    alarm_ui tap rb_lang_en || return 1
+    sleep 0.5
+    alarm_ui has 'text:Settings' || return 1
+    alarm_ui tap settings_back || return 1
+    alarm_ui has 'text:Smart Alarm'
 }
-run_step "Verifying Application Settings dialog and dynamic language switching" test_settings_and_language_switch
+run_step "Verifying SettingsActivity auto-save and dynamic language switching" test_settings_and_language_switch
 
 # Step 21: Advance Notification Broadcast & Quick Dismiss Action
 # shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
