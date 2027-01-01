@@ -204,6 +204,9 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         application.registrationGateway().cancelAdvanceNotification(alarmId);
         if (alarm.repeatMode == 0) {
             application.registrationGateway().cancel(alarmId);
+            if (application.reconciler() != null) {
+                application.reconciler().clearVerifiedRegistration(alarmId);
+            }
             if (alarm.quickNap || ExpiredAlarmPolicy.shouldDeleteExpired(application)) {
                 application.alarmStore().delete(alarmId);
                 application.ringtoneUriPermissionManager()
@@ -231,20 +234,17 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
 
     private void scheduleFollowingOccurrence(
             AlarmApplication application, StoredAlarm alarm, long nowMs) {
-        long nextTriggerAtMs = application.nextOccurrenceCalculator().calculateNextTriggerAtMs(
-                alarm, Instant.ofEpochMilli(nowMs), ZoneId.systemDefault());
-        if (nextTriggerAtMs <= nowMs) {
+        Registration registration = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
+                application.alarmStore(),
+                application.nextOccurrenceCalculator(),
+                application.registrationGateway(),
+                application.reconciler(),
+                alarm,
+                nowMs,
+                ZoneId.systemDefault());
+        if (registration == null) {
             Log.e(TAG, "No future occurrence for recurring alarm " + alarm.id);
-            application.registrationGateway().cancel(alarm.id);
-            return;
-        }
-        StoredAlarm next = AlarmDeliveryPolicy.createNextOccurrence(alarm, nextTriggerAtMs)
-                .withClaimedOccurrence(alarm.lastClaimedOccurrenceId);
-        application.alarmStore().save(next);
-        Registration registration = application.registrationGateway().schedule(next);
-        if (registration.isRegistered()) {
-            application.registrationGateway().scheduleAdvanceNotification(next, nextTriggerAtMs);
-        } else {
+        } else if (!registration.isRegistered()) {
             Log.e(TAG, "Failed to register next occurrence for alarm " + alarm.id
                     + ": " + registration.failureMessage);
         }

@@ -10,8 +10,10 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -32,6 +34,7 @@ public final class AlarmScheduleReconciler {
     private final Object stateLock = new Object();
     private final Object[] gatewayLocks = new Object[GATEWAY_LOCK_STRIPES];
     private final Set<Long> lastFailedAlarmIds = new HashSet<>();
+    private final Map<Long, Registration> verifiedRegistrations = new HashMap<>();
     private Boolean lastExactAlarmAvailable;
     private boolean lastPassIncomplete;
 
@@ -82,10 +85,12 @@ public final class AlarmScheduleReconciler {
             }
 
             Set<Long> previouslyFailed;
+            Map<Long, Registration> verifiedSnapshot;
             Boolean previousExactAvailable;
             boolean previousIncomplete;
             synchronized (stateLock) {
                 previouslyFailed = new HashSet<>(lastFailedAlarmIds);
+                verifiedSnapshot = new HashMap<>(verifiedRegistrations);
                 previousExactAvailable = lastExactAlarmAvailable;
                 previousIncomplete = lastPassIncomplete;
             }
@@ -150,11 +155,13 @@ public final class AlarmScheduleReconciler {
             // Phase 3: execute planned gateway cancellations and schedules against verified state.
             boolean conflicted = false;
             for (PlannedAction action : plannedActions) {
+                Registration verified = verifiedSnapshot.get(action.original.id);
                 boolean executed = executePlannedAction(
                         action,
                         nowMs,
                         exactAlarmAvailable,
                         allowSkipUnchanged && !previouslyFailed.contains(action.original.id),
+                        verified,
                         entries,
                         failedAlarmIds);
                 if (!executed) {
@@ -206,8 +213,10 @@ public final class AlarmScheduleReconciler {
             }
 
             Set<Long> previouslyFailed;
+            Map<Long, Registration> verifiedSnapshot;
             synchronized (stateLock) {
                 previouslyFailed = new HashSet<>(lastFailedAlarmIds);
+                verifiedSnapshot = new HashMap<>(verifiedRegistrations);
             }
 
             boolean hasEnabled = false;
@@ -286,6 +295,7 @@ public final class AlarmScheduleReconciler {
                             nowMs,
                             exactAlarmAvailable,
                             false,
+                            null,
                             entries,
                             failedAlarmIds);
                     if (!executed) {
@@ -296,8 +306,12 @@ public final class AlarmScheduleReconciler {
                 } else if (previouslyFailed.contains(original.id)) {
                     entries.add(failedRegistration(original, "Registration failed"));
                     failedAlarmIds.add(original.id);
-                } else if (original.nextTriggerAtMs > nowMs && !original.occurrenceId.isEmpty()) {
-                    entries.add(unchangedRegistration(original, exactAlarmAvailable, nowMs));
+                } else {
+                    Registration verified = verifiedSnapshot.get(original.id);
+                    if (matchesVerifiedRegistration(
+                            verified, original, exactAlarmAvailable, nowMs)) {
+                        entries.add(verified);
+                    }
                 }
             }
             if (targetConflicted) {
@@ -359,8 +373,55 @@ public final class AlarmScheduleReconciler {
         }
     }
 
+    /**
+     * Records the outcome of an external gateway registration (e.g., following-occurrence scheduling
+     * from {@link AlarmTriggerReceiver}) so recovery knows whether the current occurrence has a
+     * confirmed system registration or needs retry.
+     */
+    public void recordRegistrationOutcome(long alarmId, Registration registration) {
+        synchronized (stateLock) {
+            if (registration != null && registration.isRegistered()) {
+                verifiedRegistrations.put(alarmId, registration);
+                lastFailedAlarmIds.remove(alarmId);
+            } else {
+                verifiedRegistrations.remove(alarmId);
+                lastFailedAlarmIds.add(alarmId);
+            }
+        }
+    }
+
+    /** Clears any cached verified registration record for a cancelled or disabled alarm. */
+    public void clearVerifiedRegistration(long alarmId) {
+        synchronized (stateLock) {
+            verifiedRegistrations.remove(alarmId);
+            lastFailedAlarmIds.remove(alarmId);
+        }
+    }
+
     private Object gatewayLockFor(long alarmId) {
         return gatewayLocks[Math.floorMod(Long.hashCode(alarmId), gatewayLocks.length)];
+    }
+
+    private static boolean matchesVerifiedRegistration(
+            Registration verified,
+            StoredAlarm alarm,
+            boolean exactAlarmAvailable,
+            long nowMs) {
+        if (verified == null || !verified.isRegistered() || alarm == null || !alarm.enabled) {
+            return false;
+        }
+        if (alarm.nextTriggerAtMs <= nowMs || alarm.occurrenceId.isEmpty()) {
+            return false;
+        }
+        RegistrationMode expectedMode = AlarmDeliveryPolicy.chooseRegistrationMode(
+                exactAlarmAvailable, alarm.enabled, alarm.nextTriggerAtMs, nowMs);
+        if (expectedMode == RegistrationMode.NOT_REGISTERED) {
+            return false;
+        }
+        return verified.alarmId == alarm.id
+                && verified.triggerAtMs == alarm.nextTriggerAtMs
+                && verified.mode == expectedMode
+                && alarm.occurrenceId.equals(verified.occurrenceId);
     }
 
     private enum CancelStatus {
@@ -382,6 +443,7 @@ public final class AlarmScheduleReconciler {
             }
             registrationGateway.cancel(alarmId);
             registrationGateway.cancelAdvanceNotification(alarmId);
+            clearVerifiedRegistration(alarmId);
             return CancelStatus.APPLIED;
         }
     }
@@ -398,9 +460,11 @@ public final class AlarmScheduleReconciler {
             long nowMs,
             boolean exactAlarmAvailable,
             boolean canSkipIfUnchanged,
+            Registration verifiedRegistration,
             List<Registration> entries,
             List<Long> failedAlarmIds) {
         if (action.kind == ActionKind.PRE_COMMIT_FAILURE) {
+            recordRegistrationOutcome(action.original.id, null);
             entries.add(action.failedEntry);
             failedAlarmIds.add(action.original.id);
             return true;
@@ -408,10 +472,12 @@ public final class AlarmScheduleReconciler {
         if (action.kind == ActionKind.SCHEDULE
                 && canSkipIfUnchanged
                 && !action.changed
-                && action.alarmToSchedule.nextTriggerAtMs > nowMs
-                && !action.alarmToSchedule.occurrenceId.isEmpty()) {
-            entries.add(unchangedRegistration(
-                    action.alarmToSchedule, exactAlarmAvailable, nowMs));
+                && matchesVerifiedRegistration(
+                        verifiedRegistration,
+                        action.alarmToSchedule,
+                        exactAlarmAvailable,
+                        nowMs)) {
+            entries.add(verifiedRegistration);
             return true;
         }
         synchronized (gatewayLockFor(action.original.id)) {
@@ -419,6 +485,7 @@ public final class AlarmScheduleReconciler {
             try {
                 current = store.findById(action.original.id);
             } catch (RuntimeException failure) {
+                recordRegistrationOutcome(action.original.id, null);
                 entries.add(failedRegistration(action.original, failure.getMessage()));
                 failedAlarmIds.add(action.original.id);
                 return true;
@@ -431,8 +498,11 @@ public final class AlarmScheduleReconciler {
                     registrationGateway.cancel(action.original.id);
                     registrationGateway.cancelAdvanceNotification(action.original.id);
                     if (action.failedEntry != null) {
+                        recordRegistrationOutcome(action.original.id, null);
                         entries.add(action.failedEntry);
                         failedAlarmIds.add(action.original.id);
+                    } else {
+                        clearVerifiedRegistration(action.original.id);
                     }
                 } else {
                     if (action.cancelAdvanceFirst) {
@@ -440,6 +510,7 @@ public final class AlarmScheduleReconciler {
                     }
                     Registration result = registrationGateway.schedule(
                             action.alarmToSchedule, exactAlarmAvailable);
+                    recordRegistrationOutcome(action.alarmToSchedule.id, result);
                     entries.add(result);
                     if (result.isRegistered()) {
                         registrationGateway.scheduleAdvanceNotification(
@@ -449,6 +520,7 @@ public final class AlarmScheduleReconciler {
                     }
                 }
             } catch (RuntimeException failure) {
+                recordRegistrationOutcome(action.original.id, null);
                 entries.add(failedRegistration(action.original, failure.getMessage()));
                 failedAlarmIds.add(action.original.id);
             }
@@ -650,23 +722,6 @@ public final class AlarmScheduleReconciler {
             this.stagedDeleteId = stagedDeleteId;
             this.action = action;
         }
-    }
-
-    private Registration unchangedRegistration(
-            StoredAlarm alarm, boolean exactAlarmAvailable, long nowMs) {
-        AlarmDeliveryPolicy.TriggerDescriptor identity =
-                AlarmDeliveryPolicy.createTriggerDescriptor(alarm.id);
-        RegistrationMode mode = AlarmDeliveryPolicy.chooseRegistrationMode(
-                exactAlarmAvailable, alarm.enabled, alarm.nextTriggerAtMs, nowMs);
-        return new Registration(
-                alarm.id,
-                alarm.occurrenceId,
-                alarm.nextTriggerAtMs,
-                mode,
-                identity.requestCode,
-                identity.action,
-                identity.dataUri,
-                "");
     }
 
     private Registration failedRegistration(StoredAlarm alarm, String message) {

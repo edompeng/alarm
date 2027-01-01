@@ -85,6 +85,8 @@ public final class AlarmReconciliationPolicyTest {
         stalePlanNeverCancelsOrOverwritesNewerGatewayRegistrations();
         exhaustedConflictRetriesReturnIncompleteWithoutStaleGatewayCalls();
         perAlarmGatewayLocksPreserveOrderWithoutBlockingOtherAlarms();
+        timeChangedCalculationConcurrentUpdateTo40000NeverRevertsTo30000();
+        appResumeRetriesAfterScheduleFollowingOccurrenceFailure();
     }
 
     private static void expiresOnlyTheUnansweredFallback() {
@@ -263,20 +265,32 @@ public final class AlarmReconciliationPolicyTest {
                 AlarmDeliveryPolicy.deriveProtection(fullCapabilities, resumeReport, enabledIds),
                 "skipped unchanged alarms preserve ProtectionLevel.FULL");
 
-        // Also verify a fresh reconciler invoking APP_RESUME directly skips unchanged enabled alarms.
+        // A fresh reconciler has no verified registration records yet, so its first APP_RESUME
+        // registers all 50 enabled alarms; subsequent APP_RESUME skips all 50 unchanged alarms.
         FakeGateway directGateway = new FakeGateway();
         AlarmScheduleReconciler freshReconciler = new AlarmScheduleReconciler(
                 store, (alarm, now, zone) -> alarm.nextTriggerAtMs, directGateway,
                 () -> 1_000L, () -> ZoneId.of("UTC"));
-        ReconcileReport directResume = freshReconciler.reconcile(ReconcileReason.APP_RESUME);
-        AlarmDeliveryTestSupport.assertEquals(0L, directGateway.scheduledIds.size(),
-                "direct APP_RESUME skips unchanged enabled alarms");
-        AlarmDeliveryTestSupport.assertEquals(0L, directGateway.scheduledAdvanceIds.size(),
-                "direct APP_RESUME skips advance notifications for unchanged enabled alarms");
+        ReconcileReport firstDirectResume = freshReconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(50L, directGateway.scheduledIds.size(),
+                "first APP_RESUME without verified registrations registers all 50 enabled alarms");
+        AlarmDeliveryTestSupport.assertEquals(50L, directGateway.scheduledAdvanceIds.size(),
+                "first APP_RESUME without verified registrations schedules advance notifications");
         AlarmDeliveryTestSupport.assertEquals(
                 ProtectionLevel.FULL,
-                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, directResume, enabledIds),
-                "direct APP_RESUME preserves ProtectionLevel.FULL");
+                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, firstDirectResume, enabledIds),
+                "first direct APP_RESUME establishes ProtectionLevel.FULL");
+
+        directGateway.resetCounts();
+        ReconcileReport secondDirectResume = freshReconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(0L, directGateway.scheduledIds.size(),
+                "subsequent APP_RESUME skips all 50 confirmed unchanged enabled alarms");
+        AlarmDeliveryTestSupport.assertEquals(0L, directGateway.scheduledAdvanceIds.size(),
+                "subsequent APP_RESUME skips advance notifications for confirmed unchanged alarms");
+        AlarmDeliveryTestSupport.assertEquals(
+                ProtectionLevel.FULL,
+                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, secondDirectResume, enabledIds),
+                "subsequent direct APP_RESUME preserves ProtectionLevel.FULL");
     }
 
     private static void retriesOnlyFailedAlarmsOnAppResume() {
@@ -1085,6 +1099,194 @@ public final class AlarmReconciliationPolicyTest {
                 "newer alarm 1 registration is guaranteed to be applied last");
     }
 
+    private static void timeChangedCalculationConcurrentUpdateTo40000NeverRevertsTo30000() {
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        store.save(alarm(1L, 1, 20_000L, "1:1:20000"));
+        FakeGateway gateway = new FakeGateway();
+        AtomicBoolean updatedDuringCalculation = new AtomicBoolean(false);
+        NextOccurrenceCalculator calculator = (alarm, now, zone) -> {
+            if (alarm.id == 1L && updatedDuringCalculation.compareAndSet(false, true)) {
+                // Concurrent writer updates alarm 1 to 40000 and registers it on the gateway
+                // while TIME_CHANGED calculation is computing stale 30000.
+                StoredAlarm updated = alarm(1L, 1, 40_000L, "1:2:40000");
+                store.save(updated);
+                gateway.schedule(updated, true);
+                return 30_000L;
+            }
+            return alarm.nextTriggerAtMs;
+        };
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, calculator, gateway, () -> 1_000L, () -> ZoneId.of("UTC"));
+
+        ReconcileReport report = reconciler.reconcile(ReconcileReason.TIME_CHANGED);
+        AlarmDeliveryTestSupport.assertTrue(report.completed,
+                "TIME_CHANGED reconcile retries and completes after concurrent update to 40000");
+        StoredAlarm persisted = store.findById(1L);
+        AlarmDeliveryTestSupport.assertEquals(40_000L, persisted.nextTriggerAtMs,
+                "stale TIME_CHANGED batch must not overwrite store back to 30000");
+        AlarmDeliveryTestSupport.assertEquals("1:2:40000", persisted.occurrenceId,
+                "store retains the 40000 occurrence identity");
+        for (Long triggerAt : gateway.scheduledTriggerTimes) {
+            AlarmDeliveryTestSupport.assertFalse(triggerAt == 30_000L,
+                    "stale 30000 trigger time must never be registered on the gateway");
+        }
+        AlarmDeliveryTestSupport.assertEquals(
+                40_000L,
+                gateway.scheduledTriggerTimes.get(gateway.scheduledTriggerTimes.size() - 1)
+                        .longValue(),
+                "system registration remains at 40000");
+    }
+
+    private static void appResumeRetriesAfterScheduleFollowingOccurrenceFailure() {
+        // Case 1: scheduleFollowingOccurrence saves occurrence B and schedule(B) fails with
+        // reconciler notification. APP_RESUME retries B while skipping 49 confirmed alarms.
+        FakeStore store = new FakeStore();
+        List<Long> enabledIds = new ArrayList<>();
+        store.save(alarm(1L, 1, 10_000L, "1:1:10000"));
+        enabledIds.add(1L);
+        for (long id = 2L; id <= 50L; id++) {
+            store.save(alarm(id, 1, 50_000L + id * 1_000L, id + ":1:" + (50_000L + id * 1_000L)));
+            enabledIds.add(id);
+        }
+        FakeGateway gateway = new FakeGateway();
+        NextOccurrenceCalculator calculator = (alarm, now, zone) ->
+                alarm.id == 1L ? 20_000L : alarm.nextTriggerAtMs;
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, calculator, gateway, () -> 1_000L, () -> ZoneId.of("UTC"));
+        CapabilitySnapshot fullCapabilities = new CapabilitySnapshot(true, true, true, 1_000L);
+
+        ReconcileReport launch = reconciler.reconcile(ReconcileReason.APP_LAUNCH);
+        AlarmDeliveryTestSupport.assertTrue(launch.completed && launch.failedAlarmIds.isEmpty(),
+                "initial APP_LAUNCH confirms all 50 alarms");
+
+        // Trigger alarm 1 -> scheduleFollowingOccurrence saves occurrence B (20000), schedule(B) fails.
+        gateway.resetCounts();
+        gateway.failAlarmId = 1L;
+        StoredAlarm claimedA = store.findById(1L).withClaimedOccurrence("1:1:10000");
+        Registration followingFail = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
+                store, calculator, gateway, reconciler, claimedA, 10_000L, ZoneId.of("UTC"));
+        AlarmDeliveryTestSupport.assertFalse(followingFail.isRegistered(),
+                "initial schedule(B) fails as injected");
+        StoredAlarm savedB = store.findById(1L);
+        AlarmDeliveryTestSupport.assertEquals(20_000L, savedB.nextTriggerAtMs,
+                "occurrence B is saved in the store");
+
+        // APP_RESUME while gateway still fails: must retry B and report failure (never fake success).
+        gateway.resetCounts();
+        ReconcileReport stillFailingResume = reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(1L), gateway.scheduledIds,
+                "APP_RESUME retries failed occurrence B while skipping 49 confirmed alarms");
+        AlarmDeliveryTestSupport.assertEquals(
+                Collections.singletonList(1L), stillFailingResume.failedAlarmIds,
+                "APP_RESUME reports alarm 1 failure when retry still fails");
+        Registration failedEntryB = findRegistration(stillFailingResume.entries, 1L);
+        AlarmDeliveryTestSupport.assertTrue(failedEntryB != null && !failedEntryB.isRegistered(),
+                "APP_RESUME entries must not report success for failed occurrence B");
+
+        // Gateway recovers: APP_RESUME retries B and succeeds, still skipping 49 confirmed alarms.
+        gateway.failAlarmId = -1L;
+        gateway.resetCounts();
+        ReconcileReport recoveredResume = reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(1L), gateway.scheduledIds,
+                "APP_RESUME retries B and skips 49 unchanged confirmed alarms");
+        AlarmDeliveryTestSupport.assertEquals(
+                Collections.singletonList(1L), gateway.scheduledAdvanceIds,
+                "APP_RESUME schedules advance notification for recovered occurrence B");
+        AlarmDeliveryTestSupport.assertTrue(recoveredResume.failedAlarmIds.isEmpty(),
+                "recovered APP_RESUME has no failed alarms");
+        Registration successEntryB = findRegistration(recoveredResume.entries, 1L);
+        AlarmDeliveryTestSupport.assertTrue(
+                successEntryB != null && successEntryB.isRegistered()
+                        && savedB.occurrenceId.equals(successEntryB.occurrenceId)
+                        && successEntryB.triggerAtMs == 20_000L,
+                "APP_RESUME entry confirms occurrence B registration");
+        AlarmDeliveryTestSupport.assertEquals(
+                ProtectionLevel.FULL,
+                AlarmDeliveryPolicy.deriveProtection(fullCapabilities, recoveredResume, enabledIds),
+                "protection returns to FULL once B is registered");
+
+        // Subsequent APP_RESUME skips all 50 confirmed alarms including B.
+        gateway.resetCounts();
+        ReconcileReport stableResume = reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(0L, gateway.scheduledIds.size(),
+                "subsequent APP_RESUME skips all 50 confirmed alarms including B");
+        AlarmDeliveryTestSupport.assertEquals(50L, stableResume.entries.size(),
+                "subsequent APP_RESUME reports all 50 confirmed entries");
+
+        // Case 2: Even if reconciler was NOT notified during scheduleFollowingOccurrence (null),
+        // APP_RESUME still retries because verified record only matches occurrence A, not B.
+        FakeStore unnotifiedStore = new FakeStore();
+        unnotifiedStore.save(alarm(1L, 1, 10_000L, "1:1:10000"));
+        FakeGateway unnotifiedGateway = new FakeGateway();
+        AlarmScheduleReconciler unnotifiedReconciler = new AlarmScheduleReconciler(
+                unnotifiedStore, (a, now, zone) -> 20_000L, unnotifiedGateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+        unnotifiedReconciler.reconcile(ReconcileReason.APP_LAUNCH);
+
+        unnotifiedGateway.failAlarmId = 1L;
+        Registration unnotifiedFail = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
+                unnotifiedStore,
+                (a, now, zone) -> 20_000L,
+                unnotifiedGateway,
+                null,
+                unnotifiedStore.findById(1L).withClaimedOccurrence("1:1:10000"),
+                10_000L,
+                ZoneId.of("UTC"));
+        AlarmDeliveryTestSupport.assertFalse(unnotifiedFail.isRegistered(),
+                "unnotified schedule(B) fails");
+
+        unnotifiedGateway.failAlarmId = -1L;
+        unnotifiedGateway.resetCounts();
+        ReconcileReport unnotifiedResume = unnotifiedReconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(
+                Collections.singletonList(1L), unnotifiedGateway.scheduledIds,
+                "APP_RESUME retries unverified occurrence B even without prior failure callback");
+        AlarmDeliveryTestSupport.assertTrue(
+                unnotifiedResume.failedAlarmIds.isEmpty()
+                        && unnotifiedResume.entries.get(0).isRegistered()
+                        && unnotifiedResume.entries.get(0).triggerAtMs == 20_000L,
+                "unnotified APP_RESUME retry succeeds for occurrence B");
+
+        // Case 3: Capability/mode mismatch forces retry even for same occurrence and trigger time.
+        FakeStore modeStore = new FakeStore();
+        modeStore.save(alarm(1L, 1, 10_000L, "1:1:10000"));
+        FakeGateway modeGateway = new FakeGateway();
+        modeGateway.exactAlarmAvailable = false;
+        AlarmScheduleReconciler modeReconciler = new AlarmScheduleReconciler(
+                modeStore, (a, now, zone) -> 20_000L, modeGateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+        Registration bestEffortB = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
+                modeStore,
+                (a, now, zone) -> 20_000L,
+                modeGateway,
+                modeReconciler,
+                modeStore.findById(1L).withClaimedOccurrence("1:1:10000"),
+                10_000L,
+                ZoneId.of("UTC"));
+        AlarmDeliveryTestSupport.assertEquals(
+                RegistrationMode.BEST_EFFORT_IDLE_ALLOWED, bestEffortB.mode,
+                "occurrence B initially registered as best-effort");
+
+        modeGateway.exactAlarmAvailable = true;
+        modeGateway.resetCounts();
+        ReconcileReport upgraded = modeReconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertEquals(Collections.singletonList(1L), modeGateway.scheduledIds,
+                "APP_RESUME retries when verified registration mode does not match exact capability");
+        AlarmDeliveryTestSupport.assertEquals(
+                RegistrationMode.EXACT_ALARM_CLOCK, upgraded.entries.get(0).mode,
+                "APP_RESUME upgrades registration to EXACT_ALARM_CLOCK");
+    }
+
+    private static Registration findRegistration(List<Registration> entries, long alarmId) {
+        for (Registration entry : entries) {
+            if (entry.alarmId == alarmId) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
     private static final class InMemoryStorePersistence
             implements SynchronizedAlarmScheduleStore.Persistence {
         private List<StoredAlarm> alarms = new ArrayList<>();
@@ -1215,6 +1417,7 @@ public final class AlarmReconciliationPolicyTest {
         private boolean exactAlarmAvailable = true;
         private int exactCapabilityChecks = 0;
         private final List<Long> scheduledIds = new ArrayList<>();
+        private final List<Long> scheduledTriggerTimes = new ArrayList<>();
         private final List<Long> scheduledAdvanceIds = new ArrayList<>();
         private final List<Long> cancelledIds = new ArrayList<>();
         private final List<Long> cancelledReminders = new ArrayList<>();
@@ -1223,6 +1426,7 @@ public final class AlarmReconciliationPolicyTest {
         private void resetCounts() {
             exactCapabilityChecks = 0;
             scheduledIds.clear();
+            scheduledTriggerTimes.clear();
             scheduledAdvanceIds.clear();
             cancelledIds.clear();
             cancelledReminders.clear();
@@ -1242,6 +1446,7 @@ public final class AlarmReconciliationPolicyTest {
         @Override
         public Registration schedule(StoredAlarm alarm, boolean exactAvailable) {
             scheduledIds.add(alarm.id);
+            scheduledTriggerTimes.add(alarm.nextTriggerAtMs);
             identities.add(alarm.occurrenceId);
             RegistrationMode mode = alarm.id == failAlarmId
                     ? RegistrationMode.NOT_REGISTERED

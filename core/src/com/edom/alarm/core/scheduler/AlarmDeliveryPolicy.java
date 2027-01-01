@@ -9,6 +9,8 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.RegistrationMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -137,6 +139,58 @@ public final class AlarmDeliveryPolicy {
             }
         }
         return result;
+    }
+
+    /**
+     * Persists and registers the next occurrence for a recurring alarm after trigger or skip,
+     * notifying the reconciler (when provided) of the registration outcome so recovery retries
+     * failed registrations instead of assuming success.
+     */
+    static Registration scheduleFollowingOccurrence(
+            AlarmScheduleStore store,
+            NextOccurrenceCalculator calculator,
+            AlarmRegistrationGateway gateway,
+            AlarmScheduleReconciler reconciler,
+            StoredAlarm alarm,
+            long nowMs,
+            ZoneId zone) {
+        long nextTriggerAtMs = calculator.calculateNextTriggerAtMs(
+                alarm, Instant.ofEpochMilli(nowMs), zone);
+        if (nextTriggerAtMs <= nowMs) {
+            gateway.cancel(alarm.id);
+            if (reconciler != null) {
+                reconciler.clearVerifiedRegistration(alarm.id);
+            }
+            return null;
+        }
+        StoredAlarm next = createNextOccurrence(alarm, nextTriggerAtMs)
+                .withClaimedOccurrence(alarm.lastClaimedOccurrenceId);
+        store.save(next);
+        Registration registration;
+        try {
+            registration = gateway.schedule(next);
+        } catch (RuntimeException failure) {
+            if (reconciler != null) {
+                reconciler.recordRegistrationOutcome(next.id, null);
+            }
+            TriggerDescriptor descriptor = createTriggerDescriptor(next.id);
+            return new Registration(
+                    next.id,
+                    next.occurrenceId,
+                    next.nextTriggerAtMs,
+                    RegistrationMode.NOT_REGISTERED,
+                    descriptor.requestCode,
+                    descriptor.action,
+                    descriptor.dataUri,
+                    failure.getMessage() == null ? failure.toString() : failure.getMessage());
+        }
+        if (reconciler != null) {
+            reconciler.recordRegistrationOutcome(next.id, registration);
+        }
+        if (registration.isRegistered()) {
+            gateway.scheduleAdvanceNotification(next, nextTriggerAtMs);
+        }
+        return registration;
     }
 
     public static ExpirationDecision expireOccurrence(StoredAlarm alarm, long nowMs) {
