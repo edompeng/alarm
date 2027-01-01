@@ -14,7 +14,7 @@ class HolidayCloudSyncService {
     bool ProcessRemotePayload(const std::string& remote_json_response);
 
     // Checks if the database has coverage for the target year
-    bool EnsureYearCoverage(int target_year, const std::string& fallback_baseline_json);
+    bool EnsureYearCoverage(const std::string& fallback_baseline_json);
 
    private:
     IHolidayEngine* holiday_engine_;
