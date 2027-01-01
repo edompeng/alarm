@@ -16,12 +16,12 @@ init_verification_runner() {
 
     TARGET_KIND="${target_kind}"
     SERIAL="${serial}"
-    if [ -n "${ADB:-}" ]; then
-        ADB="${ADB}"
-    elif command -v adb > /dev/null 2>&1; then
-        ADB="$(command -v adb)"
-    else
-        ADB="/opt/homebrew/bin/adb"
+    if [ -z "${ADB:-}" ]; then
+        if command -v adb > /dev/null 2>&1; then
+            ADB="$(command -v adb)"
+        else
+            ADB="/opt/homebrew/bin/adb"
+        fi
     fi
     PACKAGE_NAME="com.edom.alarm"
     BASELINE_DIR="${REPO_ROOT}/build/verification/alarm-delivery/baseline-${target_kind}"
@@ -319,9 +319,9 @@ trap 'exit 143' TERM
 # Resolve a new accessibility tree for each action so a layout change cannot
 # redirect a stale coordinate to another app or a different alarm.
 alarm_ui() {
-    local action="$1" point x y attempt
+    local action="$1" point x y
     shift
-    for attempt in 1 2 3; do
+    for _ in 1 2 3; do
         if point=$("${ADB}" -s "${SERIAL}" exec-out uiautomator dump /dev/tty \
                 | python3 "${SCRIPT_DIR}/verification_ui.py" "$@"); then
             read -r x y <<< "${point}"

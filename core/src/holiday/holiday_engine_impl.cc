@@ -10,9 +10,7 @@ namespace edom::alarm::core {
 
 namespace {
 
-bool IsJsonSpace(char c) {
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
-}
+bool IsJsonSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
 // Reads the quoted value of `"key" : "value"` starting at or after search_from.
 bool ReadQuotedField(const std::string& json, const char* key, size_t search_from,
@@ -202,8 +200,7 @@ bool HolidayEngineImpl::LoadBaselineJson(const std::string& json_content) {
             break;
         }
         int year = 0;
-        if (ParseIsoDate(date_str, &year, nullptr, nullptr) && type_value >= 0 &&
-            type_value <= 3) {
+        if (ParseIsoDate(date_str, &year, nullptr, nullptr) && type_value >= 0 && type_value <= 3) {
             data::HolidayEntity entity;
             entity.date_str = date_str;
             entity.year = year;
@@ -221,7 +218,8 @@ bool HolidayEngineImpl::LoadBaselineJson(const std::string& json_content) {
     }
 
     if (rules.empty()) {
-        AppendDatesFromArray(json_content, "\"holidays\"", data::DayType::kStatutoryHoliday, &rules);
+        AppendDatesFromArray(json_content, "\"holidays\"", data::DayType::kStatutoryHoliday,
+                             &rules);
         AppendDatesFromArray(json_content, "\"workdays\"", data::DayType::kCompensatoryWorkday,
                              &rules);
     }

@@ -205,6 +205,8 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
             application.registrationGateway().cancel(alarmId);
             if (alarm.quickNap || ExpiredAlarmPolicy.shouldDeleteExpired(application)) {
                 application.alarmStore().delete(alarmId);
+                application.ringtoneUriPermissionManager()
+                        .pruneUnreferencedPermissions(application.alarmStore().loadAll());
             } else {
                 application.alarmStore().save(alarm.withEnabled(false));
             }
@@ -248,12 +250,7 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
     }
 
     private StoredAlarm copyWithSkippedDates(StoredAlarm alarm, Set<String> skippedDates) {
-        return new StoredAlarm(
-                alarm.id, alarm.hour, alarm.minute, alarm.enabled, alarm.repeatMode,
-                alarm.daysBitmask, alarm.label, alarm.quickNap, alarm.ringtoneUri,
-                alarm.ringtoneTitle, alarm.vibrateEnabled, skippedDates,
-                alarm.nextTriggerAtMs, alarm.occurrenceGeneration, alarm.occurrenceId,
-                alarm.lastClaimedOccurrenceId, alarm.missedState, alarm.sourceJson);
+        return alarm.withSkippedDates(skippedDates);
     }
 
     /** Fallback surface for a claimed occurrence that cannot start its ringing service. */

@@ -12,6 +12,8 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=verification_common.sh
 source "${SCRIPT_DIR}/verification_common.sh"
 
 init_verification_runner "device" "$1" \
@@ -35,6 +37,7 @@ require_online_target "Physical-device delivery matrix" "device"
 require_clean_target device
 
 # Step 1: Physical Device Online & Authorized
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_device_online() {
     local state
     state=$("${ADB}" -s "${SERIAL}" get-state 2>/dev/null || echo "offline")
@@ -44,6 +47,7 @@ test_device_online() {
 require_step "Checking physical device connectivity and authorization" test_device_online
 
 # Step 2: Query Device Hardware & OS Info
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_device_info() {
     local brand model release sdk
     brand=$("${ADB}" -s "${SERIAL}" shell getprop ro.product.manufacturer | tr -d '\r')
@@ -62,6 +66,7 @@ require_step "Installing debug APK on physical device" test_install_apk
 require_step "Granting POST_NOTIFICATIONS runtime permission" test_grant_permissions
 
 # Step 6: Cold Launch MainActivity
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_launch_main() {
     "${ADB}" -s "${SERIAL}" shell input keyevent 224 > /dev/null 2>&1 || true # Wake up screen
     local result
@@ -73,6 +78,7 @@ test_launch_main() {
 require_step "Launching MainActivity and asserting top-level window focus" test_launch_main
 
 # Step 7: OriginOS / Vivo Whitelist Intent Verification
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_oem_intent() {
     local resolve
     resolve=$("${ADB}" -s "${SERIAL}" shell pm resolve-activity -a android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS 2>/dev/null || echo "")
@@ -81,6 +87,7 @@ test_oem_intent() {
 run_step "Verifying battery optimization & OEM whitelist intent resolution" test_oem_intent
 
 # Step 8: Statutory Holiday Generator Script Output
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_holiday_generator() {
     python3 "${REPO_ROOT}/scripts/generate_holiday_config.py" --year 2026 --output /tmp/holiday_device_test.json > /dev/null
     python3 -c "
@@ -96,6 +103,7 @@ assert len(overlap) == 0
 run_step "Executing and validating scripts/generate_holiday_config.py" test_holiday_generator
 
 # Step 9: Killed-Process Wakeup on OriginOS (FLAG_INCLUDE_STOPPED_PACKAGES)
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_killed_app_wakeup() {
     # 1. Force stop package completely (entering FLAG_STOPPED state)
     "${ADB}" -s "${SERIAL}" shell am force-stop --user current "${PACKAGE_NAME}"
@@ -127,6 +135,7 @@ test_killed_app_wakeup() {
 run_diagnostic "Force-stop plus injected RingingActivity sequence" test_killed_app_wakeup
 
 # Step 10: Vacation Calendar & Clear Skips Verification
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_vacation_and_clear_skips() {
     # The clean-install guard guarantees there is no pre-existing test alarm.
     create_daily_alarm && open_test_calendar && alarm_ui has btn_clear_calendar || return 1
@@ -137,6 +146,7 @@ run_step "Testing Vacation Calendar UI and 'Clear Skips' button on device" test_
 # Samsung One UI and iQOO/Vivo OriginOS acceptance matrix. A package/component
 # injection is diagnostic only; PASS requires an existing AlarmManager operation
 # and receiver-to-service evidence after the selected exit state.
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_supported_oem() {
     local manufacturer
     manufacturer=$("${ADB}" -s "${SERIAL}" shell getprop ro.product.manufacturer | tr -d '\r' | tr '[:upper:]' '[:lower:]')
