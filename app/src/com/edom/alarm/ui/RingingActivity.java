@@ -323,7 +323,7 @@ public final class RingingActivity extends Activity {
         } else if (volumeAction == RingingKeyPolicy.VolumeAction.VOLUME) {
             hint = appendHintLine(hint, getString(R.string.volume_control_hint));
         }
-        if (prefs.getBoolean(SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
+        if (prefs.getBoolean(SettingsActivity.KEY_POWER_DISMISS, SettingsActivity.DEFAULT_POWER_DISMISS)) {
             hint = appendHintLine(hint, getString(mathChallengeEnabled
                     ? R.string.dismiss_power_challenge_hint : R.string.dismiss_power_hint));
         }
@@ -333,8 +333,8 @@ public final class RingingActivity extends Activity {
     private static RingingKeyPolicy.VolumeAction readVolumeKeyAction(SharedPreferences prefs) {
         try {
             return RingingKeyPolicy.VolumeAction.fromPreference(prefs.getString(
-                    SettingsDialog.KEY_VOLUME_KEY_ACTION,
-                    SettingsDialog.DEFAULT_VOLUME_KEY_ACTION));
+                    SettingsActivity.KEY_VOLUME_KEY_ACTION,
+                    SettingsActivity.DEFAULT_VOLUME_KEY_ACTION));
         } catch (ClassCastException ignored) {
             return RingingKeyPolicy.VolumeAction.SNOOZE;
         }
@@ -343,10 +343,10 @@ public final class RingingActivity extends Activity {
     private static boolean isMathChallengeEnabled(SharedPreferences prefs) {
         try {
             return prefs.getBoolean(
-                    SettingsDialog.KEY_MATH_CHALLENGE_ENABLED,
-                    SettingsDialog.DEFAULT_MATH_CHALLENGE_ENABLED);
+                    SettingsActivity.KEY_MATH_CHALLENGE_ENABLED,
+                    SettingsActivity.DEFAULT_MATH_CHALLENGE_ENABLED);
         } catch (ClassCastException ignored) {
-            return SettingsDialog.DEFAULT_MATH_CHALLENGE_ENABLED;
+            return SettingsActivity.DEFAULT_MATH_CHALLENGE_ENABLED;
         }
     }
 
@@ -377,8 +377,8 @@ public final class RingingActivity extends Activity {
         }
         if (activeProblem == null) {
             int difficulty = DirectBootStorage.alarmPreferences(this).getInt(
-                    SettingsDialog.KEY_MATH_CHALLENGE_DIFFICULTY,
-                    SettingsDialog.DEFAULT_MATH_CHALLENGE_DIFFICULTY);
+                    SettingsActivity.KEY_MATH_CHALLENGE_DIFFICULTY,
+                    SettingsActivity.DEFAULT_MATH_CHALLENGE_DIFFICULTY);
             activeProblem = MathChallenge.generateProblem(difficulty);
         }
         challengeVisible = true;

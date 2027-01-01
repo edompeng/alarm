@@ -41,7 +41,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.ui.LocalizationManager;
 import com.edom.alarm.ui.RingingActivity;
 import com.edom.alarm.ui.RingCountdownFormatter;
-import com.edom.alarm.ui.SettingsDialog;
+import com.edom.alarm.ui.SettingsActivity;
 
 /** Owns bounded ringing resources for one claimed occurrence. */
 public final class AlarmRingingService extends Service {
@@ -761,7 +761,7 @@ public final class AlarmRingingService extends Service {
     private void registerPowerButtonDismiss() {
         SharedPreferences preferences = DirectBootStorage.alarmPreferences(this);
         if (!preferences.getBoolean(
-                SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS)) {
+                SettingsActivity.KEY_POWER_DISMISS, SettingsActivity.DEFAULT_POWER_DISMISS)) {
             return;
         }
         if (powerButtonReceiver != null) {

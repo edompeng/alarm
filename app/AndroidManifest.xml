@@ -64,6 +64,12 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings"
+            android:parentActivityName=".ui.MainActivity" />
+
+        <activity
             android:name=".ui.AppUpdateActivity"
             android:exported="false"
             android:label="@string/updates_title"

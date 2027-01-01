@@ -2,7 +2,7 @@ package com.edom.alarm.core.scheduler;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import com.edom.alarm.ui.SettingsDialog;
+import com.edom.alarm.ui.SettingsActivity;
 
 /**
  * Single reader for the "delete expired alarms" preference so the ringing service,
@@ -19,7 +19,7 @@ public final class ExpiredAlarmPolicy {
      */
     public static boolean shouldDeleteExpired(Context context) {
         SharedPreferences preferences = DirectBootStorage.alarmPreferences(context);
-        return preferences.getBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS,
-                SettingsDialog.DEFAULT_DELETE_EXPIRED_ALARMS);
+        return preferences.getBoolean(SettingsActivity.KEY_DELETE_EXPIRED_ALARMS,
+                SettingsActivity.DEFAULT_DELETE_EXPIRED_ALARMS);
     }
 }

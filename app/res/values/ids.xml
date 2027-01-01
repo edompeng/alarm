@@ -2,12 +2,4 @@
 <resources>
     <item name="action_ringing_snooze" type="id" />
     <item name="action_ringing_dismiss" type="id" />
-    <item name="et_nap_slot_1_val" type="id" />
-    <item name="sp_nap_slot_1_unit" type="id" />
-    <item name="et_nap_slot_2_val" type="id" />
-    <item name="sp_nap_slot_2_unit" type="id" />
-    <item name="et_nap_slot_3_val" type="id" />
-    <item name="sp_nap_slot_3_unit" type="id" />
-    <item name="et_nap_slot_4_val" type="id" />
-    <item name="sp_nap_slot_4_unit" type="id" />
 </resources>

@@ -68,19 +68,20 @@ class DialogUnificationResourceTest(unittest.TestCase):
                         f"{filename}: {elem.tag} '{elem.attrib.get(f'{ANDROID_NS}id')}' must have minHeight >= 48dp",
                     )
 
-        nap_row_root = ET.parse(RES / "layout" / "item_nap_slot_row.xml").getroot()
-        for elem in nap_row_root.iter():
-            if elem.tag in ("EditText", "Spinner"):
-                style_ref = elem.attrib.get("style")
-                min_height = max(
-                    parse_dp(elem.attrib.get(f"{ANDROID_NS}minHeight")),
-                    min_height_by_style.get(style_ref, 0),
-                )
-                self.assertGreaterEqual(
-                    min_height,
-                    48,
-                    f"item_nap_slot_row.xml: {elem.tag} '{elem.attrib.get(f'{ANDROID_NS}id')}' must have minHeight >= 48dp",
-                )
+        for filename in ("activity_settings.xml", "dialog_holiday_sync.xml"):
+            settings_root = ET.parse(RES / "layout" / filename).getroot()
+            for elem in settings_root.iter():
+                if elem.tag in ("RadioButton", "EditText", "Spinner", "Switch"):
+                    style_ref = elem.attrib.get("style")
+                    min_height = max(
+                        parse_dp(elem.attrib.get(f"{ANDROID_NS}minHeight")),
+                        min_height_by_style.get(style_ref, 0),
+                    )
+                    self.assertGreaterEqual(
+                        min_height,
+                        48,
+                        f"{filename}: {elem.tag} '{elem.attrib.get(f'{ANDROID_NS}id')}' must have minHeight >= 48dp",
+                    )
 
     def test_vacation_calendar_layout_is_scroll_safe(self):
         root = ET.parse(RES / "layout" / "dialog_vacation_calendar.xml").getroot()

@@ -19,7 +19,8 @@ class AccessibilityFeedbackResourceTest(unittest.TestCase):
         layouts_with_banner = (
             "activity_main.xml",
             "activity_ringing.xml",
-            "dialog_settings.xml",
+            "activity_settings.xml",
+            "dialog_holiday_sync.xml",
             "dialog_alarm_edit.xml",
             "activity_alarm_reliability.xml",
         )

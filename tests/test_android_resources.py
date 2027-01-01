@@ -321,7 +321,8 @@ class AndroidResourceTest(unittest.TestCase):
             return value.split("/", 1)[1] if "/" in value else value
 
         dialog_files = [
-            "dialog_settings.xml",
+            "activity_settings.xml",
+            "dialog_holiday_sync.xml",
             "dialog_nap_edit.xml",
             "dialog_alarm_edit.xml",
         ]
@@ -552,6 +553,127 @@ class AndroidResourceTest(unittest.TestCase):
             self.assertIn(("sharedpref", "app_updates.xml"), sec_excludes)
             self.assertIn(("root", "cache"), sec_excludes)
 
+    def test_settings_activity_manifest_and_layout_structure(self):
+        manifest = ET.parse(APP / "AndroidManifest.xml").getroot()
+        application = manifest.find("application")
+        self.assertIsNotNone(application)
+        settings_activities = [
+            node for node in application.findall("activity")
+            if node.attrib.get(f"{ANDROID_NS}name") == ".ui.SettingsActivity"
+        ]
+        self.assertEqual(len(settings_activities), 1)
+        self.assertEqual(settings_activities[0].attrib.get(f"{ANDROID_NS}exported"), "false")
+        self.assertEqual(
+            settings_activities[0].attrib.get(f"{ANDROID_NS}parentActivityName"),
+            ".ui.MainActivity",
+        )
+
+        settings_root = ET.parse(RES / "layout" / "activity_settings.xml").getroot()
+        scroll_views = list(settings_root.iter("ScrollView"))
+        self.assertEqual(len(scroll_views), 1)
+        self.assertEqual(scroll_views[0].attrib.get(f"{ANDROID_NS}scrollbars"), "vertical")
+
+        settings_ids = {
+            elem.attrib.get(f"{ANDROID_NS}id").split("/", 1)[1]
+            for elem in settings_root.iter()
+            if elem.attrib.get(f"{ANDROID_NS}id") and "/" in elem.attrib.get(f"{ANDROID_NS}id")
+        }
+        for required_id in (
+            "settings_back",
+            "settings_active_alarm",
+            "sw_advance_notification",
+            "layout_advance_window",
+            "rg_advance_time",
+            "sp_snooze_minutes",
+            "sp_snooze_limit",
+            "sp_crescendo_default",
+            "sp_ring_timeout_minutes",
+            "sw_power_button_dismiss",
+            "sp_volume_key_action",
+            "sw_math_challenge",
+            "layout_math_difficulty",
+            "rg_math_difficulty",
+            "rb_math_easy",
+            "rb_math_medium",
+            "sw_delete_expired_alarms",
+            "rg_language",
+            "row_version_updates",
+            "tv_settings_version",
+            "row_holiday_sync",
+            "tv_holiday_sync_summary",
+            "layout_oem_settings",
+        ):
+            self.assertIn(required_id, settings_ids)
+        for removed_id in (
+            "btn_updates",
+            "et_nap_slot_1_val",
+            "et_nap_slot_2_val",
+            "et_nap_slot_3_val",
+            "et_nap_slot_4_val",
+            "et_holiday_sync_url",
+        ):
+            self.assertNotIn(removed_id, settings_ids)
+
+        advance_containers = [
+            elem for elem in settings_root.iter()
+            if elem.attrib.get(f"{ANDROID_NS}id") == "@+id/layout_advance_window"
+        ]
+        self.assertEqual(len(advance_containers), 1)
+        advance_child_ids = {
+            elem.attrib.get(f"{ANDROID_NS}id")
+            for elem in advance_containers[0].iter()
+            if elem.attrib.get(f"{ANDROID_NS}id")
+        }
+        advance_child_texts = {
+            elem.attrib.get(f"{ANDROID_NS}text")
+            for elem in advance_containers[0].iter()
+            if elem.attrib.get(f"{ANDROID_NS}text")
+        }
+        self.assertIn("@string/advance_lead_time", advance_child_texts)
+        self.assertIn("@+id/rg_advance_time", advance_child_ids)
+
+        oem_containers = [
+            elem for elem in settings_root.iter()
+            if elem.attrib.get(f"{ANDROID_NS}id") == "@+id/layout_oem_settings"
+        ]
+        self.assertEqual(len(oem_containers), 1)
+        self.assertEqual(oem_containers[0].attrib.get(f"{ANDROID_NS}visibility"), "gone")
+
+        main_root = ET.parse(RES / "layout" / "activity_main.xml").getroot()
+        version_parents = [
+            parent for parent in main_root.iter()
+            if any(
+                child.attrib.get(f"{ANDROID_NS}id") == "@+id/tv_app_version"
+                for child in parent
+            )
+        ]
+        self.assertEqual(len(version_parents), 1)
+        self.assertNotEqual(version_parents[0].attrib.get(f"{ANDROID_NS}focusable"), "true")
+        self.assertNotEqual(version_parents[0].attrib.get(f"{ANDROID_NS}clickable"), "true")
+
+        holiday_root = ET.parse(RES / "layout" / "dialog_holiday_sync.xml").getroot()
+        holiday_ids = {
+            elem.attrib.get(f"{ANDROID_NS}id").split("/", 1)[1]
+            for elem in holiday_root.iter()
+            if elem.attrib.get(f"{ANDROID_NS}id") and "/" in elem.attrib.get(f"{ANDROID_NS}id")
+        }
+        for required_id in (
+            "tv_holiday_sync_coverage",
+            "tv_holiday_last_sync",
+            "layout_holiday_sync_error",
+            "tv_holiday_sync_error",
+            "btn_retry_holiday_sync",
+            "pb_holiday_sync",
+            "btn_sync_holidays_now",
+            "btn_cancel_active_holiday_sync",
+            "btn_toggle_custom_sync_url",
+            "layout_custom_sync_url",
+            "et_holiday_sync_url",
+            "btn_reset_sync_url",
+            "btn_save_holiday_sync",
+        ):
+            self.assertIn(required_id, holiday_ids)
+
     def test_theme_styles_and_layouts_enforce_48dp_targets_and_text_scaling(self):
         styles_root = ET.parse(RES / "values" / "styles.xml").getroot()
         styles = {}
@@ -703,8 +825,8 @@ class AndroidResourceTest(unittest.TestCase):
     def test_custom_dialog_titles_are_headings(self):
         dialog_titles = {
             "dialog_alarm_edit.xml": "tv_dialog_title",
+            "dialog_holiday_sync.xml": "tv_holiday_sync_title",
             "dialog_nap_edit.xml": "tv_nap_edit_title",
-            "dialog_settings.xml": "tv_settings_title",
             "dialog_vacation_calendar.xml": "tv_month_title",
         }
         for filename, title_id in dialog_titles.items():

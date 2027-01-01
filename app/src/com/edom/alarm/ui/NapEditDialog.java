@@ -33,7 +33,7 @@ public class NapEditDialog extends AlarmDialog {
         super(context);
         mSlotIndex = slotIndex;
         mCurrentVal = currentVal;
-        mCurrentUnit = currentUnit != null ? currentUnit : SettingsDialog.UNIT_MINUTES;
+        mCurrentUnit = currentUnit != null ? currentUnit : SettingsActivity.UNIT_MINUTES;
         mListener = listener;
     }
 
@@ -59,7 +59,7 @@ public class NapEditDialog extends AlarmDialog {
                 getContext(), android.R.layout.simple_spinner_item, units);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         mSpUnit.setAdapter(adapter);
-        mSpUnit.setSelection(SettingsDialog.UNIT_HOURS.equals(mCurrentUnit) ? 1 : 0);
+        mSpUnit.setSelection(SettingsActivity.UNIT_HOURS.equals(mCurrentUnit) ? 1 : 0);
 
         findViewById(R.id.btn_cancel_nap_edit).setOnClickListener(v -> dismiss());
 
@@ -67,7 +67,7 @@ public class NapEditDialog extends AlarmDialog {
             int val = readDuration(mEtDuration, mSpUnit);
             if (val == 0) return;
             String unit = mSpUnit.getSelectedItemPosition() == 1
-                    ? SettingsDialog.UNIT_HOURS : SettingsDialog.UNIT_MINUTES;
+                    ? SettingsActivity.UNIT_HOURS : SettingsActivity.UNIT_MINUTES;
 
             if (mListener != null) {
                 mListener.onNapSlotUpdated(mSlotIndex, val, unit);
