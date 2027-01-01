@@ -43,6 +43,7 @@ public final class HolidaySyncCoordinatorTest {
 
     private static void run() throws Exception {
         testRulesAndSaveSubscriptionDoNotBlockDuringCommit();
+        testColdStartSubscriptionSwitchDuringCommitRestoresDiskRules();
         testStaleResponseDiscardedBeforeCommitAndOnAbaSwitch();
         testColdStartAsyncPreloadAndWorkdayEquivalence();
         testCustomSubscriptionBaselineUpgradePreservesCoveredYears();
@@ -184,6 +185,152 @@ public final class HolidaySyncCoordinatorTest {
             AlarmDeliveryTestSupport.assertFalse(
                     storage.readLastSyncStatus(),
                     "disk storage preserves reset lastSyncStatus after queued persistence tasks drain");
+            HolidayRules diskRules = storage.readCachedRules();
+            AlarmDeliveryTestSupport.assertEquals(
+                    Set.of("2026-01-01"),
+                    diskRules.holidays,
+                    "disk storage restores pre-commit holidays and drops stale sync holidays");
+            AlarmDeliveryTestSupport.assertEquals(
+                    Set.of("2026-01-04"),
+                    diskRules.workdays,
+                    "disk storage restores pre-commit workdays and drops stale sync workdays");
+
+            // Simulate a process restart with a brand-new coordinator instance reading from disk.
+            HolidaySyncCoordinator restartedCoordinator = new HolidaySyncCoordinator(
+                    executor,
+                    Runnable::run,
+                    now::get,
+                    failure -> {
+                        throw new AssertionError("unexpected baseline failure", failure);
+                    },
+                    DEFAULT_URL,
+                    BASELINE_VERSION,
+                    SEVEN_DAYS_MS);
+            AlarmDeliveryTestSupport.assertEquals(
+                    newUrl,
+                    restartedCoordinator.getSyncUrl(storage),
+                    "fresh coordinator instance loads newly saved subscription URL");
+            HolidayRules reloadedRules = restartedCoordinator.rules(storage, () -> {
+                throw new AssertionError("baseline already up to date");
+            });
+            AlarmDeliveryTestSupport.assertEquals(
+                    Set.of("2026-01-01"),
+                    reloadedRules.holidays,
+                    "fresh coordinator instance loads restored holidays without stale response");
+            AlarmDeliveryTestSupport.assertEquals(
+                    Set.of("2026-01-04"),
+                    reloadedRules.workdays,
+                    "fresh coordinator instance loads restored workdays without stale response");
+            AlarmDeliveryTestSupport.assertFalse(
+                    reloadedRules.isWorkday(LocalDate.of(2026, 1, 1)),
+                    "restarted instance preserves prior statutory holiday");
+            AlarmDeliveryTestSupport.assertTrue(
+                    reloadedRules.isWorkday(LocalDate.of(2026, 1, 4)),
+                    "restarted instance preserves prior makeup workday");
+            AlarmDeliveryTestSupport.assertTrue(
+                    reloadedRules.isWorkday(LocalDate.of(2026, 5, 1)),
+                    "restarted instance must not treat stale holiday as non-workday");
+            AlarmDeliveryTestSupport.assertFalse(
+                    reloadedRules.isWorkday(LocalDate.of(2026, 5, 9)),
+                    "restarted instance must not treat stale makeup workday as workday");
+            AutoSyncPlan restartedPlan = restartedCoordinator.planAutoSync(storage);
+            AlarmDeliveryTestSupport.assertTrue(
+                    restartedPlan.due,
+                    "restarted instance sees reset sync status and schedules sync for new URL");
+            AlarmDeliveryTestSupport.assertEquals(
+                    newUrl,
+                    restartedPlan.effectiveSyncUrl,
+                    "restarted instance auto-sync targets new URL");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void testColdStartSubscriptionSwitchDuringCommitRestoresDiskRules() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            AtomicLong now = new AtomicLong(1_700_000_000_000L);
+            String oldUrl = "https://old.example.org/holidays.json";
+            String newUrl = "https://new.example.org/holidays.json";
+            InMemoryStorage storage = new InMemoryStorage(
+                    oldUrl,
+                    new HolidayRules(Set.of("2026-01-01"), Set.of("2026-01-04")),
+                    BASELINE_VERSION);
+            CountDownLatch commitEntered = new CountDownLatch(1);
+            CountDownLatch releaseCommit = new CountDownLatch(1);
+            storage.onCommit = () -> {
+                commitEntered.countDown();
+                try {
+                    if (!releaseCommit.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("commit latch timed out");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                }
+            };
+
+            HolidaySyncCoordinator coordinator = new HolidaySyncCoordinator(
+                    executor, Runnable::run, now::get, null,
+                    DEFAULT_URL, BASELINE_VERSION, SEVEN_DAYS_MS);
+
+            // Deliberately do NOT call coordinator.rules() first so stateRef.rules is null.
+            AutoSyncPlan oldPlan = coordinator.planAutoSync(storage);
+            ParsedRules staleRemoteResult = new ParsedRules(
+                    2026,
+                    true,
+                    Set.of("2026-05-01"),
+                    Set.of("2026-05-09"),
+                    Set.of("2026"));
+
+            Future<Boolean> blockedPersist = executor.submit(() -> coordinator.persistSyncResult(
+                    storage,
+                    staleRemoteResult,
+                    oldPlan.effectiveSyncUrl,
+                    oldPlan.effectiveSyncUrl,
+                    oldPlan.capturedGeneration));
+
+            AlarmDeliveryTestSupport.assertTrue(
+                    commitEntered.await(5, TimeUnit.SECONDS),
+                    "cold-start persistSyncResult should enter disk commit");
+
+            AlarmDeliveryTestSupport.assertTrue(
+                    coordinator.saveSubscription(storage, newUrl),
+                    "cold-start saveSubscription during commit should succeed");
+
+            releaseCommit.countDown();
+            AlarmDeliveryTestSupport.assertFalse(
+                    blockedPersist.get(5, TimeUnit.SECONDS),
+                    "stale cold-start sync must be discarded after subscription switch");
+            drain(executor);
+
+            AlarmDeliveryTestSupport.assertEquals(
+                    newUrl, storage.readSyncUrl(), "disk URL updated after cold-start reset");
+            AlarmDeliveryTestSupport.assertEquals(
+                    0L, storage.readLastSyncTime(), "disk lastSyncTime reset after cold-start switch");
+            AlarmDeliveryTestSupport.assertFalse(
+                    storage.readLastSyncStatus(), "disk lastSyncStatus reset after cold-start switch");
+            AlarmDeliveryTestSupport.assertEquals(
+                    Set.of("2026-01-01"),
+                    storage.readCachedRules().holidays,
+                    "cold-start reset restores pre-commit holidays on disk");
+            AlarmDeliveryTestSupport.assertEquals(
+                    Set.of("2026-01-04"),
+                    storage.readCachedRules().workdays,
+                    "cold-start reset restores pre-commit workdays on disk");
+
+            HolidaySyncCoordinator freshCoordinator = new HolidaySyncCoordinator(
+                    executor, Runnable::run, now::get, null,
+                    DEFAULT_URL, BASELINE_VERSION, SEVEN_DAYS_MS);
+            HolidayRules reloaded = freshCoordinator.rules(storage, null);
+            AlarmDeliveryTestSupport.assertEquals(
+                    Set.of("2026-01-01"),
+                    reloaded.holidays,
+                    "fresh instance after cold-start reset loads restored holidays");
+            AlarmDeliveryTestSupport.assertEquals(
+                    Set.of("2026-01-04"),
+                    reloaded.workdays,
+                    "fresh instance after cold-start reset loads restored workdays");
         } finally {
             executor.shutdownNow();
         }
@@ -514,8 +661,11 @@ public final class HolidaySyncCoordinatorTest {
         }
 
         @Override
-        public void writeSubscriptionReset(String url) {
+        public void writeSubscriptionReset(String url, HolidayRules effectiveRules) {
             this.syncUrl = url;
+            if (effectiveRules != null) {
+                this.cachedRules = effectiveRules;
+            }
             this.lastSyncTime = 0L;
             this.lastSyncStatus = false;
         }

@@ -329,12 +329,16 @@ public class HolidaySyncManager {
         }
 
         @Override
-        public void writeSubscriptionReset(String url) {
-            prefs.edit()
+        public void writeSubscriptionReset(String url, HolidayRules effectiveRules) {
+            SharedPreferences.Editor editor = prefs.edit()
                     .putString(KEY_HOLIDAY_SYNC_URL, url)
                     .remove(KEY_LAST_SYNC_TIME)
-                    .putBoolean(KEY_LAST_SYNC_STATUS, false)
-                    .commit();
+                    .putBoolean(KEY_LAST_SYNC_STATUS, false);
+            if (effectiveRules != null) {
+                editor.putStringSet(KEY_CACHED_HOLIDAYS, effectiveRules.holidays)
+                        .putStringSet(KEY_CACHED_WORKDAYS, effectiveRules.workdays);
+            }
+            editor.commit();
         }
 
         @Override

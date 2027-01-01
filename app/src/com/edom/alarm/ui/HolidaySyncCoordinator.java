@@ -25,7 +25,7 @@ final class HolidaySyncCoordinator {
         boolean readLastSyncStatus();
         HolidayRules readCachedRules();
         String readBaselineVersion();
-        void writeSubscriptionReset(String url);
+        void writeSubscriptionReset(String url, HolidayRules effectiveRules);
         void writeSyncFailure();
         boolean commitSyncResult(HolidayRules merged, long syncTimeMs);
         void writeBaselineRules(HolidayRules merged, String baselineVersion);
@@ -246,8 +246,12 @@ final class HolidaySyncCoordinator {
             State next = current.withSubscriptionChanged(url, nextGeneration);
             if (stateRef.compareAndSet(current, next)) {
                 executor.execute(() -> {
-                    if (stateRef.get().generation == nextGeneration) {
-                        storage.writeSubscriptionReset(url);
+                    State latest = stateRef.get();
+                    if (latest.generation == nextGeneration) {
+                        HolidayRules effectiveRules = latest.rules != null
+                                ? latest.rules
+                                : storage.readCachedRules();
+                        storage.writeSubscriptionReset(url, effectiveRules);
                     }
                 });
                 return true;
@@ -405,6 +409,23 @@ final class HolidaySyncCoordinator {
         }
 
         HolidayRules base = preState.rules != null ? preState.rules : storage.readCachedRules();
+        if (preState.rules == null) {
+            while (true) {
+                State latest = stateRef.get();
+                String latestUrl = latest.syncUrl != null ? latest.syncUrl : currentUrl;
+                if (latest.generation != capturedGeneration
+                        || !HolidayRules.acceptsResponse(originalUrl, requestUrl, latestUrl)) {
+                    return false;
+                }
+                if (latest.rules != null) {
+                    base = latest.rules;
+                    break;
+                }
+                if (stateRef.compareAndSet(latest, latest.withRulesIfAbsent(base))) {
+                    break;
+                }
+            }
+        }
         HolidayRules merged = result.complete
                 ? base.replaceYears(result.years, result.snapshot())
                 : base.overlay(result.snapshot());
