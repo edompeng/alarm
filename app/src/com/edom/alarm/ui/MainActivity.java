@@ -99,13 +99,23 @@ public class MainActivity extends Activity {
     private final Runnable mCountdownRefresh = new Runnable() {
         @Override
         public void run() {
-            if (mAdapter != null) {
-                refreshNextAlarm();
-                mAdapter.notifyDataSetChanged();
+            if (mAdapter != null && hasEnabledAlarm()) {
+                long nowMs = System.currentTimeMillis();
+                refreshNextAlarm(nowMs);
+                mAdapter.updateVisibleCountdowns(mAlarmListView, nowMs);
             }
             mCountdownHandler.postDelayed(this, COUNTDOWN_REFRESH_INTERVAL_MS);
         }
     };
+
+    private boolean hasEnabledAlarm() {
+        for (AlarmListAdapter.AlarmItemModel alarm : mAlarms) {
+            if (alarm.isEnabled) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private Button mActiveAlarm;
     private final Runnable mRingChanged = this::refreshActiveAlarm;
@@ -235,8 +245,8 @@ public class MainActivity extends Activity {
         loadNapPresets();
         updateNapButtons();
         ReconcileReport report = reconcileForLifecycle(ReconcileReason.APP_LAUNCH);
-        loadAlarms();
-        mProtectionPresenter.present(report);
+        List<StoredAlarm> alarms = loadAlarms();
+        mProtectionPresenter.present(report, alarms);
         if (savedInstanceState != null && savedInstanceState.containsKey(STATE_ACTIVE_DIALOG)) {
             restoreActiveDialog(savedInstanceState.getBundle(STATE_ACTIVE_DIALOG));
         }
@@ -624,8 +634,8 @@ public class MainActivity extends Activity {
             }
             loadNapPresets();
             updateNapButtons();
-            loadAlarms();
-            mProtectionPresenter.present(report);
+            List<StoredAlarm> alarms = loadAlarms();
+            mProtectionPresenter.present(report, alarms);
         } catch (RuntimeException failed) {
             showImportError(R.string.backup_import_read_failed);
         }
@@ -824,7 +834,7 @@ public class MainActivity extends Activity {
 
             // Report the schedule that was actually persisted (holidays, repeat mode,
             // and skip dates included) instead of a hand-rolled next-day estimate.
-            StoredAlarm persisted = mAlarmStore.findById(item.id);
+            StoredAlarm persisted = findLoadedAlarm(item.id);
             long triggerAtMs = persisted != null ? persisted.nextTriggerAtMs : 0L;
             long nowMs = System.currentTimeMillis();
             if (persisted != null && persisted.enabled && triggerAtMs > nowMs) {
@@ -888,14 +898,25 @@ public class MainActivity extends Activity {
                 Toast.LENGTH_SHORT).show();
     }
 
-    private void loadAlarms() {
+    private List<StoredAlarm> loadAlarms() {
         mCountdownHandler.removeCallbacks(mListRefresh);
         mAlarms.clear();
-        for (StoredAlarm alarm : mAlarmStore.loadAll()) {
+        List<StoredAlarm> loaded = mAlarmStore.loadAll();
+        for (StoredAlarm alarm : loaded) {
             mAlarms.add(toViewModel(alarm));
         }
         sortAlarms();
         updateView();
+        return loaded;
+    }
+
+    private StoredAlarm findLoadedAlarm(long alarmId) {
+        for (AlarmListAdapter.AlarmItemModel candidate : mAlarms) {
+            if (candidate.id == alarmId) {
+                return candidate.original;
+            }
+        }
+        return null;
     }
 
     private void removeAlarm(long id) {
@@ -990,7 +1011,10 @@ public class MainActivity extends Activity {
     }
 
     private void refreshNextAlarm() {
-        long now = System.currentTimeMillis();
+        refreshNextAlarm(System.currentTimeMillis());
+    }
+
+    private void refreshNextAlarm(long now) {
         long first = 0L;
         for (AlarmListAdapter.AlarmItemModel alarm : mAlarms) {
             if (alarm.isEnabled && alarm.nextTriggerAtMs > now
@@ -1025,17 +1049,17 @@ public class MainActivity extends Activity {
     private void onHolidayRulesUpdated() {
         ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.HOLIDAY_RULES_CHANGED);
         if (!isFinishing() && !isDestroyed()) {
-            loadAlarms();
-            mProtectionPresenter.present(report);
+            List<StoredAlarm> alarms = loadAlarms();
+            mProtectionPresenter.present(report, alarms);
         }
     }
 
     private ReconcileReport reconcileAndPresent() {
         ReconcileReport report = reconcileForLifecycle(ReconcileReason.APP_RESUME);
+        List<StoredAlarm> alarms = loadAlarms();
         mApplication.ringtoneUriPermissionManager()
-                .pruneUnreferencedPermissions(mAlarmStore.loadAll());
-        loadAlarms();
-        mProtectionPresenter.present(report);
+                .pruneUnreferencedPermissions(alarms);
+        mProtectionPresenter.present(report, alarms);
         return report;
     }
 
@@ -1050,8 +1074,8 @@ public class MainActivity extends Activity {
 
     private ReconcileReport reconcileAlarmAndPresent(long alarmId) {
         ReconcileReport report = mApplication.reconciler().reconcileAlarm(alarmId);
-        loadAlarms();
-        mProtectionPresenter.present(report);
+        List<StoredAlarm> alarms = loadAlarms();
+        mProtectionPresenter.present(report, alarms);
         return report;
     }
 
@@ -1059,8 +1083,10 @@ public class MainActivity extends Activity {
         AlarmListAdapter.AlarmItemModel item = new AlarmListAdapter.AlarmItemModel(
                 alarm.id, alarm.hour, alarm.minute, alarm.enabled, alarm.repeatMode,
                 alarm.daysBitmask, alarm.label, alarm.quickNap, alarm.ringtoneUri,
-                alarm.ringtoneTitle, alarm.vibrateEnabled, new ArrayList<>(alarm.skippedDates),
-                alarm.targetDate, alarm.intervalDays, alarm.anchorDate);
+                alarm.ringtoneTitle, alarm.vibrateEnabled, alarm.crescendoSeconds,
+                alarm.targetVolumePercent, alarm.vibrationPattern, alarm.vibrationIntensity,
+                new ArrayList<>(alarm.skippedDates), alarm.targetDate, alarm.intervalDays,
+                alarm.anchorDate);
         item.original = alarm;
         item.nextTriggerAtMs = alarm.nextTriggerAtMs;
         return item;
