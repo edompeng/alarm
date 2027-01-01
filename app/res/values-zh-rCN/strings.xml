@@ -314,6 +314,7 @@
     <string name="backup_picker_unavailable">未找到可用于选择备份文件的文件管理器</string>
     <string name="backup_import_mode_title">导入闹钟</string>
     <string name="backup_import_mode_message">在备份文件中找到 %1$d 个闹钟，请选择恢复方式：</string>
+    <string name="backup_import_conflict_message">导入期间本地闹钟发生了变化，请确认是否继续替换或改为合并备份中的 %1$d 个闹钟：</string>
     <string name="backup_import_merge">与现有闹钟合并</string>
     <string name="backup_import_replace">替换现有闹钟</string>
     <string name="backup_import_success">已恢复 %1$d 个闹钟及设置</string>

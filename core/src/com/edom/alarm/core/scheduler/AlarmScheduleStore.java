@@ -4,6 +4,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.util.List;
+import java.util.function.Predicate;
 
 /** Durable alarm state and atomic occurrence-claim boundary. */
 public interface AlarmScheduleStore {
@@ -44,6 +45,36 @@ public interface AlarmScheduleStore {
                 delete(alarmId);
             }
         }
+    }
+
+    /**
+     * Re-reads current alarms, verifies REPLACE snapshot consistency, merges imported alarms using
+     * pre-resolved ringtone availability (no external I/O), and commits within one critical section.
+     */
+    default AlarmBackupCodec.ImportCommitResult applyBackupImportAtomically(
+            List<StoredAlarm> importedAlarms,
+            AlarmBackupCodec.ImportMode mode,
+            List<StoredAlarm> expectedExisting,
+            Predicate<String> isRingtoneAvailable,
+            String defaultRingtoneTitle) {
+        List<StoredAlarm> currentExisting = loadAll();
+        if (mode == AlarmBackupCodec.ImportMode.REPLACE
+                && expectedExisting != null
+                && !AlarmBackupCodec.hasSameAlarmState(expectedExisting, currentExisting)) {
+            return AlarmBackupCodec.ImportCommitResult.conflict(currentExisting);
+        }
+        AlarmBackupCodec.MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
+                currentExisting, importedAlarms, mode, isRingtoneAvailable, defaultRingtoneTitle);
+        if (mode == AlarmBackupCodec.ImportMode.REPLACE) {
+            for (StoredAlarm old : currentExisting) {
+                delete(old.id);
+            }
+        }
+        for (StoredAlarm alarm : mergeResult.alarms) {
+            save(alarm);
+        }
+        return AlarmBackupCodec.ImportCommitResult.committed(
+                currentExisting, mergeResult.alarms, mergeResult.ringtoneFallbackCount);
     }
 
     List<MissedAlarmOutcome> loadPendingMissedOutcomes();

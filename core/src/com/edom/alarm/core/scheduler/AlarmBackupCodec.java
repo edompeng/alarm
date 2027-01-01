@@ -35,8 +35,13 @@ public final class AlarmBackupCodec {
     public static final String LANG_ZH = "zh";
     public static final String LANG_EN = "en";
     public static final int NAP_PRESET_COUNT = 4;
+    public static final String SILENT_RINGTONE_URI = "silent";
 
     private AlarmBackupCodec() {}
+
+    public static boolean isSilentRingtone(String ringtoneUri) {
+        return SILENT_RINGTONE_URI.equals(ringtoneUri);
+    }
 
     public enum ImportMode {
         MERGE,
@@ -164,6 +169,42 @@ public final class AlarmBackupCodec {
         }
     }
 
+    public static final class ImportCommitResult {
+        public final boolean committed;
+        public final boolean conflictDetected;
+        public final List<StoredAlarm> previousAlarms;
+        public final List<StoredAlarm> committedAlarms;
+        public final int ringtoneFallbackCount;
+
+        private ImportCommitResult(
+                boolean committed,
+                boolean conflictDetected,
+                List<StoredAlarm> previousAlarms,
+                List<StoredAlarm> committedAlarms,
+                int ringtoneFallbackCount) {
+            this.committed = committed;
+            this.conflictDetected = conflictDetected;
+            this.previousAlarms = Collections.unmodifiableList(
+                    new ArrayList<>(Objects.requireNonNull(previousAlarms, "previousAlarms")));
+            this.committedAlarms = Collections.unmodifiableList(
+                    new ArrayList<>(Objects.requireNonNull(committedAlarms, "committedAlarms")));
+            this.ringtoneFallbackCount = Math.max(0, ringtoneFallbackCount);
+        }
+
+        public static ImportCommitResult committed(
+                List<StoredAlarm> previousAlarms,
+                List<StoredAlarm> committedAlarms,
+                int ringtoneFallbackCount) {
+            return new ImportCommitResult(
+                    true, false, previousAlarms, committedAlarms, ringtoneFallbackCount);
+        }
+
+        public static ImportCommitResult conflict(List<StoredAlarm> currentAlarms) {
+            return new ImportCommitResult(
+                    false, true, currentAlarms, currentAlarms, 0);
+        }
+    }
+
     public static final class BackupDocument {
         public final int schemaVersion;
         public final long exportedAtMs;
@@ -219,7 +260,76 @@ public final class AlarmBackupCodec {
                 "",
                 "",
                 MissedState.NONE,
-                "").withSnoozeCount(0);
+                "",
+                alarm.targetDate,
+                alarm.intervalDays,
+                alarm.anchorDate).withSnoozeCount(0);
+    }
+
+    /**
+     * Pre-resolves ringtone availability outside the schedule store's critical section so
+     * external I/O never runs under the store lock.
+     */
+    public static Map<String, Boolean> resolveRingtoneAvailability(
+            List<StoredAlarm> imported, Predicate<String> isRingtoneAvailable) {
+        Objects.requireNonNull(imported, "imported");
+        Objects.requireNonNull(isRingtoneAvailable, "isRingtoneAvailable");
+        Map<String, Boolean> availability = new LinkedHashMap<>();
+        for (StoredAlarm alarm : imported) {
+            if (alarm == null || alarm.quickNap) {
+                continue;
+            }
+            String uri = alarm.ringtoneUri;
+            if (uri == null || uri.trim().isEmpty() || isSilentRingtone(uri)) {
+                continue;
+            }
+            if (!availability.containsKey(uri)) {
+                availability.put(uri, isRingtoneAvailable.test(uri));
+            }
+        }
+        return Collections.unmodifiableMap(availability);
+    }
+
+    /**
+     * Returns true when both alarm snapshots contain identical durable and runtime alarm state.
+     * Used in REPLACE mode to detect concurrent additions, edits, deletions, or triggers.
+     */
+    public static boolean hasSameAlarmState(List<StoredAlarm> expected, List<StoredAlarm> actual) {
+        Objects.requireNonNull(expected, "expected");
+        Objects.requireNonNull(actual, "actual");
+        if (expected.size() != actual.size()) {
+            return false;
+        }
+        for (int i = 0; i < expected.size(); i++) {
+            if (!sameAlarmState(expected.get(i), actual.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameAlarmState(StoredAlarm a, StoredAlarm b) {
+        return a.id == b.id
+                && a.hour == b.hour
+                && a.minute == b.minute
+                && a.enabled == b.enabled
+                && a.repeatMode == b.repeatMode
+                && a.daysBitmask == b.daysBitmask
+                && a.quickNap == b.quickNap
+                && a.vibrateEnabled == b.vibrateEnabled
+                && a.intervalDays == b.intervalDays
+                && a.nextTriggerAtMs == b.nextTriggerAtMs
+                && a.occurrenceGeneration == b.occurrenceGeneration
+                && a.snoozeCount == b.snoozeCount
+                && a.missedState == b.missedState
+                && Objects.equals(a.label, b.label)
+                && Objects.equals(a.ringtoneUri, b.ringtoneUri)
+                && Objects.equals(a.ringtoneTitle, b.ringtoneTitle)
+                && Objects.equals(a.skippedDates, b.skippedDates)
+                && Objects.equals(a.targetDate, b.targetDate)
+                && Objects.equals(a.anchorDate, b.anchorDate)
+                && Objects.equals(a.occurrenceId, b.occurrenceId)
+                && Objects.equals(a.lastClaimedOccurrenceId, b.lastClaimedOccurrenceId);
     }
 
     /**
@@ -275,6 +385,7 @@ public final class AlarmBackupCodec {
             StoredAlarm sanitized = sanitizeAlarm(candidate);
             boolean fellBack = sanitized.ringtoneUri != null
                     && !sanitized.ringtoneUri.isEmpty()
+                    && !isSilentRingtone(sanitized.ringtoneUri)
                     && !isRingtoneAvailable.test(sanitized.ringtoneUri);
             StoredAlarm resolved = fellBack
                     ? fallbackRingtone(sanitized, fallbackTitle)
@@ -325,7 +436,10 @@ public final class AlarmBackupCodec {
                 "",
                 "",
                 MissedState.NONE,
-                "").withSnoozeCount(0);
+                "",
+                alarm.targetDate,
+                alarm.intervalDays,
+                alarm.anchorDate).withSnoozeCount(0);
     }
 
     private static StoredAlarm withId(StoredAlarm alarm, long newId) {
@@ -347,7 +461,10 @@ public final class AlarmBackupCodec {
                 alarm.occurrenceId,
                 alarm.lastClaimedOccurrenceId,
                 alarm.missedState,
-                alarm.sourceJson).withSnoozeCount(alarm.snoozeCount);
+                alarm.sourceJson,
+                alarm.targetDate,
+                alarm.intervalDays,
+                alarm.anchorDate).withSnoozeCount(alarm.snoozeCount);
     }
 
     private static boolean hasEquivalentAlarm(List<StoredAlarm> existing, StoredAlarm candidate) {
@@ -360,8 +477,12 @@ public final class AlarmBackupCodec {
                     && alarm.daysBitmask == candidate.daysBitmask
                     && alarm.quickNap == candidate.quickNap
                     && alarm.vibrateEnabled == candidate.vibrateEnabled
+                    && alarm.intervalDays == candidate.intervalDays
                     && Objects.equals(alarm.label, candidate.label)
-                    && Objects.equals(alarm.skippedDates, candidate.skippedDates)) {
+                    && Objects.equals(alarm.ringtoneUri, candidate.ringtoneUri)
+                    && Objects.equals(alarm.skippedDates, candidate.skippedDates)
+                    && Objects.equals(alarm.targetDate, candidate.targetDate)
+                    && Objects.equals(alarm.anchorDate, candidate.anchorDate)) {
                 return true;
             }
         }
@@ -424,6 +545,10 @@ public final class AlarmBackupCodec {
                         alarm.ringtoneUri == null ? "" : alarm.ringtoneUri, true);
                 appendStringField(out, 6, "ringtoneTitle", alarm.ringtoneTitle, true);
                 appendBoolField(out, 6, "vibrateEnabled", alarm.vibrateEnabled, true);
+                boolean hasTargetDate = !alarm.targetDate.isEmpty();
+                boolean hasIntervalDays = alarm.intervalDays > 0;
+                boolean hasAnchorDate = !alarm.anchorDate.isEmpty();
+                boolean hasExtraFields = hasTargetDate || hasIntervalDays || hasAnchorDate;
                 out.append("      \"skippedDates\": [");
                 int idx = 0;
                 for (String date : alarm.skippedDates) {
@@ -432,7 +557,17 @@ public final class AlarmBackupCodec {
                     }
                     appendJsonString(out, date);
                 }
-                out.append("]\n");
+                out.append(hasExtraFields ? "],\n" : "]\n");
+                if (hasTargetDate) {
+                    appendStringField(out, 6, "targetDate", alarm.targetDate,
+                            hasIntervalDays || hasAnchorDate);
+                }
+                if (hasIntervalDays) {
+                    appendField(out, 6, "intervalDays", alarm.intervalDays, hasAnchorDate);
+                }
+                if (hasAnchorDate) {
+                    appendStringField(out, 6, "anchorDate", alarm.anchorDate, false);
+                }
                 out.append("    }");
                 if (i + 1 < document.alarms.size()) {
                     out.append(',');
@@ -624,6 +759,30 @@ public final class AlarmBackupCodec {
                 }
             }
 
+            String targetDate = map.containsKey("targetDate") && map.get("targetDate") != null
+                    ? requireString(map.get("targetDate"), prefix + ".targetDate").trim() : "";
+            if (!targetDate.isEmpty()) {
+                validateIsoDate(targetDate, prefix + ".targetDate");
+            }
+            int intervalDays = map.containsKey("intervalDays") && map.get("intervalDays") != null
+                    ? requireInt(map.get("intervalDays"), prefix + ".intervalDays") : 0;
+            String anchorDate = map.containsKey("anchorDate") && map.get("anchorDate") != null
+                    ? requireString(map.get("anchorDate"), prefix + ".anchorDate").trim() : "";
+            if (!anchorDate.isEmpty()) {
+                validateIsoDate(anchorDate, prefix + ".anchorDate");
+            }
+            if (repeatMode == AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL) {
+                if (intervalDays < AlarmDeliveryModels.MIN_INTERVAL_DAYS
+                        || intervalDays > AlarmDeliveryModels.MAX_INTERVAL_DAYS) {
+                    throw new BackupFormatException(BackupFormatException.Reason.INVALID_SCHEMA,
+                            prefix + ".intervalDays must be between 2 and 365 for custom interval alarms");
+                }
+                if (anchorDate.isEmpty()) {
+                    throw new BackupFormatException(BackupFormatException.Reason.INVALID_SCHEMA,
+                            prefix + ".anchorDate is required for custom interval alarms");
+                }
+            }
+
             // Always strip transient delivery fields regardless of whether they appeared in JSON.
             return new StoredAlarm(
                     id,
@@ -643,7 +802,10 @@ public final class AlarmBackupCodec {
                     "",
                     "",
                     MissedState.NONE,
-                    "").withSnoozeCount(0);
+                    "",
+                    targetDate,
+                    intervalDays,
+                    anchorDate).withSnoozeCount(0);
         } catch (IllegalArgumentException invalid) {
             throw new BackupFormatException(
                     BackupFormatException.Reason.INVALID_SCHEMA, prefix + ": " + invalid.getMessage());

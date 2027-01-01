@@ -314,6 +314,7 @@
     <string name="backup_picker_unavailable">No file manager available to choose a backup file</string>
     <string name="backup_import_mode_title">Import alarms</string>
     <string name="backup_import_mode_message">Found %1$d alarms in this backup. Choose how to restore them:</string>
+    <string name="backup_import_conflict_message">Your alarms changed while preparing the import. Review the updated list and confirm how to restore %1$d alarms:</string>
     <string name="backup_import_merge">Merge with existing alarms</string>
     <string name="backup_import_replace">Replace existing alarms</string>
     <string name="backup_import_success">Restored %1$d alarms and settings</string>

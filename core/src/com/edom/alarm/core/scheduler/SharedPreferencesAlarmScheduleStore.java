@@ -131,6 +131,63 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         }
     }
 
+    @Override
+    public AlarmBackupCodec.ImportCommitResult applyBackupImportAtomically(
+            List<StoredAlarm> importedAlarms,
+            AlarmBackupCodec.ImportMode mode,
+            List<StoredAlarm> expectedExisting,
+            java.util.function.Predicate<String> isRingtoneAvailable,
+            String defaultRingtoneTitle) {
+        return applyBackupImportAtomically(
+                importedAlarms, mode, expectedExisting, isRingtoneAvailable, defaultRingtoneTitle, null);
+    }
+
+    /**
+     * Re-reads current alarms, verifies REPLACE snapshot consistency, merges imported alarms using
+     * pre-resolved ringtone availability (no external I/O), and commits alarms plus optional
+     * preference edits in a single atomic {@link SharedPreferences.Editor#commit()} under
+     * {@code PREFERENCES_LOCK}.
+     */
+    public AlarmBackupCodec.ImportCommitResult applyBackupImportAtomically(
+            List<StoredAlarm> importedAlarms,
+            AlarmBackupCodec.ImportMode mode,
+            List<StoredAlarm> expectedExisting,
+            java.util.function.Predicate<String> isRingtoneAvailable,
+            String defaultRingtoneTitle,
+            java.util.function.Consumer<SharedPreferences.Editor> additionalEdits) {
+        Objects.requireNonNull(importedAlarms, "importedAlarms");
+        Objects.requireNonNull(mode, "mode");
+        Objects.requireNonNull(isRingtoneAvailable, "isRingtoneAvailable");
+        synchronized (PREFERENCES_LOCK) {
+            AlarmDocument currentDocument = readAlarmDocument();
+            List<StoredAlarm> currentExisting = currentDocument.alarms;
+            if (mode == AlarmBackupCodec.ImportMode.REPLACE
+                    && expectedExisting != null
+                    && !AlarmBackupCodec.hasSameAlarmState(expectedExisting, currentExisting)) {
+                return AlarmBackupCodec.ImportCommitResult.conflict(currentExisting);
+            }
+            AlarmBackupCodec.MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
+                    currentExisting, importedAlarms, mode, isRingtoneAvailable, defaultRingtoneTitle);
+            JSONArray encoded = new JSONArray();
+            for (StoredAlarm alarm : mergeResult.alarms) {
+                encoded.put(encodeAlarm(Objects.requireNonNull(alarm, "alarm"), null));
+            }
+            SharedPreferences.Editor editor = preferences.edit()
+                    .putString(ALARMS_KEY, encoded.toString());
+            if (mode == AlarmBackupCodec.ImportMode.REPLACE) {
+                editor.putString(MISSED_OUTCOMES_KEY, EMPTY_JSON_ARRAY);
+            }
+            if (additionalEdits != null) {
+                additionalEdits.accept(editor);
+            }
+            if (!editor.commit()) {
+                throw new IllegalStateException("Unable to durably write restored alarm state");
+            }
+            return AlarmBackupCodec.ImportCommitResult.committed(
+                    currentExisting, mergeResult.alarms, mergeResult.ringtoneFallbackCount);
+        }
+    }
+
     /**
      * Clears transient runtime delivery state after an Auto Backup restore so stale occurrences
      * and missed-alarm outcomes cannot misfire on the new device or reinstall.
@@ -491,7 +548,11 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         int hour = getIntOrDefault(json, "hour", 8);
         int minute = getIntOrDefault(json, "minute", 0);
         int repeatMode = getIntOrDefault(json, "repeatMode", 0);
-        validateAlarmFields(hour, minute, repeatMode);
+        int intervalDays = getIntOrDefault(json, "intervalDays", 0);
+        validateAlarmFields(hour, minute, repeatMode, intervalDays);
+
+        String targetDate = json.optString("targetDate", "");
+        String anchorDate = json.optString("anchorDate", "");
 
         Set<String> skippedDates = new LinkedHashSet<>();
         JSONArray skippedJson = json.optJSONArray("skippedDates");
@@ -526,19 +587,28 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 json.optString("occurrence_id", ""),
                 json.optString("last_claimed_occurrence_id", ""),
                 parseMissedState(json.optString("missed_state", MissedState.NONE.name())),
-                json.toString()).withSnoozeCount(
+                json.toString(),
+                targetDate,
+                intervalDays,
+                anchorDate).withSnoozeCount(
                         json.optInt("snooze_count", json.optInt("snoozeCount", 0)));
     }
 
-    private static void validateAlarmFields(int hour, int minute, int repeatMode) {
+    private static void validateAlarmFields(int hour, int minute, int repeatMode, int intervalDays) {
         if (hour < 0 || hour > 23) {
             throw new IllegalArgumentException("hour must be between 0 and 23");
         }
         if (minute < 0 || minute > 59) {
             throw new IllegalArgumentException("minute must be between 0 and 59");
         }
-        if (repeatMode < 0 || repeatMode > 2) {
-            throw new IllegalArgumentException("repeatMode must be 0, 1, or 2");
+        if (repeatMode < AlarmDeliveryModels.REPEAT_ONCE
+                || repeatMode > AlarmDeliveryModels.REPEAT_CUSTOM_INTERVAL) {
+            throw new IllegalArgumentException("repeatMode must be between 0 and 4");
+        }
+        if (intervalDays != 0
+                && (intervalDays < AlarmDeliveryModels.MIN_INTERVAL_DAYS
+                        || intervalDays > AlarmDeliveryModels.MAX_INTERVAL_DAYS)) {
+            throw new IllegalArgumentException("intervalDays must be between 2 and 365");
         }
     }
 
@@ -674,6 +744,21 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
             json.put("missed_state", alarm.missedState.name());
             json.put("snooze_count", alarm.snoozeCount);
             json.remove("snoozeCount");
+            if (alarm.targetDate.isEmpty()) {
+                json.remove("targetDate");
+            } else {
+                json.put("targetDate", alarm.targetDate);
+            }
+            if (alarm.intervalDays <= 0) {
+                json.remove("intervalDays");
+            } else {
+                json.put("intervalDays", alarm.intervalDays);
+            }
+            if (alarm.anchorDate.isEmpty()) {
+                json.remove("anchorDate");
+            } else {
+                json.put("anchorDate", alarm.anchorDate);
+            }
             return json;
         } catch (JSONException exception) {
             throw new IllegalArgumentException("Invalid alarm source JSON", exception);

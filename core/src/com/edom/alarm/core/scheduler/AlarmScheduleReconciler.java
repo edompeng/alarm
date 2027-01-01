@@ -423,10 +423,12 @@ public final class AlarmScheduleReconciler {
         }
         return reason == ReconcileReason.TIMEZONE_CHANGED
                 || reason == ReconcileReason.TIME_CHANGED
-                || (alarm.repeatMode == 2 && (reason == ReconcileReason.HOLIDAY_RULES_CHANGED
-                        || reason == ReconcileReason.PACKAGE_REPLACED
-                        || reason == ReconcileReason.APP_LAUNCH
-                        || reason == ReconcileReason.BACKUP_RESTORED));
+                || ((alarm.repeatMode == AlarmDeliveryModels.REPEAT_STATUTORY_WORKDAYS
+                        || alarm.repeatMode == AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS)
+                        && (reason == ReconcileReason.HOLIDAY_RULES_CHANGED
+                                || reason == ReconcileReason.PACKAGE_REPLACED
+                                || reason == ReconcileReason.APP_LAUNCH
+                                || reason == ReconcileReason.BACKUP_RESTORED));
     }
 
     private enum ActionKind {

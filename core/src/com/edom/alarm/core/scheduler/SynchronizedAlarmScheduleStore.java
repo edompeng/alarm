@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /** Framework-free synchronized store semantics over an injected durable persistence adapter. */
 public final class SynchronizedAlarmScheduleStore implements AlarmScheduleStore {
@@ -192,6 +193,32 @@ public final class SynchronizedAlarmScheduleStore implements AlarmScheduleStore 
                 persistence.writeAlarms(nextAlarms);
             }
         }
+    }
+
+    @Override
+    public synchronized AlarmBackupCodec.ImportCommitResult applyBackupImportAtomically(
+            List<StoredAlarm> importedAlarms,
+            AlarmBackupCodec.ImportMode mode,
+            List<StoredAlarm> expectedExisting,
+            Predicate<String> isRingtoneAvailable,
+            String defaultRingtoneTitle) {
+        Objects.requireNonNull(importedAlarms, "importedAlarms");
+        Objects.requireNonNull(mode, "mode");
+        Objects.requireNonNull(isRingtoneAvailable, "isRingtoneAvailable");
+        List<StoredAlarm> currentExisting = new ArrayList<>(persistence.readAlarms());
+        if (mode == AlarmBackupCodec.ImportMode.REPLACE
+                && expectedExisting != null
+                && !AlarmBackupCodec.hasSameAlarmState(expectedExisting, currentExisting)) {
+            return AlarmBackupCodec.ImportCommitResult.conflict(currentExisting);
+        }
+        AlarmBackupCodec.MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
+                currentExisting, importedAlarms, mode, isRingtoneAvailable, defaultRingtoneTitle);
+        persistence.writeAlarms(mergeResult.alarms);
+        if (mode == AlarmBackupCodec.ImportMode.REPLACE) {
+            persistence.writeOutcomes(Collections.emptyList());
+        }
+        return AlarmBackupCodec.ImportCommitResult.committed(
+                currentExisting, mergeResult.alarms, mergeResult.ringtoneFallbackCount);
     }
 
     @Override

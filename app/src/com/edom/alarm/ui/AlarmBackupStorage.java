@@ -10,8 +10,8 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupSettings;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportCommitResult;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
-import com.edom.alarm.core.scheduler.AlarmBackupCodec.MergeResult;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.NapPreset;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
@@ -27,9 +27,14 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Android Storage Access Framework and SharedPreferences bridge for manual JSON backup and restore.
@@ -38,23 +43,57 @@ final class AlarmBackupStorage {
     private AlarmBackupStorage() {}
 
     static final class ImportResult {
+        final boolean conflictDetected;
+        final List<StoredAlarm> latestExistingAlarms;
         final int importedAlarmCount;
         final int totalAlarmCount;
         final int ringtoneFallbackCount;
         final boolean languageChanged;
         final boolean holidayUrlChanged;
 
-        ImportResult(
+        private ImportResult(
+                boolean conflictDetected,
+                List<StoredAlarm> latestExistingAlarms,
                 int importedAlarmCount,
                 int totalAlarmCount,
                 int ringtoneFallbackCount,
                 boolean languageChanged,
                 boolean holidayUrlChanged) {
+            this.conflictDetected = conflictDetected;
+            this.latestExistingAlarms = Collections.unmodifiableList(
+                    new ArrayList<>(latestExistingAlarms));
             this.importedAlarmCount = importedAlarmCount;
             this.totalAlarmCount = totalAlarmCount;
             this.ringtoneFallbackCount = ringtoneFallbackCount;
             this.languageChanged = languageChanged;
             this.holidayUrlChanged = holidayUrlChanged;
+        }
+
+        static ImportResult success(
+                int importedAlarmCount,
+                int totalAlarmCount,
+                int ringtoneFallbackCount,
+                boolean languageChanged,
+                boolean holidayUrlChanged) {
+            return new ImportResult(
+                    false,
+                    Collections.emptyList(),
+                    importedAlarmCount,
+                    totalAlarmCount,
+                    ringtoneFallbackCount,
+                    languageChanged,
+                    holidayUrlChanged);
+        }
+
+        static ImportResult conflict(List<StoredAlarm> latestExistingAlarms) {
+            return new ImportResult(
+                    true,
+                    latestExistingAlarms == null ? Collections.emptyList() : latestExistingAlarms,
+                    0,
+                    latestExistingAlarms == null ? 0 : latestExistingAlarms.size(),
+                    0,
+                    false,
+                    false);
         }
     }
 
@@ -119,28 +158,40 @@ final class AlarmBackupStorage {
             AlarmRegistrationGateway gateway,
             BackupDocument document,
             ImportMode mode) {
-        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
-        List<StoredAlarm> existing = store.loadAll();
-        String defaultTitle = context.getString(R.string.default_alarm_sound);
-        MergeResult mergeResult = AlarmBackupCodec.mergeAlarmsWithReport(
-                existing,
-                document.alarms,
-                mode,
-                uriStr -> isRingtoneAvailable(context, uriStr),
-                defaultTitle);
-        List<StoredAlarm> merged = mergeResult.alarms;
+        return applyImport(context, store, gateway, document, mode, null);
+    }
 
-        String previousLang = LocalizationManager.getLanguage(context);
+    static ImportResult applyImport(
+            Context context,
+            AlarmScheduleStore store,
+            AlarmRegistrationGateway gateway,
+            BackupDocument document,
+            ImportMode mode,
+            List<StoredAlarm> expectedExisting) {
+        // Perform external ringtone I/O before entering the store's critical section.
+        String defaultTitle = context.getString(R.string.default_alarm_sound);
+        Map<String, Boolean> ringtoneAvailability = AlarmBackupCodec.resolveRingtoneAvailability(
+                document.alarms, uriStr -> isRingtoneAvailable(context, uriStr));
+        Predicate<String> inMemoryRingtoneCheck =
+                uriStr -> Boolean.TRUE.equals(ringtoneAvailability.get(uriStr));
+
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
         BackupSettings settings = document.settings;
         List<NapPreset> presets = settings.quickNapPresets;
         String targetUrl = settings.holidaySyncUrl.isEmpty()
                 ? HolidaySyncManager.DEFAULT_SYNC_URL : settings.holidaySyncUrl;
-        boolean holidayUrlChanged = !targetUrl.equals(HolidaySyncManager.getSyncUrl(prefs));
         boolean hasCachedCalendar = !settings.cachedHolidayDates.isEmpty()
                 || !settings.cachedWorkdayDates.isEmpty();
-        boolean languageChanged = !settings.language.equals(previousLang);
+        AtomicBoolean languageChangedRef = new AtomicBoolean(false);
+        AtomicBoolean holidayUrlChangedRef = new AtomicBoolean(false);
 
-        java.util.function.Consumer<SharedPreferences.Editor> applySettingsEdits = editor -> {
+        Consumer<SharedPreferences.Editor> applySettingsEdits = editor -> {
+            String previousLang = LocalizationManager.getLanguage(context);
+            boolean languageChanged = !settings.language.equals(previousLang);
+            boolean holidayUrlChanged = !targetUrl.equals(HolidaySyncManager.getSyncUrl(prefs));
+            languageChangedRef.set(languageChanged);
+            holidayUrlChangedRef.set(holidayUrlChanged);
+
             editor.putBoolean(SettingsDialog.KEY_ADVANCE_ENABLED, settings.advanceNotificationEnabled)
                     .putInt(SettingsDialog.KEY_ADVANCE_MINUTES, settings.advanceNotificationMinutes)
                     .putInt(SnoozePolicy.KEY_MINUTES, settings.snoozeIntervalMinutes)
@@ -171,37 +222,48 @@ final class AlarmBackupStorage {
             }
         };
 
+        ImportCommitResult commitResult;
         if (store instanceof SharedPreferencesAlarmScheduleStore) {
-            ((SharedPreferencesAlarmScheduleStore) store).replaceAllAtomically(
-                    merged, applySettingsEdits);
+            commitResult = ((SharedPreferencesAlarmScheduleStore) store)
+                    .applyBackupImportAtomically(
+                            document.alarms,
+                            mode,
+                            expectedExisting,
+                            inMemoryRingtoneCheck,
+                            defaultTitle,
+                            applySettingsEdits);
         } else {
-            SharedPreferences.Editor editor = prefs.edit();
-            applySettingsEdits.accept(editor);
-            if (!editor.commit()) {
-                throw new IllegalStateException("Unable to durably write imported settings");
-            }
-            if (mode == ImportMode.REPLACE) {
-                for (StoredAlarm old : existing) {
-                    store.delete(old.id);
+            commitResult = store.applyBackupImportAtomically(
+                    document.alarms,
+                    mode,
+                    expectedExisting,
+                    inMemoryRingtoneCheck,
+                    defaultTitle);
+            if (commitResult.committed) {
+                SharedPreferences.Editor editor = prefs.edit();
+                applySettingsEdits.accept(editor);
+                if (!editor.commit()) {
+                    throw new IllegalStateException("Unable to durably write imported settings");
                 }
             }
-            for (StoredAlarm alarm : merged) {
-                store.save(alarm);
-            }
+        }
+
+        if (commitResult.conflictDetected) {
+            return ImportResult.conflict(commitResult.previousAlarms);
         }
 
         if (hasCachedCalendar) {
             HolidaySyncManager.invalidateCache();
         }
-        if (languageChanged) {
+        if (languageChangedRef.get()) {
             LocalizationManager.applySystemLocale(context, settings.language);
         }
         if (mode == ImportMode.REPLACE) {
             Set<Long> retainedIds = new HashSet<>();
-            for (StoredAlarm alarm : merged) {
+            for (StoredAlarm alarm : commitResult.committedAlarms) {
                 retainedIds.add(alarm.id);
             }
-            for (StoredAlarm old : existing) {
+            for (StoredAlarm old : commitResult.previousAlarms) {
                 if (!retainedIds.contains(old.id)) {
                     gateway.cancel(old.id);
                     gateway.cancelAdvanceNotification(old.id);
@@ -209,16 +271,17 @@ final class AlarmBackupStorage {
             }
         }
 
-        return new ImportResult(
+        return ImportResult.success(
                 document.alarms.size(),
-                merged.size(),
-                mergeResult.ringtoneFallbackCount,
-                languageChanged,
-                holidayUrlChanged);
+                commitResult.committedAlarms.size(),
+                commitResult.ringtoneFallbackCount,
+                languageChangedRef.get(),
+                holidayUrlChangedRef.get());
     }
 
     static boolean isRingtoneAvailable(Context context, String uriString) {
-        if (uriString == null || uriString.trim().isEmpty()) {
+        if (uriString == null || uriString.trim().isEmpty()
+                || AlarmBackupCodec.isSilentRingtone(uriString)) {
             return true;
         }
         Uri defaultUri = Settings.System.DEFAULT_ALARM_ALERT_URI;
