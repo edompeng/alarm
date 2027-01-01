@@ -867,9 +867,18 @@ public final class AlarmBackupCodec {
                 presets = defaultNapPresets();
             }
 
-            int crescendoSeconds = map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null
-                    ? requireInt(map.get("crescendoSeconds"), "settings.crescendoSeconds")
-                    : CrescendoPolicy.DEFAULT_SECONDS;
+            int crescendoSeconds;
+            if (map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null) {
+                crescendoSeconds = requireInt(
+                        map.get("crescendoSeconds"), "settings.crescendoSeconds");
+            } else if (map.containsKey(CrescendoPolicy.KEY_CRESCENDO_SECONDS)
+                    && map.get(CrescendoPolicy.KEY_CRESCENDO_SECONDS) != null) {
+                crescendoSeconds = requireInt(
+                        map.get(CrescendoPolicy.KEY_CRESCENDO_SECONDS),
+                        "settings." + CrescendoPolicy.KEY_CRESCENDO_SECONDS);
+            } else {
+                crescendoSeconds = CrescendoPolicy.DEFAULT_SECONDS;
+            }
             Set<String> cachedHolidayDates = decodeIsoDateArray(
                     map, "cachedHolidayDates", "settings.cachedHolidayDates");
             Set<String> cachedWorkdayDates = decodeIsoDateArray(
@@ -927,10 +936,19 @@ public final class AlarmBackupCodec {
                     : "Default Alarm Sound";
             boolean vibrateEnabled = map.containsKey("vibrateEnabled")
                     ? requireBoolean(map.get("vibrateEnabled"), prefix + ".vibrateEnabled") : true;
-            int crescendoSeconds = CrescendoPolicy.normalizeAlarmOverride(
-                    map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null
-                            ? requireInt(map.get("crescendoSeconds"), prefix + ".crescendoSeconds")
-                            : CrescendoPolicy.USE_GLOBAL_DEFAULT);
+            int rawCrescendoSeconds;
+            if (map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null) {
+                rawCrescendoSeconds = requireInt(
+                        map.get("crescendoSeconds"), prefix + ".crescendoSeconds");
+            } else if (map.containsKey(CrescendoPolicy.KEY_CRESCENDO_SECONDS)
+                    && map.get(CrescendoPolicy.KEY_CRESCENDO_SECONDS) != null) {
+                rawCrescendoSeconds = requireInt(
+                        map.get(CrescendoPolicy.KEY_CRESCENDO_SECONDS),
+                        prefix + "." + CrescendoPolicy.KEY_CRESCENDO_SECONDS);
+            } else {
+                rawCrescendoSeconds = CrescendoPolicy.USE_GLOBAL_DEFAULT;
+            }
+            int crescendoSeconds = CrescendoPolicy.normalizeAlarmOverride(rawCrescendoSeconds);
             int targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
                     map.containsKey("targetVolumePercent") && map.get("targetVolumePercent") != null
                             ? requireInt(map.get("targetVolumePercent"), prefix + ".targetVolumePercent")

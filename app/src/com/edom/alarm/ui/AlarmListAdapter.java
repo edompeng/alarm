@@ -97,7 +97,7 @@ public class AlarmListAdapter extends BaseAdapter {
                               Integer snoozeIntervalMinutes, Integer snoozeMaxCount) {
             this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
                     ringtoneUri, ringtoneTitle, vibrateEnabled,
-                    AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    CrescendoPolicy.USE_GLOBAL_DEFAULT,
                     AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
                     HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
                     HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY,

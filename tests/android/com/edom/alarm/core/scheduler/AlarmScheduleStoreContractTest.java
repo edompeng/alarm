@@ -76,7 +76,173 @@ public final class AlarmScheduleStoreContractTest {
         batchedAcknowledgeMissedOutcomesPerformsSingleWriteAndHandlesEdgeCases();
         silentAndCustomRingtoneUrisSurviveRoundTrip();
         perAlarmSnoozeOverridesRoundTripResetAndDisable();
+        crescendoModesAndSnoozeOverridesSurviveStoreRoundTripAndTransitions();
         combinedModelTransitionsAndSnapshotCachePreserveAllFields();
+    }
+
+    private static void crescendoModesAndSnoozeOverridesSurviveStoreRoundTripAndTransitions() {
+        MemoryPersistence persistence = new MemoryPersistence();
+        SynchronizedAlarmScheduleStore store = new SynchronizedAlarmScheduleStore(persistence);
+
+        // Legacy/default alarm inherits global crescendo (-1) rather than collapsing to 0 (Off).
+        StoredAlarm inheritAlarm = alarmWithId(40L, LEGACY_FIXTURE)
+                .withOccurrence(5_000L, 1L)
+                .withSnoozeOverrides(Integer.valueOf(15), Integer.valueOf(2));
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT,
+                inheritAlarm.crescendoSeconds,
+                "new StoredAlarm defaults crescendoSeconds to -1 (inherit global)");
+
+        // Explicit Off (0) remains distinct from inherit (-1) and persists alongside snooze disable (0).
+        StoredAlarm explicitOffAlarm = alarmWithId(41L, LEGACY_FIXTURE)
+                .withOccurrence(6_000L, 1L)
+                .withSnoozeOverrides(Integer.valueOf(5), Integer.valueOf(0))
+                .withAudioHaptics(CrescendoPolicy.OFF_SECONDS, 85, "HEARTBEAT", 75);
+
+        // Explicit seconds (5s, non-preset 45s, and #58 upper-bound 300s) survive round-trip.
+        StoredAlarm explicitFiveSecAlarm = alarmWithId(42L, LEGACY_FIXTURE)
+                .withOccurrence(7_000L, 1L)
+                .withAudioHaptics(5, 70, "WAVE", 60);
+        StoredAlarm explicitMaxAlarm = alarmWithId(43L, LEGACY_FIXTURE)
+                .withOccurrence(8_000L, 1L)
+                .withSnoozeOverrides(Integer.valueOf(10), Integer.valueOf(-1))
+                .withAudioHaptics(300, 90, "STACCATO", 80);
+
+        store.save(inheritAlarm);
+        store.save(explicitOffAlarm);
+        store.save(explicitFiveSecAlarm);
+        store.save(explicitMaxAlarm);
+
+        StoredAlarm loadedInherit = store.findById(40L);
+        StoredAlarm loadedOff = store.findById(41L);
+        StoredAlarm loadedFive = store.findById(42L);
+        StoredAlarm loadedMax = store.findById(43L);
+
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT, loadedInherit.crescendoSeconds,
+                "-1 inherit survives store round-trip");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(15), loadedInherit.snoozeIntervalMinutes,
+                "inherit alarm preserves snoozeIntervalMinutes");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(2), loadedInherit.snoozeMaxCount,
+                "inherit alarm preserves snoozeMaxCount");
+        AlarmDeliveryTestSupport.assertEquals(
+                LEGACY_FIXTURE, loadedInherit.sourceJson,
+                "inherit alarm preserves unknown JSON keys");
+
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.OFF_SECONDS, loadedOff.crescendoSeconds,
+                "0 explicit off survives store round-trip without collapsing to -1");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(5), loadedOff.snoozeIntervalMinutes,
+                "explicit off alarm preserves snoozeIntervalMinutes");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(0), loadedOff.snoozeMaxCount,
+                "explicit off alarm preserves disabled snooze limit (0)");
+
+        AlarmDeliveryTestSupport.assertEquals(
+                5, loadedFive.crescendoSeconds,
+                "explicit 5s crescendo survives store round-trip");
+        AlarmDeliveryTestSupport.assertEquals(
+                null, loadedFive.snoozeIntervalMinutes,
+                "explicit 5s alarm preserves follow-default snoozeIntervalMinutes (null)");
+        AlarmDeliveryTestSupport.assertEquals(
+                null, loadedFive.snoozeMaxCount,
+                "explicit 5s alarm preserves follow-default snoozeMaxCount (null)");
+
+        AlarmDeliveryTestSupport.assertEquals(
+                300, loadedMax.crescendoSeconds,
+                "explicit 300s crescendo survives store round-trip");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(10), loadedMax.snoozeIntervalMinutes,
+                "explicit 300s alarm preserves snoozeIntervalMinutes");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(-1), loadedMax.snoozeMaxCount,
+                "explicit 300s alarm preserves unlimited snooze (-1)");
+
+        // Effective policy resolution honors -1 inherit, 0 explicit off, and explicit seconds.
+        AlarmDeliveryTestSupport.assertEquals(
+                30L, new CrescendoPolicy(loadedInherit.crescendoSeconds, 30).effectiveSeconds,
+                "-1 inherits 30s global default");
+        AlarmDeliveryTestSupport.assertEquals(
+                0L, new CrescendoPolicy(loadedOff.crescendoSeconds, 30).effectiveSeconds,
+                "0 explicit off overrides 30s global default");
+        AlarmDeliveryTestSupport.assertEquals(
+                5L, new CrescendoPolicy(loadedFive.crescendoSeconds, 0).effectiveSeconds,
+                "explicit 5s overrides global Off (0s)");
+        AlarmDeliveryTestSupport.assertEquals(
+                300L, new CrescendoPolicy(loadedMax.crescendoSeconds, 0).effectiveSeconds,
+                "explicit 300s overrides global Off (0s)");
+
+        // State transitions and batched updates preserve -1, 0, and explicit seconds without collapsing.
+        StoredAlarm transitionedInherit = loadedInherit
+                .withEnabled(false)
+                .withOccurrence(15_000L, 2L)
+                .withClaimedOccurrence("40:2:15000")
+                .withMissedState(MissedState.MISSED_RECURRING)
+                .withSnoozeCount(1)
+                .withSnoozeOverrides(Integer.valueOf(20), Integer.valueOf(3));
+        StoredAlarm transitionedOff = loadedOff
+                .withEnabled(false)
+                .withOccurrence(16_000L, 2L)
+                .withSnoozeCount(0)
+                .withSnoozeOverrides(null, null);
+        StoredAlarm transitionedCustom = loadedFive
+                .withAudioHaptics(45, 70, "WAVE", 60)
+                .withOccurrence(17_000L, 2L)
+                .withSnoozeOverrides(Integer.valueOf(12), Integer.valueOf(1));
+
+        store.applyBatch(
+                Collections.emptyList(),
+                Arrays.asList(transitionedInherit, transitionedOff, transitionedCustom),
+                Collections.emptyList());
+
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT, store.findById(40L).crescendoSeconds,
+                "applyBatch preserves -1 inherit across state transitions");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(20), store.findById(40L).snoozeIntervalMinutes,
+                "applyBatch preserves updated snoozeIntervalMinutes alongside -1 inherit");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.OFF_SECONDS, store.findById(41L).crescendoSeconds,
+                "applyBatch preserves 0 explicit off across state transitions");
+        AlarmDeliveryTestSupport.assertEquals(
+                null, store.findById(41L).snoozeMaxCount,
+                "applyBatch preserves reset snoozeMaxCount alongside 0 explicit off");
+        AlarmDeliveryTestSupport.assertEquals(
+                45, store.findById(42L).crescendoSeconds,
+                "applyBatch preserves non-preset explicit 45s crescendo");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(1), store.findById(42L).snoozeMaxCount,
+                "applyBatch preserves snoozeMaxCount alongside explicit 45s crescendo");
+
+        // Normalization contract: values < -1 normalize to -1 (inherit); values > 300 clamp to 300.
+        StoredAlarm negativeNormalized = loadedOff.withAudioHaptics(-5, 85, "HEARTBEAT", 75);
+        StoredAlarm clampedMax = loadedFive.withAudioHaptics(999, 70, "WAVE", 60);
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT, negativeNormalized.crescendoSeconds,
+                "negative crescendo < -1 normalizes to -1 (inherit)");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.MAX_SECONDS, clampedMax.crescendoSeconds,
+                "crescendo > 300 clamps to MAX_SECONDS (300)");
+
+        // Snapshot cache preserves -1, 0, and explicit seconds distinctly.
+        AlarmSnapshotCache<String> cache = new AlarmSnapshotCache<>();
+        String raw = "[{\"id\":40},{\"id\":41},{\"id\":42}]";
+        cache.update(raw, raw, Arrays.asList(
+                store.findById(40L), store.findById(41L), store.findById(42L)));
+        AlarmSnapshotCache.Snapshot<String> hit = cache.getIfFresh(raw);
+        AlarmDeliveryTestSupport.assertTrue(hit != null, "snapshot cache hit for crescendo modes");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT, hit.findById(40L).crescendoSeconds,
+                "cached snapshot preserves -1 inherit");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.OFF_SECONDS, hit.findById(41L).crescendoSeconds,
+                "cached snapshot preserves 0 explicit off");
+        AlarmDeliveryTestSupport.assertEquals(
+                45, hit.findById(42L).crescendoSeconds,
+                "cached snapshot preserves explicit 45s");
     }
 
     private static void perAlarmSnoozeOverridesRoundTripResetAndDisable() {

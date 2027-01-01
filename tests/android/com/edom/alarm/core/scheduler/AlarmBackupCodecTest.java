@@ -1833,34 +1833,109 @@ public final class AlarmBackupCodecTest {
                     "re-confirmed REPLACE has no conflict after " + name);
         }
 
-        // Verify BackupSettings 12-arg round-trip preserves both ringTimeoutMinutes and cached dates.
+        // Verify BackupSettings 13-arg round-trip preserves snooze, ringTimeoutMinutes,
+        // global crescendoSeconds, and cached holiday/workday dates together.
         Set<String> cachedHolidays = new LinkedHashSet<>(Arrays.asList("2026-10-01", "2026-10-02"));
         Set<String> cachedWorkdays = new LinkedHashSet<>(Collections.singletonList("2026-10-10"));
         BackupSettings combinedSettings = new BackupSettings(
                 AlarmBackupCodec.LANG_ZH,
                 true,
                 30,
-                10,
-                3,
+                15,
+                5,
                 25,
                 false,
                 true,
                 "https://example.com/holidays.json",
                 AlarmBackupCodec.defaultNapPresets(),
                 cachedHolidays,
-                cachedWorkdays);
+                cachedWorkdays,
+                30);
+        StoredAlarm inheritWithSnooze = base
+                .withAudioHaptics(CrescendoPolicy.USE_GLOBAL_DEFAULT, 80, "HEARTBEAT", 70)
+                .withSnoozeOverrides(Integer.valueOf(15), Integer.valueOf(2));
+        StoredAlarm offWithDisabledSnooze = new StoredAlarm(
+                602L, 8, 0, true, AlarmDeliveryModels.REPEAT_ONCE, 0, "Off Crescendo", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "",
+                "2026-11-02", 0, "")
+                .withSnoozeOverrides(Integer.valueOf(5), Integer.valueOf(0))
+                .withAudioHaptics(CrescendoPolicy.OFF_SECONDS, 90, "WAVE", 60);
+        StoredAlarm explicitWithDefaultSnooze = new StoredAlarm(
+                603L, 8, 30, true, AlarmDeliveryModels.REPEAT_ONCE, 0, "Explicit 45s", false,
+                null, "Default Alarm Sound", true,
+                Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "",
+                "2026-11-03", 0, "")
+                .withAudioHaptics(45, 75, "STACCATO", 50);
+
         BackupDocument doc = new BackupDocument(
                 AlarmBackupCodec.SCHEMA_VERSION,
                 1_755_000_000_000L,
                 combinedSettings,
-                Collections.singletonList(base));
+                Arrays.asList(inheritWithSnooze, offWithDisabledSnooze, explicitWithDefaultSnooze));
         BackupDocument decoded = AlarmBackupCodec.decode(AlarmBackupCodec.encode(doc));
         AlarmDeliveryTestSupport.assertEquals(
-                25, decoded.settings.ringTimeoutMinutes, "12-arg round-trip preserves ringTimeoutMinutes");
+                15, decoded.settings.snoozeIntervalMinutes, "13-arg round-trip preserves snoozeIntervalMinutes");
         AlarmDeliveryTestSupport.assertEquals(
-                cachedHolidays, decoded.settings.cachedHolidayDates, "12-arg round-trip preserves cachedHolidayDates");
+                5, decoded.settings.snoozeMaxCount, "13-arg round-trip preserves snoozeMaxCount");
         AlarmDeliveryTestSupport.assertEquals(
-                cachedWorkdays, decoded.settings.cachedWorkdayDates, "12-arg round-trip preserves cachedWorkdayDates");
+                25, decoded.settings.ringTimeoutMinutes, "13-arg round-trip preserves ringTimeoutMinutes");
+        AlarmDeliveryTestSupport.assertEquals(
+                30, decoded.settings.crescendoSeconds, "13-arg round-trip preserves global crescendoSeconds");
+        AlarmDeliveryTestSupport.assertEquals(
+                cachedHolidays, decoded.settings.cachedHolidayDates, "13-arg round-trip preserves cachedHolidayDates");
+        AlarmDeliveryTestSupport.assertEquals(
+                cachedWorkdays, decoded.settings.cachedWorkdayDates, "13-arg round-trip preserves cachedWorkdayDates");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT, decoded.alarms.get(0).crescendoSeconds,
+                "combined backup preserves -1 inherit alongside snooze overrides");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(15), decoded.alarms.get(0).snoozeIntervalMinutes,
+                "combined backup preserves snoozeIntervalMinutes alongside -1 inherit");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.OFF_SECONDS, decoded.alarms.get(1).crescendoSeconds,
+                "combined backup preserves 0 explicit off alongside disabled snooze");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(0), decoded.alarms.get(1).snoozeMaxCount,
+                "combined backup preserves disabled snooze limit (0) alongside 0 explicit off");
+        AlarmDeliveryTestSupport.assertEquals(
+                45, decoded.alarms.get(2).crescendoSeconds,
+                "combined backup preserves explicit 45s alongside follow-default snooze");
+        AlarmDeliveryTestSupport.assertEquals(
+                null, decoded.alarms.get(2).snoozeIntervalMinutes,
+                "combined backup preserves null snoozeIntervalMinutes alongside explicit 45s");
+
+        // Legacy snake_case crescendo_seconds + ring_timeout_minutes + snooze keys decode cleanly.
+        String snakeCaseJson = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"app\": \"com.edom.alarm\",\n"
+                + "  \"settings\": {\"crescendo_seconds\": 20, \"ring_timeout_minutes\": 15},\n"
+                + "  \"alarms\": [\n"
+                + "    {\"id\": 701, \"hour\": 6, \"minute\": 0, \"crescendo_seconds\": -1, \"snooze_interval_minutes\": 10, \"snooze_max_count\": 2},\n"
+                + "    {\"id\": 702, \"hour\": 6, \"minute\": 15, \"crescendo_seconds\": 0, \"snooze_interval_minutes\": 5, \"snooze_max_count\": 0},\n"
+                + "    {\"id\": 703, \"hour\": 6, \"minute\": 30, \"crescendo_seconds\": 60}\n"
+                + "  ]\n"
+                + "}";
+        BackupDocument snakeDecoded = AlarmBackupCodec.decode(snakeCaseJson);
+        AlarmDeliveryTestSupport.assertEquals(
+                20, snakeDecoded.settings.crescendoSeconds, "snake_case global crescendo_seconds decoded");
+        AlarmDeliveryTestSupport.assertEquals(
+                15, snakeDecoded.settings.ringTimeoutMinutes, "snake_case ring_timeout_minutes decoded");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.USE_GLOBAL_DEFAULT, snakeDecoded.alarms.get(0).crescendoSeconds,
+                "snake_case alarm -1 inherit decoded");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(10), snakeDecoded.alarms.get(0).snoozeIntervalMinutes,
+                "snake_case alarm snooze_interval_minutes decoded");
+        AlarmDeliveryTestSupport.assertEquals(
+                CrescendoPolicy.OFF_SECONDS, snakeDecoded.alarms.get(1).crescendoSeconds,
+                "snake_case alarm 0 explicit off decoded");
+        AlarmDeliveryTestSupport.assertEquals(
+                Integer.valueOf(0), snakeDecoded.alarms.get(1).snoozeMaxCount,
+                "snake_case alarm snooze_max_count=0 decoded");
+        AlarmDeliveryTestSupport.assertEquals(
+                60, snakeDecoded.alarms.get(2).crescendoSeconds,
+                "snake_case alarm explicit 60s decoded");
     }
 
     private static AlarmRegistrationGateway noopGateway() {
