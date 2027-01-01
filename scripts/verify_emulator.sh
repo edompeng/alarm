@@ -12,6 +12,8 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=verification_common.sh
 source "${SCRIPT_DIR}/verification_common.sh"
 
 init_verification_runner "emulator" "$1" \
@@ -35,6 +37,7 @@ require_online_target "Emulator delivery matrix" "emulator"
 require_clean_target emulator
 
 # Step 1: Device Connectivity & Online Status
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_device_online() {
     local state
     state=$("${ADB}" -s "${SERIAL}" get-state 2>/dev/null || echo "offline")
@@ -43,6 +46,7 @@ test_device_online() {
 require_step "Checking emulator connectivity and device state" test_device_online
 
 # Step 2: Android SDK Version Verification (Android 11+ / API 30+)
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_sdk_version() {
     local sdk
     sdk=$("${ADB}" -s "${SERIAL}" shell getprop ro.build.version.sdk | tr -d '\r')
@@ -58,6 +62,7 @@ require_step "Installing application APK on emulator" test_install_apk
 require_step "Granting POST_NOTIFICATIONS runtime permission" test_grant_permissions
 
 # Step 6: Launch MainActivity & Verify Focused Window
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_launch_main_activity() {
     local result
     result=$("${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" 2>&1)
@@ -68,6 +73,7 @@ test_launch_main_activity() {
 require_step "Launching MainActivity and asserting top-level window" test_launch_main_activity
 
 # Step 7: Simulate Quick Nap UI Flow
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_quick_nap_flow() {
     "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.MainActivity" > /dev/null
     sleep 0.5
@@ -82,6 +88,7 @@ test_quick_nap_flow() {
 run_diagnostic "Injecting generic key events into the Quick Nap surface" test_quick_nap_flow
 
 # Step 8: Launch RingtonePickerActivity & Navigation
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_ringtone_picker() {
     "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.RingtonePickerActivity" > /dev/null
     sleep 1
@@ -93,6 +100,7 @@ test_ringtone_picker() {
 run_diagnostic "Attempting direct RingtonePickerActivity launch" test_ringtone_picker
 
 # Step 9: Launch RingingActivity Full-Screen Awakening Interface
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_ringing_activity() {
     "${ADB}" -s "${SERIAL}" shell am start -n "${PACKAGE_NAME}/.ui.RingingActivity" --el extra_alarm_id 200 --es extra_occurrence_id "200:1:12345" > /dev/null
     sleep 1
@@ -103,6 +111,7 @@ test_ringing_activity() {
 run_diagnostic "Launching RingingActivity directly" test_ringing_activity
 
 # Step 10: Simulate Snooze & Dismiss User Interaction
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_snooze_dismiss_actions() {
     "${ADB}" -s "${SERIAL}" shell input keyevent 23
     sleep 0.5
@@ -115,6 +124,7 @@ test_snooze_dismiss_actions() {
 run_diagnostic "Injecting keys into directly launched RingingActivity" test_snooze_dismiss_actions
 
 # Step 11: Broadcast ACTION_ALARM_TRIGGER Event
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_alarm_trigger_broadcast() {
     local result
     result=$("${ADB}" -s "${SERIAL}" shell am broadcast -a com.edom.alarm.ACTION_ALARM_TRIGGER --el extra_alarm_id 301 -n "${PACKAGE_NAME}/.core.scheduler.AlarmTriggerReceiver" | tr -d '\r')
@@ -123,6 +133,7 @@ test_alarm_trigger_broadcast() {
 run_diagnostic "Injecting AlarmTriggerReceiver broadcast" test_alarm_trigger_broadcast
 
 # Step 12: Broadcast ACTION_SKIP_TODAY Event
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_skip_today_broadcast() {
     local result
     result=$("${ADB}" -s "${SERIAL}" shell am broadcast -a com.edom.alarm.ACTION_SKIP_TODAY --el extra_alarm_id 301 -n "${PACKAGE_NAME}/.core.scheduler.AlarmTriggerReceiver" | tr -d '\r')
@@ -131,6 +142,7 @@ test_skip_today_broadcast() {
 run_diagnostic "Injecting ACTION_SKIP_TODAY broadcast" test_skip_today_broadcast
 
 # Step 13: Broadcast Direct Boot & System Reboot Recovery
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_boot_completed_broadcast() {
     local result
     result=$("${ADB}" -s "${SERIAL}" shell am broadcast -a android.intent.action.BOOT_COMPLETED -n "${PACKAGE_NAME}/.core.scheduler.BootCompletedReceiver" | tr -d '\r')
@@ -139,18 +151,21 @@ test_boot_completed_broadcast() {
 run_diagnostic "Injecting BOOT_COMPLETED receiver broadcast" test_boot_completed_broadcast
 
 # Step 14: Verify access to the authoritative app-private store.
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_app_private_store_access() {
     "${ADB}" -s "${SERIAL}" shell "run-as ${PACKAGE_NAME} test -d shared_prefs"
 }
 run_step "Asserting app-private SharedPreferences store access" test_app_private_store_access
 
 # Step 15: Verify a clean install remains empty until the user creates an alarm.
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_empty_alarm_list() {
     open_test_app && alarm_ui has tv_empty_alarms
 }
 run_step "Asserting clean install has no synthetic default alarms" test_empty_alarm_list
 
 # Step 16: Test TimePicker Creation Dialog & Card Switch Toggle Flow
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_alarm_creation_and_toggle() {
     create_daily_alarm || return 1
     alarm_ui tap sw_alarm_enabled checked || return 1
@@ -160,6 +175,7 @@ test_alarm_creation_and_toggle() {
 run_step "Testing TimePicker creation dialog and card switch toggle flow" test_alarm_creation_and_toggle
 
 # Step 17: Real AlarmManager.setAlarmClock() OS Registration
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_alarm_manager_clock_scheduling() {
     local alarm_dump
     alarm_dump=$("${ADB}" -s "${SERIAL}" shell dumpsys alarm | grep -E "com.edom.alarm" | tr -d '\r')
@@ -168,6 +184,7 @@ test_alarm_manager_clock_scheduling() {
 run_step "Verifying real AlarmManager.setAlarmClock() background OS registration" test_alarm_manager_clock_scheduling
 
 # Step 18: In-List Quick Nap Card Creation & Auto-Destruction Lifecycle
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_quick_nap_lifecycle() {
     # Only the switch belonging to the new nap may be toggled. The dashboard
     # always contains a Quick Nap heading, even after its last card is removed.
@@ -177,6 +194,7 @@ test_quick_nap_lifecycle() {
 run_step "Verifying in-list Quick Nap countdown card creation and auto-destruction" test_quick_nap_lifecycle
 
 # Step 19: Long-Press Context Menu & Vacation Mode Monthly Calendar Skip
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_vacation_calendar_skip_flow() {
     # Tomorrow may be in a different month. The 15th of next month is
     # always a selectable future date for the daily alarm we just created.
@@ -187,6 +205,7 @@ test_vacation_calendar_skip_flow() {
 run_step "Verifying long-press Vacation Mode calendar date selection and badge" test_vacation_calendar_skip_flow
 
 # Step 20: Settings Dialog & Dynamic Language Switching
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_settings_and_language_switch() {
     open_test_app && alarm_ui tap btn_settings && alarm_ui tap rb_lang_en \
         && alarm_ui tap btn_save_settings && alarm_ui has 'text:Smart Alarm'
@@ -194,6 +213,7 @@ test_settings_and_language_switch() {
 run_step "Verifying Application Settings dialog and dynamic language switching" test_settings_and_language_switch
 
 # Step 21: Advance Notification Broadcast & Quick Dismiss Action
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_advance_notification_dismiss() {
     "${ADB}" -s "${SERIAL}" shell am broadcast -a com.edom.alarm.ACTION_ADVANCE_NOTIFICATION --el extra_alarm_id 1001 -n "${PACKAGE_NAME}/.core.scheduler.AlarmTriggerReceiver" > /dev/null
     sleep 1
@@ -205,6 +225,7 @@ test_advance_notification_dismiss() {
 run_diagnostic "Injecting advance-notification and skip broadcasts" test_advance_notification_dismiss
 
 # Step 22: Process Kill / Swiped From Recents Wakeup Resilience
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_process_kill_wakeup() {
     "${ADB}" -s "${SERIAL}" shell am force-stop --user current "${PACKAGE_NAME}"
     sleep 1
@@ -222,12 +243,14 @@ test_process_kill_wakeup() {
 run_diagnostic "Force-stop plus injected broadcast sequence" test_process_kill_wakeup
 
 # Step 23: Customized Quick Nap Slots (Minutes & Hours)
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_nap_slot_customization() {
     open_test_app && alarm_ui has btn_nap_15 && alarm_ui has btn_nap_60
 }
 run_step "Verifying Quick Nap preset controls" test_nap_slot_customization
 
 # Step 24: Vacation Calendar Layout (Sunday First & Header)
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_vacation_calendar_layout() {
     open_test_app && alarm_ui tap tv_alarm_vacation || return 1
     alarm_ui has layout_calendar_header week && alarm_ui has btn_prev_month \
@@ -237,6 +260,7 @@ test_vacation_calendar_layout() {
 run_step "Verifying Vacation Calendar Sunday-first layout and 7-column header" test_vacation_calendar_layout
 
 # Step 25: Statutory Holiday Configuration Generator & Sync
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_holiday_generator_and_sync() {
     python3 "${REPO_ROOT}/scripts/generate_holiday_config.py" --year 2026 --output /tmp/test_holiday_2026.json > /dev/null
     python3 -c "import json; data=json.load(open('/tmp/test_holiday_2026.json')); assert 'holidays' in data and 'workdays' in data and data['year'] == 2026"
@@ -244,6 +268,7 @@ test_holiday_generator_and_sync() {
 run_step "Validating statutory holiday generator output against HolidaySyncModel" test_holiday_generator_and_sync
 
 # Step 26: Vacation Calendar Clear Skips Button Presence
+# shellcheck disable=SC2317  # Invoked indirectly by verification_common.sh
 test_clear_skips_button() {
     open_test_app && alarm_ui tap tv_alarm_vacation && alarm_ui has btn_clear_calendar || return 1
     "${ADB}" -s "${SERIAL}" shell input keyevent 4

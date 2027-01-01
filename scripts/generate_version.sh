@@ -82,9 +82,11 @@ VERSION_CODE="$(date +%s)"
 
 # If running in GitHub Actions with GITHUB_OUTPUT available
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
-  echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
-  echo "version_tag=${VERSION_TAG}" >> "${GITHUB_OUTPUT}"
-  echo "version_code=${VERSION_CODE}" >> "${GITHUB_OUTPUT}"
+  {
+    echo "version=${VERSION}"
+    echo "version_tag=${VERSION_TAG}"
+    echo "version_code=${VERSION_CODE}"
+  } >> "${GITHUB_OUTPUT}"
 fi
 
 case "${OUTPUT_MODE}" in
