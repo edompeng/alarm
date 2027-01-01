@@ -15,7 +15,6 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
-import android.widget.Toast;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
 import com.edom.alarm.core.challenge.MathChallenge;
@@ -46,6 +45,7 @@ public final class RingingActivity extends Activity {
     private boolean challengeVisible;
     private MathChallenge.Problem activeProblem;
     private RingingSwipeBar swipeBar;
+    private TextView statusBanner;
     private TextView tvSwipeHint;
     private View challengeContainer;
     private TextView tvMathQuestion;
@@ -119,6 +119,7 @@ public final class RingingActivity extends Activity {
                             | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         }
         swipeBar = findViewById(R.id.ringing_swipe_bar);
+        statusBanner = findViewById(R.id.tv_status_banner);
         tvSwipeHint = findViewById(R.id.tv_ring_swipe_hint);
         challengeContainer = findViewById(R.id.layout_math_challenge);
         tvMathQuestion = findViewById(R.id.tv_math_question);
@@ -126,7 +127,6 @@ public final class RingingActivity extends Activity {
         tvMathError = findViewById(R.id.tv_math_error);
         btnMathSubmit = findViewById(R.id.btn_math_submit);
         btnMathSnooze = findViewById(R.id.btn_math_snooze);
-
         swipeBar.setOnSwipeActionListener(new RingingSwipeBar.OnSwipeActionListener() {
             @Override
             public void onSnooze() {
@@ -192,6 +192,7 @@ public final class RingingActivity extends Activity {
         String previousOccurrence = occurrenceId;
         setIntent(intent);
         setCommandPending(false);
+        AccessibilityFeedback.clearBanner(statusBanner);
         // A second alarm can reuse this singleInstance activity; re-bind so the
         // dismiss/snooze commands always carry the active occurrence.
         if (!bindRingingIntent(intent)) {
@@ -389,7 +390,7 @@ public final class RingingActivity extends Activity {
             tvSwipeHint.setVisibility(View.GONE);
         }
         tvMathQuestion.setText(activeProblem.question);
-        tvMathError.setVisibility(View.GONE);
+        clearMathError();
         challengeContainer.setVisibility(View.VISIBLE);
         if (focusInput && etMathAnswer != null) {
             etMathAnswer.requestFocus();
@@ -411,9 +412,7 @@ public final class RingingActivity extends Activity {
         if (etMathAnswer != null) {
             etMathAnswer.setText("");
         }
-        if (tvMathError != null) {
-            tvMathError.setVisibility(View.GONE);
-        }
+        clearMathError();
         if (swipeBar != null) {
             swipeBar.setVisibility(View.VISIBLE);
             swipeBar.resetPosition();
@@ -423,22 +422,35 @@ public final class RingingActivity extends Activity {
         }
     }
 
+    private void clearMathError() {
+        if (tvMathError == null) {
+            return;
+        }
+        tvMathError.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
+        tvMathError.setText("");
+        tvMathError.setVisibility(View.GONE);
+    }
+
     private void submitMathAnswer() {
         if (commandPending || activeProblem == null || etMathAnswer == null) {
             return;
         }
         String input = etMathAnswer.getText().toString();
         if (MathChallenge.verify(activeProblem, input)) {
-            tvMathError.setVisibility(View.GONE);
+            clearMathError();
             hideSoftKeyboard();
             sendCommand(AlarmRingingService.ACTION_DISMISS, true);
         } else {
             String message = getString(R.string.math_challenge_wrong);
+            tvMathError.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
+            if (tvMathError.getVisibility() == View.VISIBLE
+                    && message.contentEquals(tvMathError.getText())) {
+                tvMathError.setText("");
+            }
             tvMathError.setText(message);
             tvMathError.setVisibility(View.VISIBLE);
             etMathAnswer.setText("");
-            etMathAnswer.requestFocus();
-            tvMathError.announceForAccessibility(message);
+            AccessibilityFeedback.focusForValidationError(etMathAnswer);
         }
     }
 
@@ -487,6 +499,7 @@ public final class RingingActivity extends Activity {
         }
         try {
             // The claim listener closes this screen only after the command succeeds.
+            AccessibilityFeedback.clearBanner(statusBanner);
             startService(command);
             String submitted = occurrenceId;
             getWindow().getDecorView().postDelayed(() -> {
@@ -497,7 +510,7 @@ public final class RingingActivity extends Activity {
             }, 1_000L);
         } catch (IllegalStateException failure) {
             setCommandPending(false);
-            Toast.makeText(this, R.string.ring_command_retry, Toast.LENGTH_LONG).show();
+            AccessibilityFeedback.showBannerError(statusBanner, R.string.ring_command_retry);
         }
     }
 }

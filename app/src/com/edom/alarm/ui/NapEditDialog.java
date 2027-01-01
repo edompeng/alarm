@@ -106,10 +106,11 @@ public class NapEditDialog extends AlarmDialog {
         boolean hours = unit.getSelectedItemPosition() == 1;
         int value = NapDuration.parse(field.getText().toString(), hours);
         if (value == 0) {
-            field.requestFocus();
-            field.setError(field.getContext().getString(
-                    hours ? R.string.nap_invalid_hours : R.string.nap_invalid_minutes,
-                    hours ? NapDuration.MAX_HOURS : NapDuration.MAX_MINUTES));
+            AccessibilityFeedback.showFieldError(
+                    field,
+                    field.getContext().getString(
+                            hours ? R.string.nap_invalid_hours : R.string.nap_invalid_minutes,
+                            hours ? NapDuration.MAX_HOURS : NapDuration.MAX_MINUTES));
             field.selectAll();
         } else {
             field.setError(null);
