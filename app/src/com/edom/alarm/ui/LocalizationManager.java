@@ -73,9 +73,7 @@ public class LocalizationManager {
         Locale.setDefault(targetLocale);
         Configuration config = new Configuration(context.getResources().getConfiguration());
         config.setLocale(targetLocale);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            config.setLocales(new LocaleList(targetLocale));
-        }
+        config.setLocales(new LocaleList(targetLocale));
         return context.createConfigurationContext(config);
     }
 
@@ -97,9 +95,7 @@ public class LocalizationManager {
         Resources res = activity.getResources();
         Configuration config = new Configuration(res.getConfiguration());
         config.setLocale(targetLocale);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            config.setLocales(new LocaleList(targetLocale));
-        }
+        config.setLocales(new LocaleList(targetLocale));
         res.updateConfiguration(config, res.getDisplayMetrics());
     }
 }

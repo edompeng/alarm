@@ -108,13 +108,11 @@
                         android:orientation="horizontal">
 
                         <TextView
+                            style="@style/SectionHeading.Card"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="@string/alarm_reliability_exact_title"
-                            android:textColor="@color/text_primary"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:text="@string/alarm_reliability_exact_title" />
 
                         <TextView
                             android:id="@+id/status_exact_allowed"
@@ -158,6 +156,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="12dp"
+                    android:contentDescription="@string/alarm_reliability_exact_setup_desc"
                     android:minHeight="44dp"
                     android:paddingHorizontal="18dp"
                     android:text="@string/alarm_protection_fix"
@@ -188,13 +187,11 @@
                         android:orientation="horizontal">
 
                         <TextView
+                            style="@style/SectionHeading.Card"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="@string/alarm_reliability_notifications_title"
-                            android:textColor="@color/text_primary"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:text="@string/alarm_reliability_notifications_title" />
 
                         <TextView
                             android:id="@+id/status_notifications_allowed"
@@ -238,6 +235,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="12dp"
+                    android:contentDescription="@string/alarm_reliability_notifications_setup_desc"
                     android:minHeight="44dp"
                     android:paddingHorizontal="18dp"
                     android:text="@string/alarm_protection_fix"
@@ -268,13 +266,11 @@
                         android:orientation="horizontal">
 
                         <TextView
+                            style="@style/SectionHeading.Card"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="@string/alarm_reliability_full_screen_title"
-                            android:textColor="@color/text_primary"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:text="@string/alarm_reliability_full_screen_title" />
 
                         <TextView
                             android:id="@+id/status_full_screen_allowed"
@@ -318,6 +314,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="12dp"
+                    android:contentDescription="@string/alarm_reliability_full_screen_setup_desc"
                     android:minHeight="44dp"
                     android:paddingHorizontal="18dp"
                     android:text="@string/alarm_protection_fix"
@@ -353,13 +350,11 @@
                             android:orientation="horizontal">
 
                             <TextView
+                                style="@style/SectionHeading.Card"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="@string/alarm_reliability_battery_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="16sp"
-                                android:textStyle="bold" />
+                                android:text="@string/alarm_reliability_battery_title" />
 
                             <TextView
                                 android:id="@+id/status_battery_allowed"
@@ -403,6 +398,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="12dp"
+                        android:contentDescription="@string/alarm_reliability_battery_allow_desc"
                         android:minHeight="44dp"
                         android:paddingHorizontal="18dp"
                         android:text="@string/alarm_reliability_allow"
@@ -429,12 +425,10 @@
                 android:padding="16dp">
 
                 <TextView
+                    style="@style/SectionHeading.Card"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/alarm_reliability_force_stop_title"
-                    android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:text="@string/alarm_reliability_force_stop_title" />
 
                 <TextView
                     android:layout_width="match_parent"
