@@ -91,6 +91,17 @@
                     android:layout_height="wrap_content"
                     android:text="@string/repeat_statutory_rest_days" />
 
+                <TextView
+                    android:id="@+id/tv_workdays_coverage"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="32dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="6dp"
+                    android:textSize="12sp"
+                    android:textColor="@color/text_secondary"
+                    android:visibility="gone" />
+
                 <RadioButton
                     android:id="@+id/rb_repeat_custom"
                     style="@style/DialogRadioButton"

@@ -6,10 +6,13 @@ import android.os.Handler;
 import android.os.Looper;
 import com.edom.alarm.R;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
+import com.edom.alarm.ui.HolidaySyncCoordinator.FailurePhase;
+import com.edom.alarm.ui.HolidaySyncCoordinator.SyncSnapshot;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -22,6 +25,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Manages remote statutory holiday and compensatory workday synchronization,
@@ -37,6 +42,7 @@ public class HolidaySyncManager {
     public static final String KEY_HOLIDAY_SYNC_URL = "holiday_sync_url";
     public static final String KEY_LAST_SYNC_TIME = "last_holiday_sync_timestamp";
     public static final String KEY_LAST_SYNC_STATUS = "last_holiday_sync_status";
+    public static final String KEY_LAST_SYNC_FAILURE_PHASE = "last_holiday_sync_failure_phase";
     public static final String KEY_CACHED_HOLIDAYS = "cached_holiday_dates";
     public static final String KEY_CACHED_WORKDAYS = "cached_workday_dates";
 
@@ -44,6 +50,11 @@ public class HolidaySyncManager {
     private static final String KEY_BASELINE_VERSION = "holiday_baseline_version";
     private static final String BASELINE_VERSION = "2027.1";
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final ExecutorService CANCEL_EXECUTOR = Executors.newCachedThreadPool(r -> {
+        Thread thread = new Thread(r, "holiday-sync-cancel");
+        thread.setDaemon(true);
+        return thread;
+    });
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static final Map<OnHolidayRulesUpdatedListener, Runnable> LISTENER_ADAPTERS =
             new ConcurrentHashMap<>();
@@ -59,6 +70,10 @@ public class HolidaySyncManager {
     public interface OnSyncCallback {
         void onSuccess(int year, int holidayCount, int workdayCount);
         void onError(String errorMessage);
+
+        default void onError(FailurePhase failurePhase, String errorMessage) {
+            onError(errorMessage);
+        }
     }
 
     /**
@@ -119,62 +134,120 @@ public class HolidaySyncManager {
     /**
      * Executes manual synchronization in a background thread.
      * Posts success or error callback to UI thread.
+     *
+     * @return a cancel handle that cooperatively disconnects any active HTTP request
+     *         and suppresses callbacks.
      */
-    public static void syncManual(Context context, String urlString, OnSyncCallback callback) {
-        syncManual(context, urlString, callback, null);
+    public static Runnable syncManual(Context context, String urlString, OnSyncCallback callback) {
+        return syncManual(context, urlString, callback, null);
     }
 
     /**
      * Executes manual synchronization and optionally notifies a composition
      * root after the new rules are durable.
+     *
+     * @return a cancel handle that cooperatively disconnects any active HTTP request
+     *         and suppresses callbacks.
      */
-    public static void syncManual(
+    public static Runnable syncManual(
             Context context,
             String urlString,
             OnSyncCallback callback,
             OnHolidayRulesUpdatedListener rulesUpdatedListener) {
         if (urlString == null || urlString.trim().isEmpty()) {
             if (callback != null) {
-                MAIN_HANDLER.post(() -> callback.onError(context.getString(R.string.toast_sync_url_empty)));
+                String msg = context.getString(R.string.toast_sync_url_empty);
+                MAIN_HANDLER.post(() -> callback.onError(FailurePhase.INVALID_URL, msg));
             }
-            return;
+            return () -> { };
         }
 
         final Context appContext = resolveAppContext(context);
+        final Context localizedContext = LocalizationManager.wrapContext(appContext);
         final HolidaySyncCoordinator.Storage storage = storageFor(appContext);
         final HolidaySyncCoordinator.ManualSyncContext syncContext =
                 COORDINATOR.captureManualSync(storage);
         final Runnable adaptedListener = adaptListener(rulesUpdatedListener);
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AtomicReference<HttpURLConnection> activeConnection = new AtomicReference<>();
+
+        Runnable cancelHandle = () -> {
+            if (!cancelled.compareAndSet(false, true)) {
+                return;
+            }
+            HttpURLConnection conn = activeConnection.getAndSet(null);
+            if (conn != null) {
+                CANCEL_EXECUTOR.execute(() -> {
+                    try {
+                        conn.disconnect();
+                    } catch (Exception ignored) {
+                        // Best-effort abort.
+                    }
+                });
+            }
+        };
+
         EXECUTOR.execute(() -> {
+            if (cancelled.get()) {
+                return;
+            }
             try {
-                SyncResult result = executeFetchAndParse(urlString);
+                SyncResult result = executeFetchAndParse(urlString, cancelled, activeConnection);
+                if (cancelled.get()) {
+                    return;
+                }
                 if (!persistSyncResult(
                         storage,
                         result,
                         syncContext.originalUrl,
                         urlString,
                         syncContext.capturedGeneration)) {
-                    if (callback != null) {
-                        MAIN_HANDLER.post(() -> callback.onError(context.getString(R.string.sync_source_changed)));
+                    if (!cancelled.get() && callback != null) {
+                        String msg = localizedFailureMessage(
+                                localizedContext, FailurePhase.SOURCE_CHANGED, false);
+                        MAIN_HANDLER.post(() -> {
+                            if (!cancelled.get()) {
+                                callback.onError(FailurePhase.SOURCE_CHANGED, msg);
+                            }
+                        });
                     }
                     return;
                 }
+                if (cancelled.get()) {
+                    return;
+                }
                 MAIN_HANDLER.post(() -> {
+                    if (cancelled.get()) {
+                        return;
+                    }
                     COORDINATOR.notifyListenersDirectly(adaptedListener);
                     if (callback != null) {
                         callback.onSuccess(result.year, result.holidays.size(), result.workdays.size());
                     }
                 });
             } catch (Exception e) {
-                COORDINATOR.recordSyncFailure(storage, syncContext.capturedGeneration);
+                if (cancelled.get()) {
+                    return;
+                }
+                FailurePhase phase = classifyFailure(e);
+                COORDINATOR.recordSyncFailure(storage, syncContext.capturedGeneration, phase);
                 android.util.Log.w("SmartAlarm:Calendar", SyncError.formatLogSummary(e));
 
                 if (callback != null) {
-                    final String msg = formatSyncError(context, e);
-                    MAIN_HANDLER.post(() -> callback.onError(msg));
+                    final String msg = localizedFailureMessage(
+                            localizedContext, phase, SyncError.httpStatus(e), false);
+                    MAIN_HANDLER.post(() -> {
+                        if (!cancelled.get()) {
+                            callback.onError(phase, msg);
+                        }
+                    });
                 }
+            } finally {
+                activeConnection.set(null);
             }
         });
+
+        return cancelHandle;
     }
 
     /**
@@ -204,7 +277,7 @@ public class HolidaySyncManager {
         final Runnable adaptedListener = adaptListener(rulesUpdatedListener);
         EXECUTOR.execute(() -> {
             try {
-                SyncResult result = executeFetchAndParse(effectiveSyncUrl);
+                SyncResult result = executeFetchAndParse(effectiveSyncUrl, null, null);
                 if (!persistSyncResult(
                         storage,
                         result,
@@ -214,9 +287,9 @@ public class HolidaySyncManager {
                     return;
                 }
                 COORDINATOR.notifyListeners(adaptedListener);
-            } catch (Exception ignored) {
-                // Auto-sync failure is completely silent; mark status false to retry next launch
-                COORDINATOR.recordSyncFailure(storage, capturedGeneration);
+            } catch (Exception failure) {
+                // Auto-sync failure is silent; record typed failure phase and retry next launch
+                COORDINATOR.recordSyncFailure(storage, capturedGeneration, classifyFailure(failure));
             }
         });
     }
@@ -251,6 +324,49 @@ public class HolidaySyncManager {
 
     public static boolean isStatutoryWorkday(Context context, LocalDate date) {
         return rules(context).isWorkday(date);
+    }
+
+    public static SyncSnapshot getSyncSnapshot(Context context) {
+        final Context appContext = resolveAppContext(context);
+        return COORDINATOR.snapshot(storageFor(appContext), baselineLoaderFor(appContext));
+    }
+
+    public static String localizedFailureMessage(
+            Context context, FailurePhase phase, boolean isAutoSync) {
+        return localizedFailureMessage(context, phase, 0, isAutoSync);
+    }
+
+    public static String localizedFailureMessage(
+            Context context, FailurePhase phase, int httpStatus, boolean isAutoSync) {
+        if (phase == null || phase == FailurePhase.NONE) {
+            return context.getString(R.string.sync_error_network);
+        }
+        if (isAutoSync && phase == FailurePhase.NETWORK) {
+            return context.getString(R.string.sync_auto_error_network);
+        }
+        switch (phase) {
+            case INVALID_URL:
+                return context.getString(R.string.sync_https_required);
+            case HTTP_ERROR:
+                return httpStatus > 0
+                        ? context.getString(R.string.sync_error_http_code, httpStatus)
+                        : context.getString(R.string.sync_error_http);
+            case INSECURE_REDIRECT:
+                return context.getString(R.string.sync_error_redirect);
+            case PAYLOAD_TOO_LARGE:
+                return context.getString(R.string.sync_error_payload_too_large);
+            case INVALID_JSON:
+                return context.getString(R.string.sync_error_invalid_json);
+            case VALIDATION_ERROR:
+                return context.getString(R.string.sync_error_validation);
+            case STORAGE_ERROR:
+                return context.getString(R.string.sync_error_storage);
+            case SOURCE_CHANGED:
+                return context.getString(R.string.sync_source_changed);
+            case NETWORK:
+            default:
+                return context.getString(R.string.sync_error_network);
+        }
     }
 
     /** Clears the in-memory holiday rules cache so the next read reloads from storage. */
@@ -303,6 +419,11 @@ public class HolidaySyncManager {
         }
 
         @Override
+        public String readLastSyncFailurePhase() {
+            return prefs.getString(KEY_LAST_SYNC_FAILURE_PHASE, "");
+        }
+
+        @Override
         public HolidayRules readCachedRules() {
             return new HolidayRules(
                     prefs.getStringSet(KEY_CACHED_HOLIDAYS, Collections.emptySet()),
@@ -319,7 +440,8 @@ public class HolidaySyncManager {
             SharedPreferences.Editor editor = prefs.edit()
                     .putString(KEY_HOLIDAY_SYNC_URL, url)
                     .remove(KEY_LAST_SYNC_TIME)
-                    .putBoolean(KEY_LAST_SYNC_STATUS, false);
+                    .putBoolean(KEY_LAST_SYNC_STATUS, false)
+                    .remove(KEY_LAST_SYNC_FAILURE_PHASE);
             if (effectiveRules != null) {
                 editor.putStringSet(KEY_CACHED_HOLIDAYS, effectiveRules.holidays)
                         .putStringSet(KEY_CACHED_WORKDAYS, effectiveRules.workdays);
@@ -329,7 +451,16 @@ public class HolidaySyncManager {
 
         @Override
         public void writeSyncFailure() {
-            prefs.edit().putBoolean(KEY_LAST_SYNC_STATUS, false).apply();
+            writeSyncFailure(FailurePhase.NETWORK.name());
+        }
+
+        @Override
+        public void writeSyncFailure(String failurePhase) {
+            prefs.edit()
+                    .putBoolean(KEY_LAST_SYNC_STATUS, false)
+                    .putString(KEY_LAST_SYNC_FAILURE_PHASE,
+                            failurePhase != null ? failurePhase : FailurePhase.NETWORK.name())
+                    .apply();
         }
 
         @Override
@@ -339,6 +470,7 @@ public class HolidaySyncManager {
                     .putStringSet(KEY_CACHED_WORKDAYS, merged.workdays)
                     .putLong(KEY_LAST_SYNC_TIME, syncTimeMs)
                     .putBoolean(KEY_LAST_SYNC_STATUS, true)
+                    .remove(KEY_LAST_SYNC_FAILURE_PHASE)
                     .commit();
         }
 
@@ -364,7 +496,56 @@ public class HolidaySyncManager {
         }
     }
 
-    private static SyncResult executeFetchAndParse(String urlString) throws Exception {
+    private static FailurePhase classifyFailure(Throwable error) {
+        if (error instanceof HolidayRules.PayloadTooLargeException) {
+            return FailurePhase.PAYLOAD_TOO_LARGE;
+        }
+        if (error instanceof SyncError.SyncException) {
+            SyncError.SyncException syncEx = (SyncError.SyncException) error;
+            switch (syncEx.error()) {
+                case URL:
+                    return FailurePhase.INVALID_URL;
+                case HTTP:
+                    return FailurePhase.HTTP_ERROR;
+                case REDIRECT:
+                    return FailurePhase.INSECURE_REDIRECT;
+                case STORAGE:
+                    return FailurePhase.STORAGE_ERROR;
+                case PAYLOAD:
+                    if (syncEx.getCause() instanceof JSONException
+                            || "Empty response received from server".equals(syncEx.getMessage())
+                            || "Invalid JSON format".equals(syncEx.getMessage())) {
+                        return FailurePhase.INVALID_JSON;
+                    }
+                    return FailurePhase.VALIDATION_ERROR;
+                case NETWORK:
+                default:
+                    return FailurePhase.NETWORK;
+            }
+        }
+        if (error instanceof JSONException) {
+            return FailurePhase.INVALID_JSON;
+        }
+        if (error instanceof IllegalStateException) {
+            return FailurePhase.STORAGE_ERROR;
+        }
+        if (error instanceof IllegalArgumentException || error instanceof DateTimeParseException) {
+            return FailurePhase.VALIDATION_ERROR;
+        }
+        if (error instanceof java.net.MalformedURLException
+                || error instanceof java.net.URISyntaxException) {
+            return FailurePhase.INVALID_URL;
+        }
+        if (error instanceof IOException) {
+            return FailurePhase.NETWORK;
+        }
+        return FailurePhase.NETWORK;
+    }
+
+    private static SyncResult executeFetchAndParse(
+            String urlString,
+            AtomicBoolean cancelled,
+            AtomicReference<HttpURLConnection> activeConnection) throws Exception {
         if (!HolidayRules.validSubscription(urlString)) {
             throw new SyncError.SyncException(SyncError.URL, "Expected an HTTPS calendar URL");
         }
@@ -375,6 +556,13 @@ public class HolidaySyncManager {
         conn.setReadTimeout(10000);
         conn.setRequestProperty("Accept", "application/json");
         conn.setRequestProperty("User-Agent", "SmartAlarm-Android/1.0");
+        if (activeConnection != null) {
+            activeConnection.set(conn);
+        }
+        if (cancelled != null && cancelled.get()) {
+            conn.disconnect();
+            throw new IOException("Sync cancelled");
+        }
 
         try {
             int responseCode = conn.getResponseCode();
@@ -392,6 +580,9 @@ public class HolidaySyncManager {
                 return result;
             }
         } finally {
+            if (activeConnection != null) {
+                activeConnection.compareAndSet(conn, null);
+            }
             conn.disconnect();
         }
     }
@@ -520,28 +711,6 @@ public class HolidaySyncManager {
         } catch (DateTimeParseException exception) {
             throw new SyncError.SyncException(
                     SyncError.PAYLOAD, "Invalid calendar date: " + dateStr, exception);
-        }
-    }
-
-    static String formatSyncError(Context context, Throwable error) {
-        SyncError kind = SyncError.classify(error);
-        int httpStatus = SyncError.httpStatus(error);
-        switch (kind) {
-            case URL:
-                return context.getString(R.string.sync_error_url);
-            case HTTP:
-                return httpStatus > 0
-                        ? context.getString(R.string.sync_error_http_code, httpStatus)
-                        : context.getString(R.string.sync_error_http);
-            case REDIRECT:
-                return context.getString(R.string.sync_error_redirect);
-            case PAYLOAD:
-                return context.getString(R.string.sync_error_payload);
-            case STORAGE:
-                return context.getString(R.string.sync_error_storage);
-            case NETWORK:
-            default:
-                return context.getString(R.string.sync_error_network);
         }
     }
 

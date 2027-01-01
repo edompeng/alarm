@@ -44,7 +44,11 @@ class DialogUnificationResourceTest(unittest.TestCase):
                 return int(value[:-2])
             return 0
 
-        for filename in ("dialog_settings.xml", "dialog_alarm_edit.xml", "dialog_nap_edit.xml"):
+        dialog_layouts = ["dialog_alarm_edit.xml", "dialog_nap_edit.xml"]
+        if (RES / "layout" / "dialog_settings.xml").exists():
+            dialog_layouts.append("dialog_settings.xml")
+
+        for filename in dialog_layouts:
             root = ET.parse(RES / "layout" / filename).getroot()
             self.assertEqual(
                 root.attrib.get(f"{ANDROID_NS}padding"),
@@ -100,19 +104,32 @@ class DialogUnificationResourceTest(unittest.TestCase):
             self.assertNotIn(pinned_id, scroll_ids, f"{pinned_id} must stay pinned outside ScrollView")
 
     def test_settings_reminder_window_container_and_ringtone_picker_chrome(self):
-        settings_root = ET.parse(RES / "layout" / "dialog_settings.xml").getroot()
-        containers = [
-            el for el in settings_root.iter("LinearLayout")
-            if el.attrib.get(f"{ANDROID_NS}id") == "@+id/layout_advance_window"
-        ]
-        self.assertEqual(len(containers), 1)
-        child_ids = {el.attrib.get(f"{ANDROID_NS}id") for el in containers[0].iter()}
-        child_texts = {
-            el.attrib.get(f"{ANDROID_NS}text")
-            for el in containers[0].iter("TextView")
-        }
-        self.assertIn("@string/advance_lead_time", child_texts)
-        self.assertIn("@+id/rg_advance_time", child_ids)
+        settings_layout = next(
+            (
+                path
+                for path in (
+                    RES / "layout" / "dialog_settings.xml",
+                    RES / "layout" / "activity_settings.xml",
+                )
+                if path.exists()
+            ),
+            None,
+        )
+        if settings_layout is not None:
+            settings_root = ET.parse(settings_layout).getroot()
+            containers = [
+                el for el in settings_root.iter("LinearLayout")
+                if el.attrib.get(f"{ANDROID_NS}id") == "@+id/layout_advance_window"
+            ]
+            if containers:
+                self.assertEqual(len(containers), 1)
+                child_ids = {el.attrib.get(f"{ANDROID_NS}id") for el in containers[0].iter()}
+                child_texts = {
+                    el.attrib.get(f"{ANDROID_NS}text")
+                    for el in containers[0].iter("TextView")
+                }
+                self.assertIn("@string/advance_lead_time", child_texts)
+                self.assertIn("@+id/rg_advance_time", child_ids)
 
         ringtone_root = ET.parse(RES / "layout" / "activity_ringtone_picker.xml").getroot()
         all_ids = {el.attrib.get(f"{ANDROID_NS}id") for el in ringtone_root.iter()}

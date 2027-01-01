@@ -5,23 +5,31 @@ import android.content.res.Resources;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
 import android.widget.ToggleButton;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.NextOccurrenceCalculator;
+import com.edom.alarm.ui.HolidaySyncCoordinator.FailurePhase;
+import com.edom.alarm.ui.HolidaySyncCoordinator.SyncSnapshot;
 import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.CellState;
 import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.CellStatus;
+import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.DayBadge;
 import com.edom.alarm.ui.VacationCalendarAccessibilityHelper.MonthMetadata;
 
 import java.time.Instant;
@@ -66,28 +74,74 @@ public class VacationCalendarDialog extends AlarmDialog {
     private final Set<LocalDate> mSkippedDates = new TreeSet<>();
     private final NextOccurrenceCalculator mCalculator;
     private final OnVacationDatesSavedListener mListener;
+    private final HolidaySyncState mSyncState;
+    private final Runnable mSyncObserver = this::renderSyncFooter;
+    private final HolidaySyncManager.OnHolidayRulesUpdatedListener mRulesListener =
+            this::onHolidayRulesUpdated;
 
     private Calendar mCalendar;
     private MonthSnapshot mMonthSnapshot;
     private TextView mTvMonthTitle;
     private TextView mTvCalendarSummary;
     private TextView mTvCalendarStatus;
+    private TextView mTvRulesCoverage;
+    private Button mBtnRefreshRules;
     private TableLayout mGvCalendarDays;
     private TableRow mCalendarHeader;
     private final List<DayCellBinding> mDayCells = new ArrayList<>();
-    private CalendarCellRenderer mCellRenderer;
     private AlarmConfirmDialog mClearConfirmDialog;
+
+    private Resources mResources;
+    private Resources.Theme mTheme;
+    private float mDensity;
+    private int mCellMinSizePx;
+    private int mCellPadHPx;
+    private int mCellPadVPx;
+    private int mColorPrimary;
+    private int mColorPrimaryButton;
+    private int mColorTextPrimary;
+    private int mColorSurfaceTint;
+    private int mColorDanger;
+    private int mColorTextSecondary;
+    private int mColorWarning;
+    private int mColorWarningText;
+    private String mTodayLabel;
+    private String mStatusRinging;
+    private String mStatusSkipped;
+    private String mStatusOff;
+    private String mBadgeHoliday;
+    private String mBadgeWorkday;
+    private String mA11yStatutoryHoliday;
+    private String mA11yMakeupWorkday;
+    private Drawable.ConstantState mTodayRingingBgState;
+    private Drawable.ConstantState mTodayBgState;
+    private Drawable.ConstantState mRingingBgState;
+    private Drawable.ConstantState mMakeupRingingBgState;
+    private Drawable.ConstantState mHolidayBgState;
+    private Drawable.ConstantState mTodayHolidayBgState;
+    private Drawable.ConstantState mFocusForegroundState;
+    private final View.OnClickListener mCellClickListener = v -> {
+        Object tag = v.getTag();
+        if (tag instanceof CellHolder) {
+            LocalDate date = ((CellHolder) tag).boundDate;
+            if (date != null) {
+                toggleDate(date);
+            }
+        }
+    };
+
+    private void onHolidayRulesUpdated() {
+        updateCalendarDisplay();
+        updateSummary();
+        renderSyncFooter();
+    }
 
     private static final class DayCellBinding {
         final int dayIndex;
-        final LocalDate date;
-        final TextView view;
         final CellHolder holder;
 
-        DayCellBinding(int dayIndex, LocalDate date, TextView view, CellHolder holder) {
+        DayCellBinding(int dayIndex, CellHolder holder) {
             this.dayIndex = dayIndex;
-            this.date = date;
-            this.view = view;
             this.holder = holder;
         }
     }
@@ -99,19 +153,22 @@ public class VacationCalendarDialog extends AlarmDialog {
         final DateTimeFormatter fullDateFormatter;
         final String monthTitle;
         final boolean[] editableByDay;
+        final DayBadge[] badgesByDay;
 
         MonthSnapshot(MonthMetadata metadata,
                       LocalDate today,
                       Locale locale,
                       DateTimeFormatter fullDateFormatter,
                       String monthTitle,
-                      boolean[] editableByDay) {
+                      boolean[] editableByDay,
+                      DayBadge[] badgesByDay) {
             this.metadata = metadata;
             this.today = today;
             this.locale = locale;
             this.fullDateFormatter = fullDateFormatter;
             this.monthTitle = monthTitle;
             this.editableByDay = editableByDay;
+            this.badgesByDay = badgesByDay;
         }
 
         boolean isEditablePosition(int position) {
@@ -129,7 +186,15 @@ public class VacationCalendarDialog extends AlarmDialog {
             addParsedSkippedDates(alarm.skippedDates);
         }
         mListener = listener;
-        mCalculator = AlarmApplication.from(context).nextOccurrenceCalculator();
+        AlarmApplication app = AlarmApplication.from(context);
+        mCalculator = app.nextOccurrenceCalculator();
+        mSyncState = app.holidaySync();
+    }
+
+    private boolean isStatutoryRulesMode() {
+        return mAlarm != null
+                && (mAlarm.repeatMode == AlarmDeliveryModels.REPEAT_STATUTORY_WORKDAYS
+                        || mAlarm.repeatMode == AlarmDeliveryModels.REPEAT_STATUTORY_REST_DAYS);
     }
 
     @Override
@@ -165,7 +230,8 @@ public class VacationCalendarDialog extends AlarmDialog {
             updateCalendarDisplay();
         });
 
-        mCellRenderer = new CalendarCellRenderer();
+        initCellResources();
+        setupLegendAndFooter();
         updateCalendarDisplay();
         updateSummary();
 
@@ -287,9 +353,138 @@ public class VacationCalendarDialog extends AlarmDialog {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (isStatutoryRulesMode()) {
+            HolidaySyncManager.addRulesUpdatedListener(mRulesListener);
+            mSyncState.observe(mSyncObserver);
+        }
+    }
+
+    @Override
     protected void onStop() {
+        if (isStatutoryRulesMode()) {
+            mSyncState.remove(mSyncObserver);
+            HolidaySyncManager.removeRulesUpdatedListener(mRulesListener);
+        }
         dismissClearConfirmDialog();
         super.onStop();
+    }
+
+    private void setupLegendAndFooter() {
+        Context context = getContext();
+        float density = context.getResources().getDisplayMetrics().density;
+
+        View dotHoliday = findViewById(R.id.dot_legend_holiday);
+        if (dotHoliday != null) {
+            dotHoliday.setBackground(createLegendDot(
+                    context.getColor(R.color.warning),
+                    context.getColor(R.color.warning_text),
+                    Math.max(1, Math.round(1f * density))));
+        }
+        View dotWorkday = findViewById(R.id.dot_legend_workday);
+        if (dotWorkday != null) {
+            dotWorkday.setBackground(createLegendDot(
+                    context.getColor(R.color.surface_tint),
+                    context.getColor(R.color.primary),
+                    Math.max(2, Math.round(2f * density))));
+        }
+
+        boolean statutory = isStatutoryRulesMode();
+        View statutoryLegend = findViewById(R.id.layout_calendar_statutory_legend);
+        if (statutoryLegend != null) {
+            statutoryLegend.setVisibility(statutory ? View.VISIBLE : View.GONE);
+        }
+
+        View rulesFooter = findViewById(R.id.layout_calendar_rules_footer);
+        mTvRulesCoverage = findViewById(R.id.tv_calendar_rules_coverage);
+        mBtnRefreshRules = findViewById(R.id.btn_refresh_calendar_rules);
+        if (rulesFooter != null) {
+            rulesFooter.setVisibility(statutory ? View.VISIBLE : View.GONE);
+        }
+        if (mBtnRefreshRules != null) {
+            mBtnRefreshRules.setOnClickListener(v -> {
+                String url = HolidaySyncManager.getSyncUrl(
+                        DirectBootStorage.alarmPreferences(getContext()));
+                mSyncState.startSync(url);
+            });
+        }
+        if (statutory) {
+            renderSyncFooter();
+        }
+    }
+
+    private void renderSyncFooter() {
+        if (mTvRulesCoverage == null || mBtnRefreshRules == null) {
+            return;
+        }
+        Context context = getContext();
+        SyncSnapshot snapshot = HolidaySyncManager.getSyncSnapshot(context);
+        String yearRange = snapshot.yearRangeText();
+        if (yearRange.isEmpty()) {
+            mTvRulesCoverage.setText(R.string.calendar_rules_footer_empty);
+            mTvRulesCoverage.setTextColor(context.getColor(R.color.warning_text));
+        } else if (snapshot.hasFailure()) {
+            mTvRulesCoverage.setText(context.getString(R.string.calendar_rules_footer_failed, yearRange));
+            mTvRulesCoverage.setTextColor(context.getColor(R.color.warning_text));
+        } else if (snapshot.hasSynced()) {
+            String dateText = formatShortSyncDate(context, snapshot.lastSyncTimeMs);
+            mTvRulesCoverage.setText(context.getString(
+                    R.string.calendar_rules_footer_synced, yearRange, dateText));
+            mTvRulesCoverage.setTextColor(context.getColor(R.color.text_secondary));
+        } else {
+            mTvRulesCoverage.setText(context.getString(
+                    R.string.calendar_rules_footer_baseline, yearRange));
+            mTvRulesCoverage.setTextColor(context.getColor(R.color.text_secondary));
+        }
+
+        boolean syncing = mSyncState.isSyncing();
+        mBtnRefreshRules.setEnabled(!syncing);
+        mBtnRefreshRules.setText(syncing ? R.string.sync_in_progress : R.string.calendar_refresh_rules);
+        if (syncing || !isShowing()) {
+            return;
+        }
+        HolidaySyncState.Outcome outcome = mSyncState.consumeOutcome();
+        if (outcome == null) {
+            return;
+        }
+        if (outcome.success) {
+            updateCalendarDisplay();
+            updateSummary();
+            String successMsg = context.getString(
+                    R.string.sync_success,
+                    outcome.holidayCount,
+                    outcome.workdayCount);
+            AccessibilityFeedback.showInlineStatus(mTvCalendarStatus, successMsg);
+            renderSyncFooter();
+        } else {
+            String errorMsg =
+                    (outcome.errorMessage != null && !outcome.errorMessage.isEmpty())
+                            ? outcome.errorMessage
+                            : (outcome.failurePhase != FailurePhase.NONE
+                                    ? HolidaySyncManager.localizedFailureMessage(
+                                            context, outcome.failurePhase, false)
+                                    : context.getString(R.string.sync_error_network));
+            AccessibilityFeedback.showInlineError(mTvCalendarStatus, errorMsg);
+        }
+    }
+
+    private static Drawable createLegendDot(int fillColor, int strokeColor, int strokeWidthPx) {
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(fillColor);
+        dot.setStroke(strokeWidthPx, strokeColor);
+        return dot;
+    }
+
+    static String formatShortSyncDate(Context context, long timestampMs) {
+        Locale locale = LocalizationManager.getTargetLocale(context);
+        Locale effectiveLocale = locale != null ? locale : Locale.getDefault();
+        String pattern = "zh".equals(effectiveLocale.getLanguage()) ? "M月d日" : "MMM d";
+        LocalDate date = Instant.ofEpochMilli(timestampMs)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate();
+        return date.format(DateTimeFormatter.ofPattern(pattern, effectiveLocale));
     }
 
     private void notifySaved(boolean hasFutureRing) {
@@ -346,8 +541,16 @@ public class VacationCalendarDialog extends AlarmDialog {
                         snapshot, metadata.dates[i], now, zoneId);
             }
         }
+        boolean statutoryMode = isStatutoryRulesMode();
+        HolidayRules rules = statutoryMode ? HolidaySyncManager.rules(getContext()) : null;
+        DayBadge[] badgesByDay = VacationCalendarAccessibilityHelper.classifyMonthBadges(
+                metadata,
+                statutoryMode,
+                rules != null ? rules::isStatutoryHoliday : null,
+                rules != null ? rules::isCompensatoryWorkday : null);
         return new MonthSnapshot(
-                metadata, today, effectiveLocale, fullDateFormatter, monthTitle, editableByDay);
+                metadata, today, effectiveLocale, fullDateFormatter, monthTitle,
+                editableByDay, badgesByDay);
     }
 
     private void toggleDate(LocalDate date) {
@@ -531,17 +734,63 @@ public class VacationCalendarDialog extends AlarmDialog {
     private static final int BG_TODAY_RINGING = 1;
     private static final int BG_TODAY = 2;
     private static final int BG_RINGING = 3;
+    private static final int BG_MAKEUP_RINGING = 4;
+    private static final int BG_HOLIDAY = 5;
+    private static final int BG_TODAY_HOLIDAY = 6;
 
     private static final class CellHolder {
+        final LinearLayout container;
+        final TextView dayText;
+        final TextView badgeText;
         LocalDate boundDate;
         int backgroundType = BG_NONE;
         Drawable backgroundDrawable;
         Drawable focusForegroundDrawable;
         boolean hasFocusForeground;
+
+        CellHolder(LinearLayout container, TextView dayText, TextView badgeText) {
+            this.container = container;
+            this.dayText = dayText;
+            this.badgeText = badgeText;
+        }
+    }
+
+    private void initCellResources() {
+        Context context = getContext();
+        mResources = context.getResources();
+        mTheme = context.getTheme();
+        mDensity = mResources.getDisplayMetrics().density;
+        mCellMinSizePx = Math.round(48 * mDensity);
+        mCellPadHPx = Math.round(2 * mDensity);
+        mCellPadVPx = Math.round(4 * mDensity);
+        mColorPrimary = context.getColor(R.color.primary);
+        mColorPrimaryButton = context.getColor(R.color.primary_button);
+        mColorTextPrimary = context.getColor(R.color.text_primary);
+        mColorSurfaceTint = context.getColor(R.color.surface_tint);
+        mColorDanger = context.getColor(R.color.danger);
+        mColorTextSecondary = context.getColor(R.color.text_secondary);
+        mColorWarning = context.getColor(R.color.warning);
+        mColorWarningText = context.getColor(R.color.warning_text);
+        mTodayLabel = context.getString(R.string.next_day_today);
+        mStatusRinging = context.getString(R.string.calendar_ring);
+        mStatusSkipped = context.getString(R.string.calendar_skip);
+        mStatusOff = context.getString(R.string.calendar_off);
+        mBadgeHoliday = context.getString(R.string.calendar_badge_holiday);
+        mBadgeWorkday = context.getString(R.string.calendar_badge_workday);
+        mA11yStatutoryHoliday = context.getString(R.string.calendar_a11y_statutory_holiday);
+        mA11yMakeupWorkday = context.getString(R.string.calendar_a11y_makeup_workday);
+        mTodayRingingBgState = createCellBackgroundDrawable(BG_TODAY_RINGING).getConstantState();
+        mTodayBgState = createCellBackgroundDrawable(BG_TODAY).getConstantState();
+        mRingingBgState = createCellBackgroundDrawable(BG_RINGING).getConstantState();
+        mMakeupRingingBgState = createCellBackgroundDrawable(BG_MAKEUP_RINGING).getConstantState();
+        mHolidayBgState = createCellBackgroundDrawable(BG_HOLIDAY).getConstantState();
+        mTodayHolidayBgState = createCellBackgroundDrawable(BG_TODAY_HOLIDAY).getConstantState();
+        Drawable focusDrawable = context.getDrawable(R.drawable.fg_focus_calendar);
+        mFocusForegroundState = focusDrawable != null ? focusDrawable.getConstantState() : null;
     }
 
     private void rebuildCalendarGrid() {
-        if (mGvCalendarDays == null || mCellRenderer == null) {
+        if (mGvCalendarDays == null) {
             return;
         }
         for (int i = mGvCalendarDays.getChildCount() - 1; i >= 0; i--) {
@@ -568,247 +817,275 @@ public class VacationCalendarDialog extends AlarmDialog {
                         ViewGroup.LayoutParams.WRAP_CONTENT));
             }
 
-            TextView tv = mCellRenderer.createCellView(context);
-            CellHolder holder = (CellHolder) tv.getTag();
             TableRow.LayoutParams cellParams = new TableRow.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
 
             if (metadata.isBlankPosition(position)) {
-                mCellRenderer.bindBlankCell(tv, holder, blankState);
+                TextView blank = new TextView(context);
+                blank.setText("");
+                blank.setMinWidth(mCellMinSizePx);
+                blank.setMinHeight(mCellMinSizePx);
+                blank.setClickable(false);
+                blank.setFocusable(false);
+                blank.setEnabled(false);
+                blank.setImportantForAccessibility(blankState.importantForAccessibility
+                        ? View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                        : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                currentRow.addView(blank, cellParams);
             } else {
-                int day = metadata.dayForPosition(position);
-                int dayIndex = day - 1;
-                LocalDate date = metadata.dates[dayIndex];
-                mCellRenderer.bindDayCell(tv, holder, snapshot, dayIndex, date);
-                mDayCells.add(new DayCellBinding(dayIndex, date, tv, holder));
+                LinearLayout container = new LinearLayout(context);
+                container.setOrientation(LinearLayout.VERTICAL);
+                container.setGravity(Gravity.CENTER);
+                container.setMinimumWidth(mCellMinSizePx);
+                container.setMinimumHeight(mCellMinSizePx);
+                container.setPadding(mCellPadHPx, mCellPadVPx, mCellPadHPx, mCellPadVPx);
+
+                TextView dayText = new TextView(context);
+                dayText.setGravity(Gravity.CENTER);
+                dayText.setTextSize(14);
+                dayText.setIncludeFontPadding(false);
+                dayText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+
+                TextView badgeText = new TextView(context);
+                badgeText.setGravity(Gravity.CENTER);
+                badgeText.setTextSize(10);
+                badgeText.setIncludeFontPadding(false);
+                badgeText.setMaxLines(1);
+                badgeText.setVisibility(View.GONE);
+                badgeText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+
+                container.addView(dayText, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                container.addView(badgeText, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                CellHolder holder = new CellHolder(container, dayText, badgeText);
+                container.setTag(holder);
+                int dayIndex = metadata.dayForPosition(position) - 1;
+                bindDayCell(holder, snapshot, dayIndex);
+                mDayCells.add(new DayCellBinding(dayIndex, holder));
+                currentRow.addView(container, cellParams);
             }
-            currentRow.addView(tv, cellParams);
         }
     }
 
     private void refreshDayCells() {
-        if (mCellRenderer == null) {
-            return;
-        }
         MonthSnapshot snapshot = getMonthSnapshot();
         for (DayCellBinding binding : mDayCells) {
-            mCellRenderer.bindDayCell(
-                    binding.view, binding.holder, snapshot, binding.dayIndex, binding.date);
+            bindDayCell(binding.holder, snapshot, binding.dayIndex);
         }
     }
 
-    private class CalendarCellRenderer {
+    private void bindDayCell(CellHolder holder, MonthSnapshot snapshot, int dayIndex) {
+        LinearLayout cell = holder.container;
+        TextView tvDay = holder.dayText;
+        TextView tvBadge = holder.badgeText;
 
-        private final Resources mResources;
-        private final Resources.Theme mTheme;
-        private final int mCellMinSizePx;
-        private final int mCellPadH;
-        private final int mCellPadV;
-        private final int mColorPrimary;
-        private final int mColorDanger;
-        private final int mColorTextSecondary;
-        private final String mTodayLabel;
-        private final String mStatusRinging;
-        private final String mStatusSkipped;
-        private final String mStatusOff;
-        private final Drawable.ConstantState mTodayRingingBgState;
-        private final Drawable.ConstantState mTodayBgState;
-        private final Drawable.ConstantState mRingingBgState;
-        private final Drawable.ConstantState mFocusForegroundState;
-        private final View.OnClickListener mCellClickListener = v -> {
-            Object tag = v.getTag();
-            if (tag instanceof CellHolder) {
-                LocalDate date = ((CellHolder) tag).boundDate;
-                if (date != null) {
-                    toggleDate(date);
-                }
-            }
-        };
+        holder.boundDate = null;
+        cell.setOnClickListener(null);
+        cell.setClickable(false);
+        cell.setFocusable(false);
+        cell.setEnabled(false);
+        cell.setSelected(false);
+        cell.setStateDescription(null);
+        cell.setAccessibilityDelegate(null);
+        cell.setContentDescription(null);
+        tvDay.setPaintFlags(tvDay.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
+        tvBadge.setVisibility(View.GONE);
+        tvBadge.setText("");
 
-        CalendarCellRenderer() {
-            Context context = getContext();
-            mResources = context.getResources();
-            mTheme = context.getTheme();
-            float density = mResources.getDisplayMetrics().density;
-            mCellMinSizePx = Math.round(48 * density);
-            mCellPadH = Math.round(2 * density);
-            mCellPadV = Math.round(4 * density);
-            mColorPrimary = context.getColor(R.color.primary);
-            mColorDanger = context.getColor(R.color.danger);
-            mColorTextSecondary = context.getColor(R.color.text_secondary);
-            mTodayLabel = context.getString(R.string.next_day_today);
-            mStatusRinging = context.getString(R.string.calendar_ring);
-            mStatusSkipped = context.getString(R.string.calendar_skip);
-            mStatusOff = context.getString(R.string.calendar_off);
-            mTodayRingingBgState = loadConstantState(context, R.drawable.bg_calendar_today_ringing);
-            mTodayBgState = loadConstantState(context, R.drawable.bg_calendar_today);
-            mRingingBgState = loadConstantState(context, R.drawable.bg_calendar_ringing);
-            mFocusForegroundState = loadConstantState(context, R.drawable.fg_focus_calendar);
+        int day = dayIndex + 1;
+        LocalDate date = snapshot.metadata.dates[dayIndex];
+        boolean isToday = date.equals(snapshot.today);
+        boolean editable = snapshot.editableByDay[dayIndex];
+        boolean skipped = mSkippedDates.contains(date);
+        CellState cellState = VacationCalendarAccessibilityHelper.describeCell(
+                false, editable, skipped, isToday);
+        DayBadge badge = snapshot.badgesByDay[dayIndex];
+        boolean isStatutoryHoliday = badge == DayBadge.STATUTORY_HOLIDAY;
+        boolean isMakeupWorkday = badge == DayBadge.COMPENSATORY_WORKDAY;
+
+        tvDay.setText(day >= 1 && day < DAY_LABELS.length ? DAY_LABELS[day] : String.valueOf(day));
+        cell.setImportantForAccessibility(cellState.importantForAccessibility
+                ? View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (cellState.skipped) {
+            tvDay.setPaintFlags(tvDay.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         }
 
-        private Drawable.ConstantState loadConstantState(Context context, int drawableResId) {
-            Drawable drawable = context.getDrawable(drawableResId);
-            return drawable != null ? drawable.getConstantState() : null;
-        }
+        applyCellBackground(cell, holder,
+                backgroundTypeFor(cellState, isStatutoryHoliday, isMakeupWorkday));
 
-        TextView createCellView(Context context) {
-            TextView tv = new TextView(context);
-            tv.setGravity(Gravity.CENTER);
-            tv.setTextSize(15);
-            tv.setMinWidth(mCellMinSizePx);
-            tv.setMinHeight(mCellMinSizePx);
-            tv.setPadding(mCellPadH, mCellPadV, mCellPadH, mCellPadV);
-            tv.setTag(new CellHolder());
-            return tv;
-        }
-
-        void bindBlankCell(TextView tv, CellHolder holder, CellState blankState) {
-            resetCellState(tv, holder);
-            applyCellBackground(tv, holder, BG_NONE);
-            applyFocusForeground(tv, holder, false);
-            tv.setText("");
-            tv.setImportantForAccessibility(blankState.importantForAccessibility
-                    ? View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                    : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        }
-
-        void bindDayCell(
-                TextView tv, CellHolder holder, MonthSnapshot snapshot, int dayIndex, LocalDate date) {
-            resetCellState(tv, holder);
-
-            int day = dayIndex + 1;
-            boolean isToday = date.equals(snapshot.today);
-            boolean editable = dayIndex >= 0
-                    && dayIndex < snapshot.editableByDay.length
-                    && snapshot.editableByDay[dayIndex];
-            boolean skipped = mSkippedDates.contains(date);
-            CellState cellState = VacationCalendarAccessibilityHelper.describeCell(
-                    false, editable, skipped, isToday);
-
-            tv.setText(day >= 1 && day < DAY_LABELS.length ? DAY_LABELS[day] : String.valueOf(day));
-            tv.setImportantForAccessibility(cellState.importantForAccessibility
-                    ? View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                    : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            if (cellState.skipped) {
-                tv.setPaintFlags(tv.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-            }
-            applyCellBackground(tv, holder, backgroundTypeFor(cellState));
-            tv.setTextColor(cellState.ringing && cellState.today ? Color.WHITE
+        if (isStatutoryHoliday && !cellState.ringing && !cellState.skipped) {
+            tvDay.setTextColor(mColorWarningText);
+            tvDay.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvBadge.setText(mBadgeHoliday);
+            tvBadge.setTextColor(mColorWarningText);
+            tvBadge.setTypeface(null, android.graphics.Typeface.NORMAL);
+            tvBadge.setVisibility(View.VISIBLE);
+        } else {
+            int dayColor = cellState.ringing && cellState.today ? Color.WHITE
                     : cellState.ringing ? mColorPrimary
-                            : cellState.skipped ? mColorDanger : mColorTextSecondary);
-            tv.setTypeface(null, cellState.ringing || cellState.today
+                            : cellState.skipped ? mColorDanger : mColorTextSecondary;
+            tvDay.setTextColor(dayColor);
+            tvDay.setTypeface(null, cellState.ringing || cellState.today
                     ? android.graphics.Typeface.BOLD
                     : android.graphics.Typeface.NORMAL);
-            tv.setContentDescription(VacationCalendarAccessibilityHelper.buildCellContentDescription(
-                    date, snapshot.locale, snapshot.fullDateFormatter, cellState.today, mTodayLabel));
-            tv.setStateDescription(statusLabel(cellState.status));
 
-            tv.setEnabled(cellState.enabled);
-            tv.setFocusable(cellState.focusable);
-            applyFocusForeground(tv, holder, cellState.focusable);
-            if (cellState.clickable) {
-                holder.boundDate = date;
-                tv.setOnClickListener(mCellClickListener);
-                tv.setClickable(true);
-            }
-            if (cellState.checkable) {
-                tv.setAccessibilityDelegate(
-                        cellState.checked ? CHECKED_TOGGLE_DELEGATE : UNCHECKED_TOGGLE_DELEGATE);
+            if (isMakeupWorkday) {
+                tvBadge.setText(mBadgeWorkday);
+                tvBadge.setTextColor(dayColor);
+                tvBadge.setTypeface(null, cellState.ringing
+                        ? android.graphics.Typeface.BOLD
+                        : android.graphics.Typeface.NORMAL);
+                tvBadge.setVisibility(View.VISIBLE);
+            } else if (isStatutoryHoliday) {
+                tvBadge.setText(mBadgeHoliday);
+                tvBadge.setTextColor(dayColor);
+                tvBadge.setTypeface(null, cellState.ringing
+                        ? android.graphics.Typeface.BOLD
+                        : android.graphics.Typeface.NORMAL);
+                tvBadge.setVisibility(View.VISIBLE);
             }
         }
 
-        private void resetCellState(TextView tv, CellHolder holder) {
-            holder.boundDate = null;
-            tv.setOnClickListener(null);
-            tv.setClickable(false);
-            tv.setFocusable(false);
-            tv.setEnabled(false);
-            tv.setSelected(false);
-            tv.setStateDescription(null);
-            tv.setAccessibilityDelegate(null);
-            tv.setContentDescription(null);
-            tv.setPaintFlags(tv.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
+        String dayTypeLabel = null;
+        if (isStatutoryHoliday) {
+            dayTypeLabel = mA11yStatutoryHoliday;
+        } else if (isMakeupWorkday) {
+            dayTypeLabel = mA11yMakeupWorkday;
         }
 
-        private String statusLabel(CellStatus status) {
-            if (status == CellStatus.RINGING) {
-                return mStatusRinging;
-            }
-            if (status == CellStatus.SKIPPED) {
-                return mStatusSkipped;
-            }
-            return mStatusOff;
-        }
+        cell.setContentDescription(VacationCalendarAccessibilityHelper.buildCellContentDescription(
+                date, snapshot.locale, snapshot.fullDateFormatter,
+                cellState.today, mTodayLabel, dayTypeLabel));
+        cell.setStateDescription(statusLabel(cellState.status));
 
-        private int backgroundTypeFor(CellState state) {
-            if (!state.ringing && !state.today) {
-                return BG_NONE;
-            }
-            if (state.today && state.ringing) {
-                return BG_TODAY_RINGING;
-            }
-            if (state.today) {
-                return BG_TODAY;
-            }
-            return BG_RINGING;
+        cell.setEnabled(cellState.enabled);
+        cell.setFocusable(cellState.focusable);
+        applyFocusForeground(cell, holder, cellState.focusable);
+        if (cellState.clickable) {
+            holder.boundDate = date;
+            cell.setOnClickListener(mCellClickListener);
+            cell.setClickable(true);
         }
+        if (cellState.checkable) {
+            cell.setAccessibilityDelegate(
+                    cellState.checked ? CHECKED_TOGGLE_DELEGATE : UNCHECKED_TOGGLE_DELEGATE);
+        }
+    }
 
-        private void applyCellBackground(TextView tv, CellHolder holder, int bgType) {
-            if (bgType == BG_NONE) {
-                if (holder.backgroundType != BG_NONE) {
-                    tv.setBackground(null);
-                    holder.backgroundDrawable = null;
-                    holder.backgroundType = BG_NONE;
+    private String statusLabel(CellStatus status) {
+        if (status == CellStatus.RINGING) {
+            return mStatusRinging;
+        }
+        if (status == CellStatus.SKIPPED) {
+            return mStatusSkipped;
+        }
+        return mStatusOff;
+    }
+
+    private int backgroundTypeFor(
+            CellState state, boolean isStatutoryHoliday, boolean isMakeupWorkday) {
+        boolean showHolidayTint = isStatutoryHoliday && !state.ringing && !state.skipped;
+        if (!state.ringing && !state.today && !showHolidayTint) {
+            return BG_NONE;
+        }
+        if (state.today && state.ringing) {
+            return BG_TODAY_RINGING;
+        }
+        if (showHolidayTint) {
+            return state.today ? BG_TODAY_HOLIDAY : BG_HOLIDAY;
+        }
+        if (state.today) {
+            return BG_TODAY;
+        }
+        return isMakeupWorkday ? BG_MAKEUP_RINGING : BG_RINGING;
+    }
+
+    private void applyCellBackground(View view, CellHolder holder, int bgType) {
+        if (bgType == BG_NONE) {
+            if (holder.backgroundType != BG_NONE) {
+                view.setBackground(null);
+                holder.backgroundDrawable = null;
+                holder.backgroundType = BG_NONE;
+            }
+            return;
+        }
+        if (holder.backgroundType != bgType || holder.backgroundDrawable == null) {
+            holder.backgroundDrawable = instantiateCellBackground(bgType);
+            holder.backgroundType = bgType;
+            view.setBackground(holder.backgroundDrawable);
+        }
+    }
+
+    private void applyFocusForeground(View view, CellHolder holder, boolean focusable) {
+        if (focusable) {
+            if (!holder.hasFocusForeground) {
+                if (holder.focusForegroundDrawable == null) {
+                    holder.focusForegroundDrawable = instantiateFocusForeground();
                 }
-                return;
+                view.setForeground(holder.focusForegroundDrawable);
+                holder.hasFocusForeground = true;
             }
-            if (holder.backgroundType != bgType || holder.backgroundDrawable == null) {
-                holder.backgroundDrawable = instantiateCellBackground(bgType);
-                holder.backgroundType = bgType;
-                tv.setBackground(holder.backgroundDrawable);
-            }
+        } else if (holder.hasFocusForeground) {
+            view.setForeground(null);
+            holder.hasFocusForeground = false;
         }
+    }
 
-        private void applyFocusForeground(TextView tv, CellHolder holder, boolean focusable) {
-            if (focusable) {
-                if (!holder.hasFocusForeground) {
-                    if (holder.focusForegroundDrawable == null) {
-                        holder.focusForegroundDrawable = instantiateFocusForeground();
-                    }
-                    tv.setForeground(holder.focusForegroundDrawable);
-                    holder.hasFocusForeground = true;
-                }
-            } else if (holder.hasFocusForeground) {
-                tv.setForeground(null);
-                holder.hasFocusForeground = false;
-            }
+    private Drawable instantiateCellBackground(int bgType) {
+        Drawable.ConstantState state;
+        if (bgType == BG_TODAY_RINGING) {
+            state = mTodayRingingBgState;
+        } else if (bgType == BG_TODAY) {
+            state = mTodayBgState;
+        } else if (bgType == BG_MAKEUP_RINGING) {
+            state = mMakeupRingingBgState;
+        } else if (bgType == BG_HOLIDAY) {
+            state = mHolidayBgState;
+        } else if (bgType == BG_TODAY_HOLIDAY) {
+            state = mTodayHolidayBgState;
+        } else {
+            state = mRingingBgState;
         }
+        if (state != null) {
+            return state.newDrawable(mResources, mTheme);
+        }
+        return createCellBackgroundDrawable(bgType);
+    }
 
-        private Drawable instantiateCellBackground(int bgType) {
-            Drawable.ConstantState state;
-            int fallbackResId;
-            if (bgType == BG_TODAY_RINGING) {
-                state = mTodayRingingBgState;
-                fallbackResId = R.drawable.bg_calendar_today_ringing;
-            } else if (bgType == BG_TODAY) {
-                state = mTodayBgState;
-                fallbackResId = R.drawable.bg_calendar_today;
-            } else {
-                state = mRingingBgState;
-                fallbackResId = R.drawable.bg_calendar_ringing;
-            }
-            if (state != null) {
-                return state.newDrawable(mResources, mTheme);
-            }
-            return getContext().getDrawable(fallbackResId);
+    private Drawable instantiateFocusForeground() {
+        if (mFocusForegroundState != null) {
+            return mFocusForegroundState.newDrawable(mResources, mTheme);
         }
+        return getContext().getDrawable(R.drawable.fg_focus_calendar);
+    }
 
-        private Drawable instantiateFocusForeground() {
-            if (mFocusForegroundState != null) {
-                return mFocusForegroundState.newDrawable(mResources, mTheme);
-            }
-            return getContext().getDrawable(R.drawable.fg_focus_calendar);
+    private Drawable createCellBackgroundDrawable(int bgType) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.RECTANGLE);
+        shape.setCornerRadius(10f * mDensity);
+        if (bgType == BG_TODAY_RINGING) {
+            shape.setColor(mColorPrimaryButton);
+            shape.setStroke(Math.max(2, Math.round(2f * mDensity)), mColorTextPrimary);
+        } else if (bgType == BG_TODAY_HOLIDAY) {
+            shape.setColor(mColorWarning);
+            shape.setStroke(Math.max(2, Math.round(2f * mDensity)), mColorTextPrimary);
+        } else if (bgType == BG_HOLIDAY) {
+            shape.setColor(mColorWarning);
+        } else if (bgType == BG_TODAY) {
+            shape.setColor(Color.TRANSPARENT);
+            shape.setStroke(Math.max(2, Math.round(2f * mDensity)), mColorTextPrimary);
+        } else if (bgType == BG_MAKEUP_RINGING) {
+            shape.setColor(mColorSurfaceTint);
+            shape.setStroke(Math.max(1, Math.round(2f * mDensity)), mColorPrimary);
+        } else {
+            shape.setColor(mColorSurfaceTint);
+            shape.setStroke(Math.max(1, Math.round(1.5f * mDensity)), mColorPrimary);
         }
+        int inset = Math.max(1, Math.round(2f * mDensity));
+        return new InsetDrawable(shape, inset, inset, inset, inset);
     }
 }
