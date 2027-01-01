@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ListView;
@@ -25,6 +26,7 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.ImportMode;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.AutoBackupRestorePolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
 import com.edom.alarm.core.scheduler.NapDuration;
@@ -45,6 +47,7 @@ import java.util.List;
  */
 public class MainActivity extends Activity {
 
+    private static final String TAG = "SmartAlarm:MainActivity";
     private static final int REQUEST_CODE_EXPORT_BACKUP = 2002;
     private static final int REQUEST_CODE_IMPORT_BACKUP = 2003;
     private ListView mAlarmListView;
@@ -224,7 +227,7 @@ public class MainActivity extends Activity {
 
         loadNapPresets();
         updateNapButtons();
-        ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_LAUNCH);
+        ReconcileReport report = reconcileForLifecycle(ReconcileReason.APP_LAUNCH);
         loadAlarms();
         mProtectionPresenter.present(report);
         if (savedInstanceState != null && savedInstanceState.containsKey(STATE_ACTIVE_DIALOG)) {
@@ -968,12 +971,21 @@ public class MainActivity extends Activity {
     }
 
     private ReconcileReport reconcileAndPresent() {
-        ReconcileReport report = mApplication.reconciler().reconcile(ReconcileReason.APP_RESUME);
+        ReconcileReport report = reconcileForLifecycle(ReconcileReason.APP_RESUME);
         mApplication.ringtoneUriPermissionManager()
                 .pruneUnreferencedPermissions(mAlarmStore.loadAll());
         loadAlarms();
         mProtectionPresenter.present(report);
         return report;
+    }
+
+    private ReconcileReport reconcileForLifecycle(ReconcileReason defaultReason) {
+        return AutoBackupRestorePolicy.reconcileForLifecycle(
+                defaultReason,
+                () -> SharedPreferencesAlarmScheduleStore.hasPendingRestoreReconcile(this),
+                reason -> mApplication.reconciler().reconcile(reason),
+                () -> SharedPreferencesAlarmScheduleStore.clearPendingRestoreReconcile(this),
+                message -> Log.e(TAG, message));
     }
 
     private ReconcileReport reconcileAlarmAndPresent(long alarmId) {
