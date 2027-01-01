@@ -3,12 +3,17 @@
     <item android:state_checked="true" android:state_focused="true" android:state_pressed="false"
         android:drawable="@drawable/bg_weekday_checked" />
     <item android:state_checked="true">
-        <ripple android:color="@color/ripple">
+        <ripple android:color="@color/ripple_on_primary">
             <item android:drawable="@drawable/bg_weekday_checked" />
         </ripple>
     </item>
-    <item android:state_focused="true" android:state_pressed="false"
-        android:drawable="@drawable/bg_weekday_unchecked" />
+    <item android:state_focused="true" android:state_pressed="false">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/surface_tint" />
+            <stroke android:width="2dp" android:color="@color/focus_ring" />
+            <corners android:radius="15dp" />
+        </shape>
+    </item>
     <item>
         <ripple android:color="@color/ripple">
             <item android:drawable="@drawable/bg_weekday_unchecked" />

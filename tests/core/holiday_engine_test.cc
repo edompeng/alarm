@@ -173,7 +173,7 @@ bool TestHolidayCloudSyncService() {
     EXPECT_FALSE(sync_service.ProcessRemotePayload(""));
     HolidayCloudSyncService null_sync_service(nullptr);
     EXPECT_FALSE(null_sync_service.ProcessRemotePayload("{}"));
-    EXPECT_FALSE(null_sync_service.EnsureYearCoverage(2026, "{}"));
+    EXPECT_FALSE(null_sync_service.EnsureYearCoverage("{}"));
 
     // Valid remote payload processing
     const std::string payload = R"({
@@ -187,7 +187,7 @@ bool TestHolidayCloudSyncService() {
     EXPECT_TRUE(engine.IsStatutoryWorkday("2026-10-10"));
 
     // Fallback coverage
-    EXPECT_TRUE(sync_service.EnsureYearCoverage(2026, payload));
+    EXPECT_TRUE(sync_service.EnsureYearCoverage(payload));
 
     db_helper.Close();
     std::remove(kTestDbPath);

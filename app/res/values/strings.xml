@@ -4,12 +4,9 @@
     <string name="statutory_workdays">Statutory Workdays</string>
     <string name="statutory_rest_days">Statutory Rest Days</string>
     <string name="quick_nap">Quick Nap</string>
-    <string name="snooze">Snooze</string>
-    <string name="dismiss">Dismiss</string>
     <string name="skip_next">Skip Next</string>
     <string name="vacation_mode">Vacation Mode (Skip Multiple Days)</string>
     <string name="alarm_options">Alarm Options</string>
-    <string name="alarm_ringing_toast_prefix">Alarm will ring in </string>
     <string name="settings">Settings</string>
     <string name="language">Language</string>
     <string name="language_system">System</string>
@@ -51,7 +48,6 @@
     <string name="upcoming_alarm">Upcoming Alarm</string>
     <string name="alarm_rings_in">Alarm will ring in %1$d minutes</string>
     <string name="quick_dismiss">Skip this alarm</string>
-    <string name="upcoming_alarm_dismissed">Upcoming alarm dismissed</string>
     <string name="sun">Sun</string>
     <string name="mon">Mon</string>
     <string name="tue">Tue</string>
@@ -70,45 +66,26 @@
     <string name="sync_success">Holiday rules updated (%1$d holidays, %2$d workdays)</string>
     <string name="sync_failed_title">Update Failed</string>
     <string name="sync_failed_msg">Failed to synchronize statutory holidays:\n%1$s\n\nExisting configuration was preserved.</string>
-    <string name="oem_settings_title">OriginOS Background Optimization</string>
     <string name="oem_settings_btn">Allow Background High Power &amp; Autostart</string>
-    <string name="oem_settings_samsung_title">Samsung One UI Background Optimization</string>
     <string name="oem_settings_samsung_btn">Allow Background Activity &amp; Never Sleep</string>
     <string name="alarm_protection_open_settings_failed">Unable to open system settings page</string>
     <string name="clear_skips">Clear all</string>
-    <string name="clear_skips_confirm">Clear all skipped dates for this alarm?</string>
     <string name="alarm_ringing">Alarm ringing</string>
     <string name="dismiss_alarm">Dismiss alarm</string>
     <string name="alarm_notification_channel">Alarm ringing</string>
     <string name="alarm_notification_channel_description">Active alarm audio and vibration</string>
     <string name="advance_notification_channel">Upcoming Alarm Alerts</string>
     <string name="advance_notification_channel_description">Silent reminders with an option to skip the upcoming alarm</string>
-    <string name="alarm_protection_limited">Alarm delivery protection needs setup</string>
-    <string name="alarm_protection_exact_limited">Allow Alarms &amp; reminders for exact delivery.</string>
-    <string name="alarm_protection_notification_limited">Allow notifications so a ringing alarm remains visible.</string>
-    <string name="alarm_protection_full_screen_limited">Allow full-screen alarms for lock-screen presentation.</string>
     <string name="alarm_protection_registration_failed">Some alarms could not be scheduled. Tap Retry to try again.</string>
-    <string name="alarm_protection_best_effort">Exact access is unavailable; alarms are scheduled best effort and may be late.</string>
     <string name="alarm_protection_fix">Set up</string>
     <string name="alarm_protection_help">Background Keep-Alive &amp; Protection Guide</string>
-    <string name="alarm_force_stop_guidance">After Force stop or revoking exact-alarm access, Android blocks delivery until you explicitly reopen the app.</string>
     <string name="missed_alarm_once">Missed one-time alarm · %1$s</string>
     <string name="missed_alarm_quick_nap">Missed and removed Quick Nap · %1$s</string>
     <string name="missed_alarm_recurring">Missed repeating alarm · %1$s</string>
 
-    <!-- Ringtone Picker -->
-    <string name="ringtone_picker_title">Select Ringtone Source</string>
-    <string name="ringtone_local_chime">Local Gentle Chime</string>
-    <string name="ringtone_dynamic_weather">Dynamic Weather Soundscape</string>
-    <string name="ringtone_qq_music">QQ Music Daily Radar</string>
-    <string name="ringtone_netease_music">NetEase Cloud Music Daily</string>
-    <string name="ringtone_confirm">Confirm Selection</string>
-
     <!-- Alarm Ringtone Selection Dialog -->
     <string name="select_alarm_sound">Select Alarm Sound</string>
     <string name="default_alarm_sound">Default Alarm Sound</string>
-    <string name="ringtone_classic_bell">Classic Bell</string>
-    <string name="ringtone_digital_beep">Digital Beep</string>
 
     <!-- Alarm Edit Dialog -->
     <string name="set_alarm_time">Set Alarm Time</string>
@@ -132,7 +109,18 @@
     <string name="choose_future_date">Choose a date and time in the future.</string>
     <string name="alarm_ringtone">Alarm Ringtone</string>
     <string name="choose_ringtone">Choose</string>
+    <string name="alarm_volume">Alarm Volume</string>
+    <string name="crescendo_duration">Gradual Volume Increase</string>
+    <string name="crescendo_off">Off</string>
+    <string name="crescendo_seconds">%1$d seconds</string>
     <string name="vibrate_on_ring">Vibrate on Ring</string>
+    <string name="vibration_pattern">Vibration Pattern</string>
+    <string name="vibration_pattern_heartbeat">Heartbeat</string>
+    <string name="vibration_pattern_wave">Wave</string>
+    <string name="vibration_pattern_staccato">Staccato</string>
+    <string name="vibration_pattern_continuous">Continuous</string>
+    <string name="vibration_intensity">Vibration Intensity</string>
+    <string name="percent_format">%1$d%%</string>
     <string name="delete">Delete</string>
     <string name="default_alarm_label">Alarm</string>
 
@@ -177,14 +165,12 @@
     <string name="toast_skips_saved">Vacation skips saved</string>
     <string name="toast_nap_cancelled">Quick Nap cancelled and removed</string>
     <string name="toast_nap_scheduled">Quick Nap scheduled: %1$s</string>
-    <string name="toast_nap_duration_set">Quick Nap set for %1$d minutes</string>
     <string name="toast_alarm_enabled">%1$s alarm enabled</string>
     <string name="toast_alarm_disabled">%1$s alarm disabled</string>
     <string name="toast_sync_url_empty">Sync URL cannot be empty</string>
     <string name="toast_alarm_ring_in">Alarm will ring in %1$s</string>
     <string name="toast_alarm_disabled_no_dates">No ring dates remain; the alarm was switched off</string>
     <string name="toast_alarm_deleted_no_dates">No ring dates remain; the alarm was removed</string>
-    <string name="countdown_to_ring">Next ring in %1$s</string>
     <string name="ring_in_minutes">%1$d min</string>
     <string name="ring_in_hours_minutes">%1$d h %2$d min</string>
     <string name="ring_in_days_hours_minutes">%1$d d %2$d h %3$d min</string>
@@ -262,7 +248,6 @@
     <string name="ringtone_picker_unavailable">No file manager available to choose an audio file.</string>
     <string name="active_ring_action">%1$s is ringing · Open alarm controls</string>
     <string name="view_active_ring">View alarm</string>
-    <string name="alarm_channel_limited">Allow high-priority alerts for the alarm notification channel.</string>
     <string name="missed_rings_title">Missed alarms</string>
     <string name="updates_title">Version &amp; updates</string>
     <string name="updates_back">Back</string>
