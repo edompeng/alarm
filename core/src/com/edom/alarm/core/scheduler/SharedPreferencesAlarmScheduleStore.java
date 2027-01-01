@@ -704,10 +704,10 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 getNullableInt(json, SnoozePolicy.KEY_MINUTES, "snoozeIntervalMinutes");
         Integer snoozeMaxCount =
                 getNullableInt(json, SnoozePolicy.KEY_LIMIT, "snoozeMaxCount");
-        int crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
+        int crescendoSeconds = CrescendoPolicy.normalizeAlarmOverride(
                 json.optInt("crescendoSeconds",
                         json.optInt("crescendo_seconds",
-                                AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS)));
+                                CrescendoPolicy.USE_GLOBAL_DEFAULT)));
         int targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
                 json.optInt("targetVolumePercent",
                         json.optInt("target_volume_percent",
@@ -800,6 +800,15 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
                 ? alarm.snoozeMaxCount
                 : prefs.getInt(SnoozePolicy.KEY_LIMIT, SnoozePolicy.DEFAULT_LIMIT);
         return new SnoozePolicy(minutes, max, alarm.snoozeCount);
+    }
+
+    public static CrescendoPolicy crescendoPolicy(Context context, StoredAlarm alarm) {
+        SharedPreferences prefs = DirectBootStorage.alarmPreferences(context);
+        int globalSeconds = prefs.getInt(
+                CrescendoPolicy.KEY_CRESCENDO_SECONDS, CrescendoPolicy.DEFAULT_SECONDS);
+        int overrideSeconds = alarm == null
+                ? CrescendoPolicy.USE_GLOBAL_DEFAULT : alarm.crescendoSeconds;
+        return new CrescendoPolicy(overrideSeconds, globalSeconds);
     }
 
     private static SnoozePolicy snoozePolicy(SharedPreferences prefs, JSONObject source, int count) {
