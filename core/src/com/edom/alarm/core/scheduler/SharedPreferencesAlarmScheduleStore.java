@@ -440,6 +440,38 @@ public final class SharedPreferencesAlarmScheduleStore implements AlarmScheduleS
         return applyBatchInternal(expectedAlarms, outcomes, updatedAlarms, deletedAlarmIds);
     }
 
+    @Override
+    public boolean applyAlarmIfUnchanged(
+            StoredAlarm expectedAlarm,
+            StoredAlarm updatedAlarm,
+            boolean deleteAlarm) {
+        Objects.requireNonNull(expectedAlarm, "expectedAlarm");
+        if (!deleteAlarm) {
+            Objects.requireNonNull(updatedAlarm, "updatedAlarm");
+            if (updatedAlarm.id != expectedAlarm.id) {
+                throw new IllegalArgumentException(
+                        "updatedAlarm.id must match expectedAlarm.id");
+            }
+        }
+        synchronized (PREFERENCES_LOCK) {
+            AlarmSnapshotCache.Snapshot<JSONArray> snapshot = ensureSnapshot();
+            StoredAlarm current = snapshot.findById(expectedAlarm.id);
+            if (current == null || !AlarmBackupCodec.hasSameAlarmState(expectedAlarm, current)) {
+                return false;
+            }
+            if (deleteAlarm) {
+                RemovalResult result = removeAlarm(snapshot, expectedAlarm.id);
+                if (result.removed) {
+                    commitAlarmsSnapshot(result.json, result.alarms);
+                }
+            } else {
+                AlarmMutation mutation = upsertAlarm(snapshot, updatedAlarm);
+                commitAlarmsSnapshot(mutation.json, mutation.alarms);
+            }
+            return true;
+        }
+    }
+
     private boolean applyBatchInternal(
             List<StoredAlarm> expectedAlarms,
             List<MissedAlarmOutcome> outcomes,

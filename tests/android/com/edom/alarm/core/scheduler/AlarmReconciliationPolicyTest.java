@@ -89,6 +89,8 @@ public final class AlarmReconciliationPolicyTest {
         appResumeRetriesAfterScheduleFollowingOccurrenceFailure();
         appResumeInLockSkipCheckDetectsConcurrentFollowingOccurrenceFailure();
         directGatewayCallersSerializeWithReconcilerPerAlarmLock();
+        scheduleFollowingOccurrenceRejectsConcurrentReplacementAndDeletion();
+        skipTodayClaimTransitionAndSnoozeRollbackRejectConcurrentWrites();
     }
 
     private static void expiresOnlyTheUnansweredFallback() {
@@ -1166,6 +1168,7 @@ public final class AlarmReconciliationPolicyTest {
         gateway.resetCounts();
         gateway.failAlarmId = 1L;
         StoredAlarm claimedA = store.findById(1L).withClaimedOccurrence("1:1:10000");
+        store.save(claimedA);
         Registration followingFail = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
                 store, calculator, gateway, reconciler, claimedA, 10_000L, ZoneId.of("UTC"));
         AlarmDeliveryTestSupport.assertFalse(followingFail.isRegistered(),
@@ -1227,12 +1230,15 @@ public final class AlarmReconciliationPolicyTest {
         unnotifiedReconciler.reconcile(ReconcileReason.APP_LAUNCH);
 
         unnotifiedGateway.failAlarmId = 1L;
+        StoredAlarm unnotifiedClaimedA = unnotifiedStore.findById(1L)
+                .withClaimedOccurrence("1:1:10000");
+        unnotifiedStore.save(unnotifiedClaimedA);
         Registration unnotifiedFail = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
                 unnotifiedStore,
                 (a, now, zone) -> 20_000L,
                 unnotifiedGateway,
                 null,
-                unnotifiedStore.findById(1L).withClaimedOccurrence("1:1:10000"),
+                unnotifiedClaimedA,
                 10_000L,
                 ZoneId.of("UTC"));
         AlarmDeliveryTestSupport.assertFalse(unnotifiedFail.isRegistered(),
@@ -1258,12 +1264,14 @@ public final class AlarmReconciliationPolicyTest {
         AlarmScheduleReconciler modeReconciler = new AlarmScheduleReconciler(
                 modeStore, (a, now, zone) -> 20_000L, modeGateway,
                 () -> 1_000L, () -> ZoneId.of("UTC"));
+        StoredAlarm modeClaimedA = modeStore.findById(1L).withClaimedOccurrence("1:1:10000");
+        modeStore.save(modeClaimedA);
         Registration bestEffortB = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
                 modeStore,
                 (a, now, zone) -> 20_000L,
                 modeGateway,
                 modeReconciler,
-                modeStore.findById(1L).withClaimedOccurrence("1:1:10000"),
+                modeClaimedA,
                 10_000L,
                 ZoneId.of("UTC"));
         AlarmDeliveryTestSupport.assertEquals(
@@ -1302,12 +1310,14 @@ public final class AlarmReconciliationPolicyTest {
         store.afterLoadAll = () -> {
             if (raced.compareAndSet(false, true)) {
                 gateway.failAlarmId = 1L;
+                StoredAlarm claimedA = backing.findById(1L).withClaimedOccurrence("1:1:10000");
+                backing.save(claimedA);
                 Registration failB = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
                         backing,
                         calculator,
                         gateway,
                         reconciler,
-                        backing.findById(1L).withClaimedOccurrence("1:1:10000"),
+                        claimedA,
                         10_000L,
                         ZoneId.of("UTC"));
                 AlarmDeliveryTestSupport.assertFalse(failB.isRegistered(),
@@ -1374,8 +1384,14 @@ public final class AlarmReconciliationPolicyTest {
             @Override
             public void cancelAdvanceNotification(long alarmId) {}
         };
-        NextOccurrenceCalculator calcA = (alarm, now, zone) ->
-                alarm.id == 1L ? 20_000L : alarm.nextTriggerAtMs;
+        CountDownLatch calcADone = new CountDownLatch(1);
+        NextOccurrenceCalculator calcA = (alarm, now, zone) -> {
+            if (alarm.id == 1L) {
+                calcADone.countDown();
+                return 20_000L;
+            }
+            return alarm.nextTriggerAtMs;
+        };
         AlarmScheduleReconciler reconcilerA = new AlarmScheduleReconciler(
                 storeA, calcA, gatewayA, () -> 1_000L, () -> ZoneId.of("UTC"));
         AtomicReference<Throwable> errorRef = new AtomicReference<>();
@@ -1392,23 +1408,21 @@ public final class AlarmReconciliationPolicyTest {
             AlarmDeliveryTestSupport.assertTrue(
                     inGatewayA.await(5, TimeUnit.SECONDS),
                     "reconciler entered gateway.schedule(A)");
-            StoredAlarm claimedA = storeA.findById(1L).withClaimedOccurrence("1:1:10000");
+            StoredAlarm originalA = storeA.findById(1L);
             Thread tFollowing = new Thread(() -> {
                 try {
                     AlarmDeliveryPolicy.scheduleFollowingOccurrence(
-                            storeA, calcA, gatewayA, reconcilerA, claimedA, 10_000L, ZoneId.of("UTC"));
+                            storeA, calcA, gatewayA, reconcilerA, originalA, 10_000L, ZoneId.of("UTC"));
                 } catch (Throwable t) {
                     errorRef.set(t);
                 }
             });
             tFollowing.start();
-            // Wait until scheduleFollowingOccurrence has persisted B and is waiting on gatewayLock.
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (storeA.findById(1L).nextTriggerAtMs != 20_000L && System.nanoTime() < deadline) {
-                Thread.sleep(5);
-            }
-            AlarmDeliveryTestSupport.assertEquals(20_000L, storeA.findById(1L).nextTriggerAtMs,
-                    "scheduleFollowingOccurrence saved B while blocked on shared gateway lock");
+            AlarmDeliveryTestSupport.assertTrue(
+                    calcADone.await(5, TimeUnit.SECONDS),
+                    "scheduleFollowingOccurrence computed next trigger time");
+            // Give tFollowing a moment to block on gatewayLockFor(1L).
+            Thread.sleep(50);
             AlarmDeliveryTestSupport.assertTrue(eventsA.isEmpty(),
                     "scheduleFollowingOccurrence did not call gateway.schedule(B) while reconciler held lock");
             releaseA.countDown();
@@ -1419,6 +1433,8 @@ public final class AlarmReconciliationPolicyTest {
             throw new AssertionError("Interrupted during subcase A", e);
         }
         AlarmDeliveryTestSupport.assertEquals(null, errorRef.get(), "subcase A had no thread errors");
+        AlarmDeliveryTestSupport.assertEquals(20_000L, storeA.findById(1L).nextTriggerAtMs,
+                "store holds occurrence B after serialized scheduleFollowingOccurrence");
         AlarmDeliveryTestSupport.assertEquals(2L, eventsA.size(),
                 "both schedules serialized cleanly");
         AlarmDeliveryTestSupport.assertTrue(
@@ -1597,6 +1613,246 @@ public final class AlarmReconciliationPolicyTest {
                 "stale skipTodayOneTime issues no gateway cancel");
     }
 
+    private static void scheduleFollowingOccurrenceRejectsConcurrentReplacementAndDeletion() {
+        // Case 1: Concurrent same-ID replacement to 40000 during calculator returning 30000.
+        SynchronizedAlarmScheduleStore storeReplace = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        StoredAlarm original = alarm(1L, 1, 20_000L, "1:1:20000");
+        storeReplace.save(original);
+        FakeGateway gatewayReplace = new FakeGateway();
+        AlarmScheduleReconciler reconcilerReplace = new AlarmScheduleReconciler(
+                storeReplace, (a, now, zone) -> a.nextTriggerAtMs, gatewayReplace,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+        NextOccurrenceCalculator racingReplaceCalc = (a, now, zone) -> {
+            StoredAlarm replacement = alarm(1L, 1, 40_000L, "1:2:40000");
+            storeReplace.save(replacement);
+            return 30_000L;
+        };
+        Registration replaceResult = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
+                storeReplace, racingReplaceCalc, gatewayReplace, reconcilerReplace,
+                original, 1_000L, ZoneId.of("UTC"));
+        AlarmDeliveryTestSupport.assertFalse(replaceResult.isRegistered(),
+                "scheduleFollowingOccurrence aborts when alarm was replaced during calculation");
+        AlarmDeliveryTestSupport.assertEquals(40_000L, storeReplace.findById(1L).nextTriggerAtMs,
+                "store retains concurrent replacement 40000 instead of stale 30000");
+        AlarmDeliveryTestSupport.assertEquals("1:2:40000", storeReplace.findById(1L).occurrenceId,
+                "store retains replacement occurrenceId");
+        AlarmDeliveryTestSupport.assertTrue(gatewayReplace.scheduledIds.isEmpty(),
+                "stale 30000 is never registered on the gateway");
+
+        // Case 2: Concurrent delete(id) during calculator returning 30000 must not resurrect.
+        SynchronizedAlarmScheduleStore storeDelete = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        storeDelete.save(original);
+        FakeGateway gatewayDelete = new FakeGateway();
+        AlarmScheduleReconciler reconcilerDelete = new AlarmScheduleReconciler(
+                storeDelete, (a, now, zone) -> a.nextTriggerAtMs, gatewayDelete,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+        NextOccurrenceCalculator racingDeleteCalc = (a, now, zone) -> {
+            storeDelete.delete(1L);
+            return 30_000L;
+        };
+        Registration deleteResult = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
+                storeDelete, racingDeleteCalc, gatewayDelete, reconcilerDelete,
+                original, 1_000L, ZoneId.of("UTC"));
+        AlarmDeliveryTestSupport.assertFalse(deleteResult.isRegistered(),
+                "scheduleFollowingOccurrence aborts when alarm was deleted during calculation");
+        AlarmDeliveryTestSupport.assertEquals(0L, storeDelete.loadAll().size(),
+                "deleted alarm is never resurrected (0 alarms remain)");
+        AlarmDeliveryTestSupport.assertTrue(gatewayDelete.scheduledIds.isEmpty(),
+                "deleted alarm is never registered on the gateway");
+    }
+
+    private static void skipTodayClaimTransitionAndSnoozeRollbackRejectConcurrentWrites() {
+        // 1. skipTodayRecurring: single atomic conditional write on happy path, rejects concurrent
+        //    replacement and concurrent deletion without overwriting or resurrecting.
+        InMemoryStorePersistence skipPersistence = new InMemoryStorePersistence();
+        SynchronizedAlarmScheduleStore skipStore = new SynchronizedAlarmScheduleStore(skipPersistence);
+        StoredAlarm recurring = alarm(10L, 1, 20_000L, "10:1:20000");
+        skipStore.save(recurring);
+        FakeGateway skipGateway = new FakeGateway();
+        AlarmScheduleReconciler skipReconciler = new AlarmScheduleReconciler(
+                skipStore, (a, now, zone) -> a.nextTriggerAtMs, skipGateway,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+        skipPersistence.writeCount = 0;
+        Registration skippedReg = AlarmDeliveryPolicy.skipTodayRecurring(
+                skipStore, (a, now, zone) -> 90_000L, skipGateway, skipReconciler,
+                10L, "10:1:20000", 20_000L, 1_000L, ZoneId.of("UTC"));
+        AlarmDeliveryTestSupport.assertTrue(skippedReg != null && skippedReg.isRegistered(),
+                "skipTodayRecurring registers next occurrence on happy path");
+        AlarmDeliveryTestSupport.assertEquals(1L, skipPersistence.writeCount,
+                "skipTodayRecurring persists skipped date and next occurrence in one atomic write");
+        AlarmDeliveryTestSupport.assertEquals(90_000L, skipStore.findById(10L).nextTriggerAtMs,
+                "skipTodayRecurring advances trigger time");
+        AlarmDeliveryTestSupport.assertFalse(skipStore.findById(10L).skippedDates.isEmpty(),
+                "skipTodayRecurring records skipped date");
+
+        // 1b. skipTodayRecurring concurrent replacement during calculator.
+        StoredAlarm beforeReplaceSkip = skipStore.findById(10L);
+        skipGateway.resetCounts();
+        Registration skipReplaceConflict = AlarmDeliveryPolicy.skipTodayRecurring(
+                skipStore,
+                (a, now, zone) -> {
+                    skipStore.save(alarm(10L, 1, 150_000L, "10:9:150000"));
+                    return 120_000L;
+                },
+                skipGateway,
+                skipReconciler,
+                10L,
+                beforeReplaceSkip.occurrenceId,
+                beforeReplaceSkip.nextTriggerAtMs,
+                1_000L,
+                ZoneId.of("UTC"));
+        AlarmDeliveryTestSupport.assertFalse(skipReplaceConflict.isRegistered(),
+                "skipTodayRecurring aborts on concurrent replacement");
+        AlarmDeliveryTestSupport.assertEquals(150_000L, skipStore.findById(10L).nextTriggerAtMs,
+                "skipTodayRecurring preserves concurrent replacement");
+        AlarmDeliveryTestSupport.assertTrue(skipGateway.scheduledIds.isEmpty(),
+                "skipTodayRecurring does not register stale occurrence after replacement");
+
+        // 1c. skipTodayRecurring concurrent deletion during calculator.
+        StoredAlarm beforeDeleteSkip = skipStore.findById(10L);
+        skipGateway.resetCounts();
+        Registration skipDeleteConflict = AlarmDeliveryPolicy.skipTodayRecurring(
+                skipStore,
+                (a, now, zone) -> {
+                    skipStore.delete(10L);
+                    return 200_000L;
+                },
+                skipGateway,
+                skipReconciler,
+                10L,
+                beforeDeleteSkip.occurrenceId,
+                beforeDeleteSkip.nextTriggerAtMs,
+                1_000L,
+                ZoneId.of("UTC"));
+        AlarmDeliveryTestSupport.assertFalse(skipDeleteConflict.isRegistered(),
+                "skipTodayRecurring aborts on concurrent deletion");
+        AlarmDeliveryTestSupport.assertEquals(0L, skipStore.loadAll().size(),
+                "skipTodayRecurring never resurrects deleted alarm");
+        AlarmDeliveryTestSupport.assertTrue(skipGateway.scheduledIds.isEmpty(),
+                "skipTodayRecurring does not register deleted alarm");
+
+        // 2. skipTodayOneTime: concurrent replacement/deletion before conditional write aborts.
+        SynchronizedAlarmScheduleStore oneTimeBacking = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        oneTimeBacking.save(alarm(11L, 0, 20_000L, "11:1:20000"));
+        HookedStore oneTimeStore = new HookedStore(oneTimeBacking);
+        FakeGateway oneTimeGateway = new FakeGateway();
+        oneTimeStore.beforeConditionalAlarm = () ->
+                oneTimeBacking.save(alarm(11L, 0, 40_000L, "11:2:40000"));
+        boolean deletedOnReplace = AlarmDeliveryPolicy.skipTodayOneTime(
+                oneTimeStore, oneTimeGateway, null, 11L, "11:1:20000", 20_000L, true);
+        AlarmDeliveryTestSupport.assertFalse(deletedOnReplace,
+                "skipTodayOneTime does not delete concurrently replaced alarm");
+        AlarmDeliveryTestSupport.assertEquals(40_000L, oneTimeBacking.findById(11L).nextTriggerAtMs,
+                "skipTodayOneTime preserves concurrent replacement");
+        AlarmDeliveryTestSupport.assertTrue(oneTimeGateway.cancelledIds.isEmpty(),
+                "skipTodayOneTime does not cancel replacement on gateway");
+
+        oneTimeStore.beforeConditionalAlarm = () -> oneTimeBacking.delete(11L);
+        boolean disabledOnDelete = AlarmDeliveryPolicy.skipTodayOneTime(
+                oneTimeStore, oneTimeGateway, null, 11L, "11:2:40000", 40_000L, false);
+        AlarmDeliveryTestSupport.assertFalse(disabledOnDelete,
+                "skipTodayOneTime does not resurrect concurrently deleted alarm");
+        AlarmDeliveryTestSupport.assertEquals(0L, oneTimeBacking.loadAll().size(),
+                "deleted one-time alarm stays deleted");
+        AlarmDeliveryTestSupport.assertTrue(oneTimeGateway.cancelledIds.isEmpty(),
+                "skipTodayOneTime issues no cancel after concurrent deletion conflict");
+
+        // 3. disableClaimedOneTimeOccurrence (transitionClaimedOccurrence): rejects replacement/delete.
+        SynchronizedAlarmScheduleStore claimStore = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        StoredAlarm claimedOnce = alarm(12L, 0, 20_000L, "12:1:20000")
+                .withClaimedOccurrence("12:1:20000");
+        claimStore.save(alarm(12L, 0, 40_000L, "12:2:40000"));
+        AlarmDeliveryTestSupport.assertFalse(
+                AlarmDeliveryPolicy.disableClaimedOneTimeOccurrence(claimStore, null, claimedOnce),
+                "disableClaimedOneTimeOccurrence rejects stale disable after replacement");
+        AlarmDeliveryTestSupport.assertTrue(claimStore.findById(12L).enabled,
+                "concurrent replacement remains enabled");
+        claimStore.delete(12L);
+        AlarmDeliveryTestSupport.assertFalse(
+                AlarmDeliveryPolicy.disableClaimedOneTimeOccurrence(claimStore, null, claimedOnce),
+                "disableClaimedOneTimeOccurrence never resurrects deleted alarm");
+        AlarmDeliveryTestSupport.assertEquals(0L, claimStore.loadAll().size(),
+                "deleted one-time alarm is not resurrected by transitionClaimedOccurrence");
+
+        // 4. registerSnooze failure rollback: must not overwrite concurrent replacement or resurrect.
+        SynchronizedAlarmScheduleStore snoozeStore = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        StoredAlarm claimed = alarm(13L, 1, 90_000L, "13:1:90000")
+                .withClaimedOccurrence("13:0:1000").withSnoozeCount(1);
+        StoredAlarm snoozed = claimed.withOccurrence(5_000L, 2L).withSnoozeCount(2);
+        snoozeStore.save(snoozed);
+        List<String> snoozeGatewayEvents = new ArrayList<>();
+        AlarmRegistrationGateway racingReplaceSnoozeGateway = new AlarmRegistrationGateway() {
+            @Override
+            public Registration schedule(StoredAlarm alarm) {
+                snoozeGatewayEvents.add("schedule:" + alarm.occurrenceId);
+                if (alarm.occurrenceId.equals(snoozed.occurrenceId)) {
+                    // Concurrent replacement while snooze registration is failing.
+                    snoozeStore.save(alarm(13L, 1, 180_000L, "13:9:180000"));
+                }
+                return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs,
+                        RegistrationMode.NOT_REGISTERED, (int) alarm.id,
+                        AlarmDeliveryPolicy.ACTION_ALARM_TRIGGER,
+                        "alarm://trigger/" + alarm.id, "injected failure");
+            }
+
+            @Override
+            public void cancel(long alarmId) {}
+
+            @Override
+            public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+
+            @Override
+            public void cancelAdvanceNotification(long alarmId) {}
+        };
+        Registration snoozeReplaceFail = AlarmDeliveryPolicy.registerSnooze(
+                snoozeStore, racingReplaceSnoozeGateway, null, claimed, snoozed, 1_000L);
+        AlarmDeliveryTestSupport.assertFalse(snoozeReplaceFail.isRegistered(),
+                "snooze registration failure is returned");
+        AlarmDeliveryTestSupport.assertEquals(180_000L, snoozeStore.findById(13L).nextTriggerAtMs,
+                "failed snooze rollback must not overwrite concurrent replacement");
+        AlarmDeliveryTestSupport.assertEquals(1L, snoozeGatewayEvents.size(),
+                "failed snooze rollback must not re-schedule stale claimed occurrence after replacement");
+
+        // 4b. registerSnooze failure rollback after concurrent delete must not resurrect.
+        snoozeStore.save(snoozed);
+        snoozeGatewayEvents.clear();
+        AlarmRegistrationGateway racingDeleteSnoozeGateway = new AlarmRegistrationGateway() {
+            @Override
+            public Registration schedule(StoredAlarm alarm) {
+                snoozeGatewayEvents.add("schedule:" + alarm.occurrenceId);
+                if (alarm.occurrenceId.equals(snoozed.occurrenceId)) {
+                    snoozeStore.delete(13L);
+                }
+                return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs,
+                        RegistrationMode.NOT_REGISTERED, (int) alarm.id,
+                        AlarmDeliveryPolicy.ACTION_ALARM_TRIGGER,
+                        "alarm://trigger/" + alarm.id, "injected failure");
+            }
+
+            @Override
+            public void cancel(long alarmId) {}
+
+            @Override
+            public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+
+            @Override
+            public void cancelAdvanceNotification(long alarmId) {}
+        };
+        Registration snoozeDeleteFail = AlarmDeliveryPolicy.registerSnooze(
+                snoozeStore, racingDeleteSnoozeGateway, null, claimed, snoozed, 1_000L);
+        AlarmDeliveryTestSupport.assertFalse(snoozeDeleteFail.isRegistered(),
+                "snooze registration failure is returned after concurrent delete");
+        AlarmDeliveryTestSupport.assertEquals(0L, snoozeStore.loadAll().size(),
+                "failed snooze rollback never resurrects deleted alarm");
+        AlarmDeliveryTestSupport.assertEquals(1L, snoozeGatewayEvents.size(),
+                "failed snooze rollback does not re-schedule deleted alarm");
+    }
+
     private static Registration findRegistration(List<Registration> entries, long alarmId) {
         for (Registration entry : entries) {
             if (entry.alarmId == alarmId) {
@@ -1610,6 +1866,7 @@ public final class AlarmReconciliationPolicyTest {
             implements SynchronizedAlarmScheduleStore.Persistence {
         private List<StoredAlarm> alarms = new ArrayList<>();
         private List<MissedAlarmOutcome> outcomes = new ArrayList<>();
+        private int writeCount;
 
         @Override
         public List<StoredAlarm> readAlarms() {
@@ -1618,6 +1875,7 @@ public final class AlarmReconciliationPolicyTest {
 
         @Override
         public void writeAlarms(List<StoredAlarm> value) {
+            writeCount++;
             alarms = new ArrayList<>(value);
         }
 
@@ -1637,6 +1895,7 @@ public final class AlarmReconciliationPolicyTest {
         private Runnable afterLoadAll;
         private Runnable beforeConditionalBatch;
         private Runnable afterConditionalBatchSuccess;
+        private Runnable beforeConditionalAlarm;
         private int conditionalBatchAttempts;
 
         HookedStore(AlarmScheduleStore delegate) {
@@ -1703,6 +1962,15 @@ public final class AlarmReconciliationPolicyTest {
                 afterConditionalBatchSuccess.run();
             }
             return committed;
+        }
+
+        @Override
+        public boolean applyAlarmIfUnchanged(
+                StoredAlarm expectedAlarm, StoredAlarm updatedAlarm, boolean deleteAlarm) {
+            if (beforeConditionalAlarm != null) {
+                beforeConditionalAlarm.run();
+            }
+            return delegate.applyAlarmIfUnchanged(expectedAlarm, updatedAlarm, deleteAlarm);
         }
 
         @Override

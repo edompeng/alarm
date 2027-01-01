@@ -552,6 +552,30 @@ public final class AlarmScheduleStoreContractTest {
                 "conflicting batch after claim writes zero alarms");
         AlarmDeliveryTestSupport.assertEquals("3:1:5000", store.findById(3L).lastClaimedOccurrenceId,
                 "claimed occurrence is preserved");
+
+        // Single-alarm conditional compare-and-set: update, replacement rejection, delete, non-resurrection.
+        StoredAlarm current3 = store.findById(3L);
+        StoredAlarm updated3 = current3.withOccurrence(12_000L, 2L);
+        AlarmDeliveryTestSupport.assertTrue(
+                store.applyAlarmIfUnchanged(current3, updated3, false),
+                "applyAlarmIfUnchanged commits when target alarm matches");
+        AlarmDeliveryTestSupport.assertEquals(12_000L, store.findById(3L).nextTriggerAtMs,
+                "applyAlarmIfUnchanged persists updated alarm");
+        AlarmDeliveryTestSupport.assertFalse(
+                store.applyAlarmIfUnchanged(current3, current3.withOccurrence(99_000L, 3L), false),
+                "applyAlarmIfUnchanged rejects stale update after replacement");
+        AlarmDeliveryTestSupport.assertEquals(12_000L, store.findById(3L).nextTriggerAtMs,
+                "stale applyAlarmIfUnchanged does not overwrite newer state");
+        AlarmDeliveryTestSupport.assertTrue(
+                store.applyAlarmIfUnchanged(updated3, null, true),
+                "applyAlarmIfUnchanged deletes when target alarm matches");
+        AlarmDeliveryTestSupport.assertEquals(null, store.findById(3L),
+                "applyAlarmIfUnchanged removes deleted alarm");
+        AlarmDeliveryTestSupport.assertFalse(
+                store.applyAlarmIfUnchanged(updated3, updated3.withOccurrence(50_000L, 4L), false),
+                "applyAlarmIfUnchanged rejects stale update after delete without resurrection");
+        AlarmDeliveryTestSupport.assertEquals(null, store.findById(3L),
+                "deleted alarm is not resurrected by applyAlarmIfUnchanged");
     }
 
     private static StoredAlarm alarm(String sourceJson) {

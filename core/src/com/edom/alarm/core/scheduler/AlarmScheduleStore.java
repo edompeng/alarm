@@ -4,6 +4,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedAlarmOutcome;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -68,6 +69,49 @@ public interface AlarmScheduleStore {
         }
         applyBatch(outcomes, updatedAlarms, deletedAlarmIds);
         return true;
+    }
+
+    /**
+     * Atomically validates that the store still holds {@code expectedAlarm} before updating or
+     * deleting that alarm in one critical section.
+     *
+     * @return {@code true} if {@code expectedAlarm} matched the current store state and the
+     *         transition was committed; {@code false} if the alarm was concurrently modified or
+     *         deleted and no changes were written.
+     */
+    default boolean applyAlarmIfUnchanged(
+            StoredAlarm expectedAlarm,
+            StoredAlarm updatedAlarm,
+            boolean deleteAlarm) {
+        Objects.requireNonNull(expectedAlarm, "expectedAlarm");
+        if (!deleteAlarm) {
+            Objects.requireNonNull(updatedAlarm, "updatedAlarm");
+            if (updatedAlarm.id != expectedAlarm.id) {
+                throw new IllegalArgumentException(
+                        "updatedAlarm.id must match expectedAlarm.id");
+            }
+        }
+        List<StoredAlarm> snapshot = loadAll();
+        boolean matched = false;
+        for (StoredAlarm alarm : snapshot) {
+            if (alarm.id == expectedAlarm.id) {
+                if (!AlarmBackupCodec.hasSameAlarmState(expectedAlarm, alarm)) {
+                    return false;
+                }
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            return false;
+        }
+        return applyBatchIfUnchanged(
+                snapshot,
+                Collections.emptyList(),
+                deleteAlarm ? Collections.emptyList() : Collections.singletonList(updatedAlarm),
+                deleteAlarm
+                        ? Collections.singletonList(expectedAlarm.id)
+                        : Collections.emptyList());
     }
 
     /**

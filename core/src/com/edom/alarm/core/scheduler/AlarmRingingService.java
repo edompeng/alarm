@@ -659,9 +659,9 @@ public final class AlarmRingingService extends Service {
                 return;
             }
             if (alarm.quickNap || (deleteExpired && alarm.repeatMode == 0)) {
-                application.alarmStore().delete(alarmId);
+                application.alarmStore().applyAlarmIfUnchanged(alarm, null, true);
             } else if (alarm.repeatMode == 0) {
-                application.alarmStore().save(alarm.withEnabled(false));
+                application.alarmStore().applyAlarmIfUnchanged(alarm, alarm.withEnabled(false), false);
             }
         }
         AlarmTriggerReceiver.cancelClaimTimeout(this, alarmId, occurrenceId);

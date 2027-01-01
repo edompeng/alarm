@@ -131,6 +131,43 @@ public final class SynchronizedAlarmScheduleStore implements AlarmScheduleStore 
         return applyBatchInternal(expectedAlarms, outcomes, updatedAlarms, deletedAlarmIds);
     }
 
+    @Override
+    public synchronized boolean applyAlarmIfUnchanged(
+            StoredAlarm expectedAlarm,
+            StoredAlarm updatedAlarm,
+            boolean deleteAlarm) {
+        Objects.requireNonNull(expectedAlarm, "expectedAlarm");
+        if (!deleteAlarm) {
+            Objects.requireNonNull(updatedAlarm, "updatedAlarm");
+            if (updatedAlarm.id != expectedAlarm.id) {
+                throw new IllegalArgumentException(
+                        "updatedAlarm.id must match expectedAlarm.id");
+            }
+        }
+        List<StoredAlarm> alarms = new ArrayList<>(persistence.readAlarms());
+        int matchIndex = -1;
+        for (int i = 0; i < alarms.size(); i++) {
+            StoredAlarm current = alarms.get(i);
+            if (current.id == expectedAlarm.id) {
+                if (!AlarmBackupCodec.hasSameAlarmState(expectedAlarm, current)) {
+                    return false;
+                }
+                matchIndex = i;
+                break;
+            }
+        }
+        if (matchIndex < 0) {
+            return false;
+        }
+        if (deleteAlarm) {
+            alarms.remove(matchIndex);
+        } else {
+            alarms.set(matchIndex, updatedAlarm);
+        }
+        persistence.writeAlarms(alarms);
+        return true;
+    }
+
     private boolean applyBatchInternal(
             List<StoredAlarm> expectedAlarms,
             List<MissedAlarmOutcome> outcomes,
