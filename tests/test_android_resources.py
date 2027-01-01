@@ -590,11 +590,17 @@ class AndroidResourceTest(unittest.TestCase):
             "sp_ring_timeout_minutes",
             "sw_power_button_dismiss",
             "sp_volume_key_action",
+            "sw_math_challenge",
+            "layout_math_difficulty",
+            "rg_math_difficulty",
+            "rb_math_easy",
+            "rb_math_medium",
             "sw_delete_expired_alarms",
             "rg_language",
             "row_version_updates",
             "tv_settings_version",
             "row_holiday_sync",
+            "tv_holiday_sync_summary",
             "layout_oem_settings",
         ):
             self.assertIn(required_id, settings_ids)
@@ -652,9 +658,18 @@ class AndroidResourceTest(unittest.TestCase):
             if elem.attrib.get(f"{ANDROID_NS}id") and "/" in elem.attrib.get(f"{ANDROID_NS}id")
         }
         for required_id in (
+            "tv_holiday_sync_coverage",
+            "tv_holiday_last_sync",
+            "layout_holiday_sync_error",
+            "tv_holiday_sync_error",
+            "btn_retry_holiday_sync",
+            "pb_holiday_sync",
+            "btn_sync_holidays_now",
+            "btn_cancel_active_holiday_sync",
+            "btn_toggle_custom_sync_url",
+            "layout_custom_sync_url",
             "et_holiday_sync_url",
             "btn_reset_sync_url",
-            "btn_sync_holidays_now",
             "btn_save_holiday_sync",
         ):
             self.assertIn(required_id, holiday_ids)

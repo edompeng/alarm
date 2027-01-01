@@ -15,6 +15,7 @@ import android.provider.Settings;
 import android.util.Log;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.CapabilitySnapshot;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ClaimResult;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.Registration;
@@ -269,9 +270,15 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
                 NotificationChannel channel = manager == null ? null
                         : manager.getNotificationChannel(CHANNEL_ID_FALLBACK);
                 if (channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE) {
+                    PendingIntent onFallbackDismiss =
+                            RingingKeyPolicy.shouldBindFallbackDeleteToTimeout(
+                                    AlarmRingingService.isMathChallengeEnabled(context))
+                            ? claimTimeout(context, alarm.id, occurrence,
+                                    PendingIntent.FLAG_UPDATE_CURRENT)
+                            : null;
                     Notification notification = AlarmRingingService.buildNotification(
                             context, CHANNEL_ID_FALLBACK, alarm, occurrence, triggerAtMs,
-                            claimTimeout(context, alarm.id, occurrence, PendingIntent.FLAG_UPDATE_CURRENT));
+                            onFallbackDismiss);
                     application.audioGate().interruptPreviews();
                     manager.notify(AlarmDeliveryPolicy.deterministicRequestCode(alarm.id), notification);
                     return;

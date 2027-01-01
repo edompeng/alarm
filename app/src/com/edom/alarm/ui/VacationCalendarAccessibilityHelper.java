@@ -6,6 +6,7 @@ import java.time.format.FormatStyle;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * Pure-Java accessibility formatting and cell-state policy for {@link VacationCalendarDialog}.
@@ -25,6 +26,12 @@ public final class VacationCalendarAccessibilityHelper {
         RINGING,
         SKIPPED,
         OFF
+    }
+
+    public enum DayBadge {
+        NONE,
+        STATUTORY_HOLIDAY,
+        COMPENSATORY_WORKDAY
     }
 
     public static final class CellState {
@@ -175,25 +182,68 @@ public final class VacationCalendarAccessibilityHelper {
         return date.format(formatter);
     }
 
+    public static DayBadge[] classifyMonthBadges(
+            MonthMetadata metadata,
+            boolean statutoryRulesMode,
+            Predicate<LocalDate> isStatutoryHoliday,
+            Predicate<LocalDate> isCompensatoryWorkday) {
+        Objects.requireNonNull(metadata, "metadata");
+        DayBadge[] badges = new DayBadge[metadata.daysInMonth];
+        for (int i = 0; i < metadata.daysInMonth; i++) {
+            if (!statutoryRulesMode) {
+                badges[i] = DayBadge.NONE;
+                continue;
+            }
+            LocalDate date = metadata.dates[i];
+            if (isStatutoryHoliday != null && isStatutoryHoliday.test(date)) {
+                badges[i] = DayBadge.STATUTORY_HOLIDAY;
+            } else if (isCompensatoryWorkday != null && isCompensatoryWorkday.test(date)) {
+                badges[i] = DayBadge.COMPENSATORY_WORKDAY;
+            } else {
+                badges[i] = DayBadge.NONE;
+            }
+        }
+        return badges;
+    }
+
     public static String buildCellContentDescription(LocalDate date, Locale locale,
                                                      boolean isToday, String todayLabel) {
+        return buildCellContentDescription(date, locale, isToday, todayLabel, null);
+    }
+
+    public static String buildCellContentDescription(LocalDate date, Locale locale,
+                                                     boolean isToday, String todayLabel,
+                                                     String dayTypeLabel) {
         Locale effectiveLocale = locale != null ? locale : Locale.getDefault();
         return buildCellContentDescription(
-                date, effectiveLocale, fullDateFormatter(effectiveLocale), isToday, todayLabel);
+                date, effectiveLocale, fullDateFormatter(effectiveLocale),
+                isToday, todayLabel, dayTypeLabel);
     }
 
     public static String buildCellContentDescription(LocalDate date, Locale locale,
                                                      DateTimeFormatter formatter,
                                                      boolean isToday, String todayLabel) {
+        return buildCellContentDescription(date, locale, formatter, isToday, todayLabel, null);
+    }
+
+    public static String buildCellContentDescription(LocalDate date, Locale locale,
+                                                     DateTimeFormatter formatter,
+                                                     boolean isToday, String todayLabel,
+                                                     String dayTypeLabel) {
         Locale effectiveLocale = locale != null ? locale : Locale.getDefault();
         DateTimeFormatter effectiveFormatter =
                 formatter != null ? formatter : fullDateFormatter(effectiveLocale);
         String formattedDate = formatAccessibleDate(date, effectiveFormatter);
-        if (!isToday || todayLabel == null || todayLabel.isEmpty()) {
-            return formattedDate;
-        }
         String separator = "zh".equals(effectiveLocale.getLanguage()) ? "，" : ", ";
-        return todayLabel + separator + formattedDate;
+        StringBuilder builder = new StringBuilder();
+        if (isToday && todayLabel != null && !todayLabel.isEmpty()) {
+            builder.append(todayLabel).append(separator);
+        }
+        builder.append(formattedDate);
+        if (dayTypeLabel != null && !dayTypeLabel.isEmpty()) {
+            builder.append(separator).append(dayTypeLabel);
+        }
+        return builder.toString();
     }
 
     public static String formatToggleAnnouncement(LocalDate date, Locale locale, boolean skipped,

@@ -21,6 +21,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import com.edom.alarm.AlarmApplication;
 import com.edom.alarm.R;
+import com.edom.alarm.core.challenge.MathChallenge;
 import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmAudioGate;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
@@ -32,9 +33,13 @@ import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.RingTimeoutPolicy;
 import com.edom.alarm.core.scheduler.SnoozePolicy;
+import com.edom.alarm.ui.HolidaySyncCoordinator.SyncSnapshot;
 import com.edom.alarm.ui.SettingsSnoozeBinding.OptionList;
 import com.edom.alarm.ui.SettingsSnoozeBinding.SpinnerSelectionGuard;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Full-screen categorized settings screen with immediate auto-save.
@@ -49,6 +54,10 @@ public final class SettingsActivity extends Activity {
     public static final boolean DEFAULT_POWER_DISMISS = RingingSwipeGuard.DEFAULT_POWER_DISMISS;
     public static final String KEY_VOLUME_KEY_ACTION = RingingKeyPolicy.KEY_VOLUME_ACTION;
     public static final String DEFAULT_VOLUME_KEY_ACTION = RingingKeyPolicy.DEFAULT_VOLUME_ACTION;
+    public static final String KEY_MATH_CHALLENGE_ENABLED = MathChallenge.KEY_ENABLED;
+    public static final boolean DEFAULT_MATH_CHALLENGE_ENABLED = MathChallenge.DEFAULT_ENABLED;
+    public static final String KEY_MATH_CHALLENGE_DIFFICULTY = MathChallenge.KEY_DIFFICULTY;
+    public static final int DEFAULT_MATH_CHALLENGE_DIFFICULTY = MathChallenge.DEFAULT_DIFFICULTY;
     public static final String KEY_DELETE_EXPIRED_ALARMS = "delete_expired_alarms_enabled";
     public static final boolean DEFAULT_DELETE_EXPIRED_ALARMS = true;
 
@@ -96,6 +105,7 @@ public final class SettingsActivity extends Activity {
     private AlarmApplication mApplication;
     private AlarmAudioGate mAudioGate;
     private BackupTransferCoordinator mBackupCoordinator;
+    private HolidaySyncState mHolidaySyncState;
     private SharedPreferences mPrefs;
 
     private Switch mSwAdvance;
@@ -107,8 +117,12 @@ public final class SettingsActivity extends Activity {
     private Spinner mSpRingTimeout;
     private Switch mSwPowerDismiss;
     private Spinner mSpVolumeKeyAction;
+    private Switch mSwMathChallenge;
+    private View mLayoutMathDifficulty;
+    private RadioGroup mRgMathDifficulty;
     private Switch mSwDeleteExpired;
     private TextView mStatusBanner;
+    private TextView mTvHolidaySyncSummary;
     private RadioGroup mRgLanguage;
     private RadioButton mRbLangSystem;
     private RadioButton mRbLangZh;
@@ -127,6 +141,7 @@ public final class SettingsActivity extends Activity {
     private final Runnable mRenderAlarm = () -> findViewById(R.id.settings_active_alarm)
             .setVisibility(mAudioGate.isRinging() ? View.VISIBLE : View.GONE);
     private final Runnable mRenderBackupState = this::renderBackupState;
+    private final Runnable mRenderHolidaySyncRow = this::renderHolidaySyncRowSummary;
 
     static void openForResult(Activity activity, int requestCode) {
         activity.startActivityForResult(new Intent(activity, SettingsActivity.class), requestCode);
@@ -145,6 +160,7 @@ public final class SettingsActivity extends Activity {
         mApplication = AlarmApplication.from(this);
         mAudioGate = mApplication.audioGate();
         mBackupCoordinator = mApplication.backupCoordinator();
+        mHolidaySyncState = mApplication.holidaySync();
         mPrefs = DirectBootStorage.alarmPreferences(this);
 
         if (savedInstanceState != null) {
@@ -179,6 +195,9 @@ public final class SettingsActivity extends Activity {
         mSpRingTimeout.setSaveEnabled(false);
         mSpVolumeKeyAction.setSaveEnabled(false);
         mSwPowerDismiss = findViewById(R.id.sw_power_button_dismiss);
+        mSwMathChallenge = findViewById(R.id.sw_math_challenge);
+        mLayoutMathDifficulty = findViewById(R.id.layout_math_difficulty);
+        mRgMathDifficulty = findViewById(R.id.rg_math_difficulty);
         mSwDeleteExpired = findViewById(R.id.sw_delete_expired_alarms);
         mStatusBanner = findViewById(R.id.tv_status_banner);
 
@@ -197,6 +216,7 @@ public final class SettingsActivity extends Activity {
                 rowVersionUpdates, getString(R.string.action_open_updates));
 
         // Advanced controls
+        mTvHolidaySyncSummary = findViewById(R.id.tv_holiday_sync_summary);
         findViewById(R.id.row_holiday_sync).setOnClickListener(v -> openHolidaySyncDialog(null));
         mBtnExportJson = findViewById(R.id.btn_export_json);
         mBtnImportJson = findViewById(R.id.btn_import_json);
@@ -221,6 +241,7 @@ public final class SettingsActivity extends Activity {
     protected void onStart() {
         super.onStart();
         mBackupCoordinator.observe(mRenderBackupState);
+        mHolidaySyncState.observe(mRenderHolidaySyncRow);
     }
 
     @Override
@@ -228,6 +249,7 @@ public final class SettingsActivity extends Activity {
         super.onResume();
         mAudioGate.observe(mRenderAlarm);
         updateBackupButtonsEnabled();
+        renderHolidaySyncRowSummary();
     }
 
     @Override
@@ -248,6 +270,7 @@ public final class SettingsActivity extends Activity {
 
     @Override
     protected void onStop() {
+        mHolidaySyncState.remove(mRenderHolidaySyncRow);
         mBackupCoordinator.remove(mRenderBackupState);
         super.onStop();
     }
@@ -342,6 +365,18 @@ public final class SettingsActivity extends Activity {
                     mSpVolumeKeyAction,
                     mVolumeKeyGuard,
                     SettingsSnoozeBinding.buildVolumeKeyOptions(readVolumeKeyAction()));
+            boolean mathEnabled = mPrefs.getBoolean(
+                    KEY_MATH_CHALLENGE_ENABLED, DEFAULT_MATH_CHALLENGE_ENABLED);
+            mSwMathChallenge.setChecked(mathEnabled);
+            mLayoutMathDifficulty.setVisibility(mathEnabled ? View.VISIBLE : View.GONE);
+            int mathDifficulty = MathChallenge.normalizeDifficulty(
+                    mPrefs.getInt(
+                            KEY_MATH_CHALLENGE_DIFFICULTY, DEFAULT_MATH_CHALLENGE_DIFFICULTY));
+            if (mathDifficulty == MathChallenge.DIFFICULTY_MEDIUM) {
+                mRgMathDifficulty.check(R.id.rb_math_medium);
+            } else {
+                mRgMathDifficulty.check(R.id.rb_math_easy);
+            }
             mSwDeleteExpired.setChecked(
                     mPrefs.getBoolean(KEY_DELETE_EXPIRED_ALARMS, DEFAULT_DELETE_EXPIRED_ALARMS));
 
@@ -480,6 +515,29 @@ public final class SettingsActivity extends Activity {
             }
         });
 
+        mSwMathChallenge.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (mBindingViews) {
+                return;
+            }
+            mLayoutMathDifficulty.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+            mPrefs.edit().putBoolean(KEY_MATH_CHALLENGE_ENABLED, isChecked).apply();
+        });
+
+        mRgMathDifficulty.setOnCheckedChangeListener((group, checkedId) -> {
+            if (mBindingViews) {
+                return;
+            }
+            int selectedDifficulty = checkedId == R.id.rb_math_medium
+                    ? MathChallenge.DIFFICULTY_MEDIUM
+                    : MathChallenge.DIFFICULTY_EASY;
+            int currentDifficulty = MathChallenge.normalizeDifficulty(
+                    mPrefs.getInt(
+                            KEY_MATH_CHALLENGE_DIFFICULTY, DEFAULT_MATH_CHALLENGE_DIFFICULTY));
+            if (selectedDifficulty != currentDifficulty) {
+                mPrefs.edit().putInt(KEY_MATH_CHALLENGE_DIFFICULTY, selectedDifficulty).apply();
+            }
+        });
+
         mSwDeleteExpired.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (mBindingViews) {
                 return;
@@ -554,11 +612,48 @@ public final class SettingsActivity extends Activity {
             if (mHolidaySyncDialog == d) {
                 mHolidaySyncDialog = null;
             }
+            renderHolidaySyncRowSummary();
         });
         dialog.show();
         if (draft != null) {
             dialog.onRestoreInstanceState(draft);
         }
+    }
+
+    private void renderHolidaySyncRowSummary() {
+        if (mTvHolidaySyncSummary == null) {
+            return;
+        }
+        SyncSnapshot snapshot = HolidaySyncManager.getSyncSnapshot(this);
+        String yearRange = snapshot.yearRangeText();
+        if (yearRange.isEmpty()) {
+            mTvHolidaySyncSummary.setText(R.string.holiday_sync_coverage_empty);
+            return;
+        }
+        if (snapshot.hasFailure()) {
+            mTvHolidaySyncSummary.setText(
+                    getString(R.string.calendar_rules_footer_failed, yearRange));
+            return;
+        }
+        String coverage = getString(
+                R.string.holiday_sync_coverage_counts,
+                yearRange,
+                snapshot.holidayCount,
+                snapshot.workdayCount);
+        String syncDetail = snapshot.hasSynced()
+                ? getString(
+                        R.string.holiday_sync_last_synced,
+                        formatSyncTimestamp(this, snapshot.lastSyncTimeMs))
+                : getString(R.string.holiday_sync_never_synced);
+        mTvHolidaySyncSummary.setText(coverage + "\n" + syncDetail);
+    }
+
+    static String formatSyncTimestamp(Context context, long timestampMs) {
+        Locale locale = LocalizationManager.getTargetLocale(context);
+        SimpleDateFormat sdf = "zh".equals(locale.getLanguage())
+                ? new SimpleDateFormat("M月d日 HH:mm", locale)
+                : new SimpleDateFormat("MMM d, HH:mm", locale);
+        return sdf.format(new Date(timestampMs));
     }
 
     private static final class BackupImportReadOutcome {
