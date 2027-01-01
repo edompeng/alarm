@@ -18,6 +18,7 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.NapPreset;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
 import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
+import com.edom.alarm.core.scheduler.AlarmScheduleReconciler;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
@@ -278,8 +279,13 @@ final class AlarmBackupStorage {
             }
             for (StoredAlarm old : commitResult.previousAlarms) {
                 if (!retainedIds.contains(old.id)) {
-                    gateway.cancel(old.id);
-                    gateway.cancelAdvanceNotification(old.id);
+                    synchronized (AlarmScheduleReconciler.gatewayLockFor(old.id)) {
+                        StoredAlarm current = store.findById(old.id);
+                        if (current == null || !current.enabled) {
+                            gateway.cancel(old.id);
+                            gateway.cancelAdvanceNotification(old.id);
+                        }
+                    }
                 }
             }
         }

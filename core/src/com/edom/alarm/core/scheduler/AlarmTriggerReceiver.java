@@ -98,7 +98,9 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         if (claimed == null) {
             return;
         }
-        application.registrationGateway().cancelAdvanceNotification(alarmId);
+        synchronized (AlarmScheduleReconciler.gatewayLockFor(alarmId)) {
+            application.registrationGateway().cancelAdvanceNotification(alarmId);
+        }
         transitionClaimedOccurrence(application, claimed);
         scheduleClaimTimeout(application, alarmId, occurrenceId);
         try {
@@ -174,6 +176,9 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
             // Keep the disabled record until completion so snooze can re-enable it. Quick Naps
             // are deleted only when the active ringing occurrence is dismissed or times out.
             application.alarmStore().save(claimed.withEnabled(false));
+            if (application.reconciler() != null) {
+                application.reconciler().clearVerifiedRegistration(claimed.id);
+            }
             return;
         }
         scheduleFollowingOccurrence(application, claimed, System.currentTimeMillis());
@@ -201,22 +206,25 @@ public final class AlarmTriggerReceiver extends BroadcastReceiver {
         if (!isCurrentOccurrence(alarm, occurrenceId, triggerAtMs)) {
             return;
         }
-        application.registrationGateway().cancelAdvanceNotification(alarmId);
         if (alarm.repeatMode == 0) {
-            application.registrationGateway().cancel(alarmId);
-            if (application.reconciler() != null) {
-                application.reconciler().clearVerifiedRegistration(alarmId);
-            }
-            if (alarm.quickNap || ExpiredAlarmPolicy.shouldDeleteExpired(application)) {
-                application.alarmStore().delete(alarmId);
+            boolean deleted = AlarmDeliveryPolicy.skipTodayOneTime(
+                    application.alarmStore(),
+                    application.registrationGateway(),
+                    application.reconciler(),
+                    alarmId,
+                    occurrenceId,
+                    triggerAtMs,
+                    ExpiredAlarmPolicy.shouldDeleteExpired(application));
+            if (deleted) {
                 application.ringtoneUriPermissionManager()
                         .pruneUnreferencedPermissions(application.alarmStore().loadAll());
-            } else {
-                application.alarmStore().save(alarm.withEnabled(false));
             }
             return;
         }
 
+        synchronized (AlarmScheduleReconciler.gatewayLockFor(alarmId)) {
+            application.registrationGateway().cancelAdvanceNotification(alarmId);
+        }
         Set<String> skipped = new LinkedHashSet<>(alarm.skippedDates);
         skipped.add(Instant.ofEpochMilli(triggerAtMs)
                 .atZone(ZoneId.systemDefault()).toLocalDate().toString());

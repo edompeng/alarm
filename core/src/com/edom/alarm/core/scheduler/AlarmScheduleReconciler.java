@@ -24,6 +24,13 @@ import java.util.function.Supplier;
 public final class AlarmScheduleReconciler {
     static final int MAX_CONFLICT_RETRIES = 3;
     private static final int GATEWAY_LOCK_STRIPES = 16;
+    private static final Object[] GATEWAY_LOCKS = new Object[GATEWAY_LOCK_STRIPES];
+
+    static {
+        for (int i = 0; i < GATEWAY_LOCKS.length; i++) {
+            GATEWAY_LOCKS[i] = new Object();
+        }
+    }
 
     private final AlarmScheduleStore store;
     private final NextOccurrenceCalculator calculator;
@@ -32,7 +39,6 @@ public final class AlarmScheduleReconciler {
     private final Supplier<ZoneId> zoneSupplier;
     private final Predicate<StoredAlarm> deleteExpiredAlarms;
     private final Object stateLock = new Object();
-    private final Object[] gatewayLocks = new Object[GATEWAY_LOCK_STRIPES];
     private final Set<Long> lastFailedAlarmIds = new HashSet<>();
     private final Map<Long, Registration> verifiedRegistrations = new HashMap<>();
     private Boolean lastExactAlarmAvailable;
@@ -64,9 +70,6 @@ public final class AlarmScheduleReconciler {
         this.clock = Objects.requireNonNull(clock);
         this.zoneSupplier = Objects.requireNonNull(zoneSupplier);
         this.deleteExpiredAlarms = Objects.requireNonNull(deleteExpiredAlarms);
-        for (int i = 0; i < gatewayLocks.length; i++) {
-            gatewayLocks[i] = new Object();
-        }
     }
 
     public ReconcileReport reconcile(ReconcileReason reason) {
@@ -85,12 +88,10 @@ public final class AlarmScheduleReconciler {
             }
 
             Set<Long> previouslyFailed;
-            Map<Long, Registration> verifiedSnapshot;
             Boolean previousExactAvailable;
             boolean previousIncomplete;
             synchronized (stateLock) {
                 previouslyFailed = new HashSet<>(lastFailedAlarmIds);
-                verifiedSnapshot = new HashMap<>(verifiedRegistrations);
                 previousExactAvailable = lastExactAlarmAvailable;
                 previousIncomplete = lastPassIncomplete;
             }
@@ -155,13 +156,11 @@ public final class AlarmScheduleReconciler {
             // Phase 3: execute planned gateway cancellations and schedules against verified state.
             boolean conflicted = false;
             for (PlannedAction action : plannedActions) {
-                Registration verified = verifiedSnapshot.get(action.original.id);
                 boolean executed = executePlannedAction(
                         action,
                         nowMs,
                         exactAlarmAvailable,
                         allowSkipUnchanged && !previouslyFailed.contains(action.original.id),
-                        verified,
                         entries,
                         failedAlarmIds);
                 if (!executed) {
@@ -295,7 +294,6 @@ public final class AlarmScheduleReconciler {
                             nowMs,
                             exactAlarmAvailable,
                             false,
-                            null,
                             entries,
                             failedAlarmIds);
                     if (!executed) {
@@ -398,8 +396,16 @@ public final class AlarmScheduleReconciler {
         }
     }
 
-    private Object gatewayLockFor(long alarmId) {
-        return gatewayLocks[Math.floorMod(Long.hashCode(alarmId), gatewayLocks.length)];
+    /**
+     * Returns the shared per-alarm striped monitor used to serialize store freshness checks and
+     * {@link AlarmRegistrationGateway} mutations across the reconciler and direct callers
+     * (receiver, ringing service, UI, backup import).
+     *
+     * <p>Lock ordering is strictly {@code gatewayLockFor(alarmId) -> store -> gateway -> stateLock}
+     * to prevent lock inversion.
+     */
+    public static Object gatewayLockFor(long alarmId) {
+        return GATEWAY_LOCKS[Math.floorMod(Long.hashCode(alarmId), GATEWAY_LOCKS.length)];
     }
 
     private static boolean matchesVerifiedRegistration(
@@ -460,24 +466,12 @@ public final class AlarmScheduleReconciler {
             long nowMs,
             boolean exactAlarmAvailable,
             boolean canSkipIfUnchanged,
-            Registration verifiedRegistration,
             List<Registration> entries,
             List<Long> failedAlarmIds) {
         if (action.kind == ActionKind.PRE_COMMIT_FAILURE) {
             recordRegistrationOutcome(action.original.id, null);
             entries.add(action.failedEntry);
             failedAlarmIds.add(action.original.id);
-            return true;
-        }
-        if (action.kind == ActionKind.SCHEDULE
-                && canSkipIfUnchanged
-                && !action.changed
-                && matchesVerifiedRegistration(
-                        verifiedRegistration,
-                        action.alarmToSchedule,
-                        exactAlarmAvailable,
-                        nowMs)) {
-            entries.add(verifiedRegistration);
             return true;
         }
         synchronized (gatewayLockFor(action.original.id)) {
@@ -492,6 +486,25 @@ public final class AlarmScheduleReconciler {
             }
             if (!AlarmBackupCodec.hasSameAlarmState(action.expectedStoreState, current)) {
                 return false;
+            }
+            if (action.kind == ActionKind.SCHEDULE
+                    && canSkipIfUnchanged
+                    && !action.changed) {
+                Registration liveVerified;
+                boolean liveFailed;
+                synchronized (stateLock) {
+                    liveVerified = verifiedRegistrations.get(action.original.id);
+                    liveFailed = lastFailedAlarmIds.contains(action.original.id);
+                }
+                if (!liveFailed
+                        && matchesVerifiedRegistration(
+                                liveVerified,
+                                current,
+                                exactAlarmAvailable,
+                                nowMs)) {
+                    entries.add(liveVerified);
+                    return true;
+                }
             }
             try {
                 if (action.kind == ActionKind.CANCEL_ONLY) {

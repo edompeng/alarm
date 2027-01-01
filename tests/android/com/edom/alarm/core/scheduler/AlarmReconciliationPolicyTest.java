@@ -87,6 +87,8 @@ public final class AlarmReconciliationPolicyTest {
         perAlarmGatewayLocksPreserveOrderWithoutBlockingOtherAlarms();
         timeChangedCalculationConcurrentUpdateTo40000NeverRevertsTo30000();
         appResumeRetriesAfterScheduleFollowingOccurrenceFailure();
+        appResumeInLockSkipCheckDetectsConcurrentFollowingOccurrenceFailure();
+        directGatewayCallersSerializeWithReconcilerPerAlarmLock();
     }
 
     private static void expiresOnlyTheUnansweredFallback() {
@@ -1276,6 +1278,323 @@ public final class AlarmReconciliationPolicyTest {
         AlarmDeliveryTestSupport.assertEquals(
                 RegistrationMode.EXACT_ALARM_CLOCK, upgraded.entries.get(0).mode,
                 "APP_RESUME upgrades registration to EXACT_ALARM_CLOCK");
+    }
+
+    private static void appResumeInLockSkipCheckDetectsConcurrentFollowingOccurrenceFailure() {
+        SynchronizedAlarmScheduleStore backing = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        backing.save(alarm(1L, 1, 10_000L, "1:1:10000"));
+        FakeGateway gateway = new FakeGateway();
+        HookedStore store = new HookedStore(backing);
+        NextOccurrenceCalculator calculator = (alarm, now, zone) ->
+                alarm.id == 1L ? 20_000L : alarm.nextTriggerAtMs;
+        AlarmScheduleReconciler reconciler = new AlarmScheduleReconciler(
+                store, calculator, gateway, () -> 1_000L, () -> ZoneId.of("UTC"));
+
+        ReconcileReport launch = reconciler.reconcile(ReconcileReason.APP_LAUNCH);
+        AlarmDeliveryTestSupport.assertTrue(launch.completed && launch.failedAlarmIds.isEmpty(),
+                "initial APP_LAUNCH confirms occurrence A");
+
+        // During APP_RESUME, after Phase 1 loads occurrence A (which matches the prior verified
+        // record), scheduleFollowingOccurrence saves occurrence B and fails schedule(B), then
+        // gateway recovers. The in-lock skip check must detect the mismatch and retry B.
+        AtomicBoolean raced = new AtomicBoolean(false);
+        store.afterLoadAll = () -> {
+            if (raced.compareAndSet(false, true)) {
+                gateway.failAlarmId = 1L;
+                Registration failB = AlarmDeliveryPolicy.scheduleFollowingOccurrence(
+                        backing,
+                        calculator,
+                        gateway,
+                        reconciler,
+                        backing.findById(1L).withClaimedOccurrence("1:1:10000"),
+                        10_000L,
+                        ZoneId.of("UTC"));
+                AlarmDeliveryTestSupport.assertFalse(failB.isRegistered(),
+                        "injected schedule(B) failure during APP_RESUME");
+                gateway.failAlarmId = -1L;
+            }
+        };
+
+        gateway.resetCounts();
+        ReconcileReport resume = reconciler.reconcile(ReconcileReason.APP_RESUME);
+        AlarmDeliveryTestSupport.assertTrue(resume.completed && resume.failedAlarmIds.isEmpty(),
+                "APP_RESUME detects stale skip under lock, retries, and succeeds for B");
+        AlarmDeliveryTestSupport.assertEquals(
+                20_000L,
+                gateway.scheduledTriggerTimes.get(gateway.scheduledTriggerTimes.size() - 1)
+                        .longValue(),
+                "APP_RESUME schedules occurrence B instead of skipping with stale A");
+        Registration entry = findRegistration(resume.entries, 1L);
+        AlarmDeliveryTestSupport.assertTrue(
+                entry != null && entry.isRegistered() && entry.triggerAtMs == 20_000L,
+                "APP_RESUME reports confirmed registration for occurrence B");
+    }
+
+    private static void directGatewayCallersSerializeWithReconcilerPerAlarmLock() {
+        // Subcase A: reconciler (old A) holds gatewayLockFor(1L) inside gateway.schedule(A) while
+        // scheduleFollowingOccurrence saves B and schedules B. Shared lock guarantees B lands last.
+        SynchronizedAlarmScheduleStore storeA = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        storeA.save(alarm(1L, 1, 10_000L, "1:1:10000"));
+        CountDownLatch inGatewayA = new CountDownLatch(1);
+        CountDownLatch releaseA = new CountDownLatch(1);
+        List<String> eventsA = Collections.synchronizedList(new ArrayList<>());
+        AlarmRegistrationGateway gatewayA = new AlarmRegistrationGateway() {
+            @Override
+            public Registration schedule(StoredAlarm alarm) {
+                return schedule(alarm, true);
+            }
+
+            @Override
+            public Registration schedule(StoredAlarm alarm, boolean exactAvailable) {
+                if ("1:1:10000".equals(alarm.occurrenceId)) {
+                    inGatewayA.countDown();
+                    try {
+                        releaseA.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                eventsA.add("schedule:" + alarm.occurrenceId + "@" + alarm.nextTriggerAtMs);
+                return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs,
+                        RegistrationMode.EXACT_ALARM_CLOCK, (int) alarm.id,
+                        AlarmDeliveryPolicy.ACTION_ALARM_TRIGGER,
+                        "alarm://trigger/" + alarm.id, "");
+            }
+
+            @Override
+            public void cancel(long alarmId) {
+                eventsA.add("cancel:" + alarmId);
+            }
+
+            @Override
+            public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+
+            @Override
+            public void cancelAdvanceNotification(long alarmId) {}
+        };
+        NextOccurrenceCalculator calcA = (alarm, now, zone) ->
+                alarm.id == 1L ? 20_000L : alarm.nextTriggerAtMs;
+        AlarmScheduleReconciler reconcilerA = new AlarmScheduleReconciler(
+                storeA, calcA, gatewayA, () -> 1_000L, () -> ZoneId.of("UTC"));
+        AtomicReference<Throwable> errorRef = new AtomicReference<>();
+
+        Thread tReconcileA = new Thread(() -> {
+            try {
+                reconcilerA.reconcile(ReconcileReason.APP_LAUNCH);
+            } catch (Throwable t) {
+                errorRef.set(t);
+            }
+        });
+        tReconcileA.start();
+        try {
+            AlarmDeliveryTestSupport.assertTrue(
+                    inGatewayA.await(5, TimeUnit.SECONDS),
+                    "reconciler entered gateway.schedule(A)");
+            StoredAlarm claimedA = storeA.findById(1L).withClaimedOccurrence("1:1:10000");
+            Thread tFollowing = new Thread(() -> {
+                try {
+                    AlarmDeliveryPolicy.scheduleFollowingOccurrence(
+                            storeA, calcA, gatewayA, reconcilerA, claimedA, 10_000L, ZoneId.of("UTC"));
+                } catch (Throwable t) {
+                    errorRef.set(t);
+                }
+            });
+            tFollowing.start();
+            // Wait until scheduleFollowingOccurrence has persisted B and is waiting on gatewayLock.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (storeA.findById(1L).nextTriggerAtMs != 20_000L && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            AlarmDeliveryTestSupport.assertEquals(20_000L, storeA.findById(1L).nextTriggerAtMs,
+                    "scheduleFollowingOccurrence saved B while blocked on shared gateway lock");
+            AlarmDeliveryTestSupport.assertTrue(eventsA.isEmpty(),
+                    "scheduleFollowingOccurrence did not call gateway.schedule(B) while reconciler held lock");
+            releaseA.countDown();
+            tReconcileA.join(5_000L);
+            tFollowing.join(5_000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted during subcase A", e);
+        }
+        AlarmDeliveryTestSupport.assertEquals(null, errorRef.get(), "subcase A had no thread errors");
+        AlarmDeliveryTestSupport.assertEquals(2L, eventsA.size(),
+                "both schedules serialized cleanly");
+        AlarmDeliveryTestSupport.assertTrue(
+                eventsA.get(0).endsWith("@10000") && eventsA.get(1).endsWith("@20000"),
+                "occurrence B is guaranteed to land after stale occurrence A");
+
+        // Subcase B: reconciler (old A) vs registerSnooze (snoozed B) share gatewayLockFor(2L).
+        SynchronizedAlarmScheduleStore storeB = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        StoredAlarm origB = alarm(2L, 1, 10_000L, "2:1:10000").withClaimedOccurrence("2:1:10000");
+        storeB.save(origB);
+        CountDownLatch inGatewayB = new CountDownLatch(1);
+        CountDownLatch releaseB = new CountDownLatch(1);
+        List<String> eventsB = Collections.synchronizedList(new ArrayList<>());
+        AlarmRegistrationGateway gatewayB = new AlarmRegistrationGateway() {
+            @Override
+            public Registration schedule(StoredAlarm alarm) {
+                return schedule(alarm, true);
+            }
+
+            @Override
+            public Registration schedule(StoredAlarm alarm, boolean exactAvailable) {
+                if ("2:1:10000".equals(alarm.occurrenceId)) {
+                    inGatewayB.countDown();
+                    try {
+                        releaseB.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                eventsB.add("schedule:" + alarm.occurrenceId + "@" + alarm.nextTriggerAtMs);
+                return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs,
+                        RegistrationMode.EXACT_ALARM_CLOCK, (int) alarm.id,
+                        AlarmDeliveryPolicy.ACTION_ALARM_TRIGGER,
+                        "alarm://trigger/" + alarm.id, "");
+            }
+
+            @Override
+            public void cancel(long alarmId) {
+                eventsB.add("cancel:" + alarmId);
+            }
+
+            @Override
+            public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+
+            @Override
+            public void cancelAdvanceNotification(long alarmId) {}
+        };
+        AlarmScheduleReconciler reconcilerB = new AlarmScheduleReconciler(
+                storeB, (a, now, zone) -> a.nextTriggerAtMs, gatewayB,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+        Thread tReconcileB = new Thread(() -> {
+            try {
+                reconcilerB.reconcile(ReconcileReason.APP_LAUNCH);
+            } catch (Throwable t) {
+                errorRef.set(t);
+            }
+        });
+        tReconcileB.start();
+        try {
+            AlarmDeliveryTestSupport.assertTrue(
+                    inGatewayB.await(5, TimeUnit.SECONDS),
+                    "reconciler entered gateway.schedule for alarm 2");
+            StoredAlarm snoozedB = origB.withOccurrence(15_000L, 2L).withSnoozeCount(1);
+            storeB.save(snoozedB);
+            Thread tSnooze = new Thread(() -> {
+                try {
+                    AlarmDeliveryPolicy.registerSnooze(
+                            storeB, gatewayB, reconcilerB, origB, snoozedB, 1_000L);
+                } catch (Throwable t) {
+                    errorRef.set(t);
+                }
+            });
+            tSnooze.start();
+            releaseB.countDown();
+            tReconcileB.join(5_000L);
+            tSnooze.join(5_000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted during subcase B", e);
+        }
+        AlarmDeliveryTestSupport.assertEquals(null, errorRef.get(), "subcase B had no thread errors");
+        AlarmDeliveryTestSupport.assertEquals(2L, eventsB.size(),
+                "reconciler and registerSnooze serialized on shared lock");
+        AlarmDeliveryTestSupport.assertTrue(
+                eventsB.get(1).endsWith("@15000"),
+                "snoozed occurrence lands last and is not overwritten by old A");
+
+        // Subcase C: reconciler vs skipTodayOneTime share gatewayLockFor(3L), and stale
+        // skipTodayOneTime never cancels a newer occurrence.
+        SynchronizedAlarmScheduleStore storeC = new SynchronizedAlarmScheduleStore(
+                new InMemoryStorePersistence());
+        storeC.save(alarm(3L, 0, 10_000L, "3:1:10000"));
+        CountDownLatch inGatewayC = new CountDownLatch(1);
+        CountDownLatch releaseC = new CountDownLatch(1);
+        List<String> eventsC = Collections.synchronizedList(new ArrayList<>());
+        AlarmRegistrationGateway gatewayC = new AlarmRegistrationGateway() {
+            @Override
+            public Registration schedule(StoredAlarm alarm) {
+                return schedule(alarm, true);
+            }
+
+            @Override
+            public Registration schedule(StoredAlarm alarm, boolean exactAvailable) {
+                if ("3:1:10000".equals(alarm.occurrenceId)) {
+                    inGatewayC.countDown();
+                    try {
+                        releaseC.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                eventsC.add("schedule:" + alarm.occurrenceId);
+                return new Registration(alarm.id, alarm.occurrenceId, alarm.nextTriggerAtMs,
+                        RegistrationMode.EXACT_ALARM_CLOCK, (int) alarm.id,
+                        AlarmDeliveryPolicy.ACTION_ALARM_TRIGGER,
+                        "alarm://trigger/" + alarm.id, "");
+            }
+
+            @Override
+            public void cancel(long alarmId) {
+                eventsC.add("cancel:" + alarmId);
+            }
+
+            @Override
+            public void scheduleAdvanceNotification(StoredAlarm alarm, long triggerAtMs) {}
+
+            @Override
+            public void cancelAdvanceNotification(long alarmId) {}
+        };
+        AlarmScheduleReconciler reconcilerC = new AlarmScheduleReconciler(
+                storeC, (a, now, zone) -> a.nextTriggerAtMs, gatewayC,
+                () -> 1_000L, () -> ZoneId.of("UTC"));
+        Thread tReconcileC = new Thread(() -> {
+            try {
+                reconcilerC.reconcile(ReconcileReason.APP_LAUNCH);
+            } catch (Throwable t) {
+                errorRef.set(t);
+            }
+        });
+        tReconcileC.start();
+        try {
+            AlarmDeliveryTestSupport.assertTrue(
+                    inGatewayC.await(5, TimeUnit.SECONDS),
+                    "reconciler entered gateway.schedule for alarm 3");
+            Thread tSkip = new Thread(() -> {
+                try {
+                    AlarmDeliveryPolicy.skipTodayOneTime(
+                            storeC, gatewayC, reconcilerC, 3L, "3:1:10000", 10_000L, false);
+                } catch (Throwable t) {
+                    errorRef.set(t);
+                }
+            });
+            tSkip.start();
+            releaseC.countDown();
+            tReconcileC.join(5_000L);
+            tSkip.join(5_000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted during subcase C", e);
+        }
+        AlarmDeliveryTestSupport.assertEquals(null, errorRef.get(), "subcase C had no thread errors");
+        AlarmDeliveryTestSupport.assertFalse(storeC.findById(3L).enabled,
+                "skipTodayOneTime disables one-time alarm");
+        AlarmDeliveryTestSupport.assertEquals("cancel:3", eventsC.get(eventsC.size() - 1),
+                "skipTodayOneTime cancel runs after reconciler schedule");
+
+        // Stale skipTodayOneTime for an older occurrence must not cancel a newer re-enabled alarm.
+        storeC.save(alarm(3L, 0, 30_000L, "3:2:30000"));
+        int eventsBeforeStaleSkip = eventsC.size();
+        AlarmDeliveryPolicy.skipTodayOneTime(
+                storeC, gatewayC, reconcilerC, 3L, "3:1:10000", 10_000L, false);
+        AlarmDeliveryTestSupport.assertTrue(storeC.findById(3L).enabled,
+                "stale skipTodayOneTime does not disable newer occurrence");
+        AlarmDeliveryTestSupport.assertEquals(eventsBeforeStaleSkip, eventsC.size(),
+                "stale skipTodayOneTime issues no gateway cancel");
     }
 
     private static Registration findRegistration(List<Registration> entries, long alarmId) {

@@ -129,22 +129,63 @@ public final class AlarmDeliveryPolicy {
     /** A failed replacement must not leave an unregistered snooze in durable state. */
     static Registration registerSnooze(AlarmScheduleStore store, AlarmRegistrationGateway gateway,
             StoredAlarm claimed, StoredAlarm snoozed, long nowMs) {
-        gateway.cancelAdvanceNotification(claimed.id);
-        Registration result = gateway.schedule(snoozed);
-        if (!result.isRegistered()) {
-            store.save(claimed);
-            if (claimed.enabled && claimed.nextTriggerAtMs > nowMs
-                    && gateway.schedule(claimed).isRegistered()) {
-                gateway.scheduleAdvanceNotification(claimed, claimed.nextTriggerAtMs);
+        return registerSnooze(store, gateway, null, claimed, snoozed, nowMs);
+    }
+
+    /**
+     * Registers a persisted snooze occurrence under the shared per-alarm gateway lock, verifying
+     * the store still holds {@code snoozed} before touching the gateway and recording registration
+     * outcomes with {@code reconciler} when provided.
+     */
+    static Registration registerSnooze(
+            AlarmScheduleStore store,
+            AlarmRegistrationGateway gateway,
+            AlarmScheduleReconciler reconciler,
+            StoredAlarm claimed,
+            StoredAlarm snoozed,
+            long nowMs) {
+        synchronized (AlarmScheduleReconciler.gatewayLockFor(claimed.id)) {
+            StoredAlarm current = store.findById(claimed.id);
+            if (!AlarmBackupCodec.hasSameAlarmState(snoozed, current)) {
+                TriggerDescriptor descriptor = createTriggerDescriptor(snoozed.id);
+                return new Registration(
+                        snoozed.id,
+                        snoozed.occurrenceId,
+                        snoozed.nextTriggerAtMs,
+                        RegistrationMode.NOT_REGISTERED,
+                        descriptor.requestCode,
+                        descriptor.action,
+                        descriptor.dataUri,
+                        "Superseded by concurrent update");
             }
+            gateway.cancelAdvanceNotification(claimed.id);
+            Registration result = gateway.schedule(snoozed);
+            if (result.isRegistered()) {
+                if (reconciler != null) {
+                    reconciler.recordRegistrationOutcome(snoozed.id, result);
+                }
+            } else {
+                store.save(claimed);
+                if (claimed.enabled && claimed.nextTriggerAtMs > nowMs) {
+                    Registration restored = gateway.schedule(claimed);
+                    if (reconciler != null) {
+                        reconciler.recordRegistrationOutcome(claimed.id, restored);
+                    }
+                    if (restored.isRegistered()) {
+                        gateway.scheduleAdvanceNotification(claimed, claimed.nextTriggerAtMs);
+                    }
+                } else if (reconciler != null) {
+                    reconciler.clearVerifiedRegistration(claimed.id);
+                }
+            }
+            return result;
         }
-        return result;
     }
 
     /**
      * Persists and registers the next occurrence for a recurring alarm after trigger or skip,
-     * notifying the reconciler (when provided) of the registration outcome so recovery retries
-     * failed registrations instead of assuming success.
+     * serializing gateway access under the shared per-alarm lock and notifying the reconciler
+     * (when provided) of the registration outcome so recovery retries failed registrations.
      */
     static Registration scheduleFollowingOccurrence(
             AlarmScheduleStore store,
@@ -157,40 +198,100 @@ public final class AlarmDeliveryPolicy {
         long nextTriggerAtMs = calculator.calculateNextTriggerAtMs(
                 alarm, Instant.ofEpochMilli(nowMs), zone);
         if (nextTriggerAtMs <= nowMs) {
-            gateway.cancel(alarm.id);
-            if (reconciler != null) {
-                reconciler.clearVerifiedRegistration(alarm.id);
+            synchronized (AlarmScheduleReconciler.gatewayLockFor(alarm.id)) {
+                StoredAlarm current = store.findById(alarm.id);
+                if (current == null || !current.enabled
+                        || AlarmBackupCodec.hasSameAlarmState(alarm, current)) {
+                    gateway.cancel(alarm.id);
+                    gateway.cancelAdvanceNotification(alarm.id);
+                    if (reconciler != null) {
+                        reconciler.clearVerifiedRegistration(alarm.id);
+                    }
+                }
             }
             return null;
         }
         StoredAlarm next = createNextOccurrence(alarm, nextTriggerAtMs)
                 .withClaimedOccurrence(alarm.lastClaimedOccurrenceId);
         store.save(next);
-        Registration registration;
-        try {
-            registration = gateway.schedule(next);
-        } catch (RuntimeException failure) {
-            if (reconciler != null) {
-                reconciler.recordRegistrationOutcome(next.id, null);
+        synchronized (AlarmScheduleReconciler.gatewayLockFor(next.id)) {
+            StoredAlarm current = store.findById(next.id);
+            if (!AlarmBackupCodec.hasSameAlarmState(next, current)) {
+                TriggerDescriptor descriptor = createTriggerDescriptor(next.id);
+                return new Registration(
+                        next.id,
+                        next.occurrenceId,
+                        next.nextTriggerAtMs,
+                        RegistrationMode.NOT_REGISTERED,
+                        descriptor.requestCode,
+                        descriptor.action,
+                        descriptor.dataUri,
+                        "Superseded by concurrent update");
             }
-            TriggerDescriptor descriptor = createTriggerDescriptor(next.id);
-            return new Registration(
-                    next.id,
-                    next.occurrenceId,
-                    next.nextTriggerAtMs,
-                    RegistrationMode.NOT_REGISTERED,
-                    descriptor.requestCode,
-                    descriptor.action,
-                    descriptor.dataUri,
-                    failure.getMessage() == null ? failure.toString() : failure.getMessage());
+            Registration registration;
+            try {
+                gateway.cancelAdvanceNotification(next.id);
+                registration = gateway.schedule(next);
+            } catch (RuntimeException failure) {
+                if (reconciler != null) {
+                    reconciler.recordRegistrationOutcome(next.id, null);
+                }
+                TriggerDescriptor descriptor = createTriggerDescriptor(next.id);
+                return new Registration(
+                        next.id,
+                        next.occurrenceId,
+                        next.nextTriggerAtMs,
+                        RegistrationMode.NOT_REGISTERED,
+                        descriptor.requestCode,
+                        descriptor.action,
+                        descriptor.dataUri,
+                        failure.getMessage() == null ? failure.toString() : failure.getMessage());
+            }
+            if (reconciler != null) {
+                reconciler.recordRegistrationOutcome(next.id, registration);
+            }
+            if (registration.isRegistered()) {
+                gateway.scheduleAdvanceNotification(next, nextTriggerAtMs);
+            }
+            return registration;
         }
-        if (reconciler != null) {
-            reconciler.recordRegistrationOutcome(next.id, registration);
+    }
+
+    /**
+     * Skips a one-time or quick-nap alarm occurrence under the shared per-alarm gateway lock,
+     * re-verifying the current occurrence before mutating durable state and cancelling OS
+     * registrations.
+     *
+     * @return {@code true} if the alarm record was deleted from the store.
+     */
+    static boolean skipTodayOneTime(
+            AlarmScheduleStore store,
+            AlarmRegistrationGateway gateway,
+            AlarmScheduleReconciler reconciler,
+            long alarmId,
+            String occurrenceId,
+            long triggerAtMs,
+            boolean deleteExpired) {
+        synchronized (AlarmScheduleReconciler.gatewayLockFor(alarmId)) {
+            StoredAlarm current = store.findById(alarmId);
+            if (current == null || !current.enabled || current.repeatMode != 0
+                    || occurrenceId == null || !occurrenceId.equals(current.occurrenceId)
+                    || triggerAtMs != current.nextTriggerAtMs) {
+                return false;
+            }
+            boolean deleted = current.quickNap || deleteExpired;
+            if (deleted) {
+                store.delete(alarmId);
+            } else {
+                store.save(current.withEnabled(false));
+            }
+            gateway.cancel(alarmId);
+            gateway.cancelAdvanceNotification(alarmId);
+            if (reconciler != null) {
+                reconciler.clearVerifiedRegistration(alarmId);
+            }
+            return deleted;
         }
-        if (registration.isRegistered()) {
-            gateway.scheduleAdvanceNotification(next, nextTriggerAtMs);
-        }
-        return registration;
     }
 
     public static ExpirationDecision expireOccurrence(StoredAlarm alarm, long nowMs) {

@@ -26,6 +26,7 @@ import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.ExpiredAlarmPolicy;
 import com.edom.alarm.core.scheduler.NapDuration;
 import com.edom.alarm.core.scheduler.RingtoneUriPermissionManager;
+import com.edom.alarm.core.scheduler.AlarmScheduleReconciler;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
 
@@ -370,7 +371,9 @@ public class MainActivity extends Activity {
                 .atZone(ZoneId.systemDefault())
                 .toLocalDate();
         String skippedIso = skippedDate.toString();
-        mApplication.registrationGateway().cancelAdvanceNotification(item.id);
+        synchronized (AlarmScheduleReconciler.gatewayLockFor(item.id)) {
+            mApplication.registrationGateway().cancelAdvanceNotification(item.id);
+        }
         if (!item.skippedDates.contains(skippedIso)) {
             item.skippedDates.add(skippedIso);
         }
@@ -984,8 +987,16 @@ public class MainActivity extends Activity {
     }
 
     private void cancelAlarmInSystem(long id) {
-        mApplication.registrationGateway().cancel(id);
-        mApplication.registrationGateway().cancelAdvanceNotification(id);
+        synchronized (AlarmScheduleReconciler.gatewayLockFor(id)) {
+            StoredAlarm current = mAlarmStore.findById(id);
+            if (current == null || !current.enabled || current.occurrenceId.isEmpty()) {
+                mApplication.registrationGateway().cancel(id);
+                mApplication.registrationGateway().cancelAdvanceNotification(id);
+                if (mApplication.reconciler() != null) {
+                    mApplication.reconciler().clearVerifiedRegistration(id);
+                }
+            }
+        }
     }
 
     private void onHolidayRulesUpdated() {
