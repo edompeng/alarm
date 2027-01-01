@@ -6,9 +6,12 @@
     android:padding="20dp">
 
     <TextView
+        android:id="@+id/tv_quick_nap_title"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:accessibilityHeading="true"
         android:text="@string/quick_nap"
+        android:textColor="@color/text_primary"
         android:textSize="20sp"
         android:textStyle="bold"
         android:layout_marginBottom="16dp" />
@@ -51,5 +54,21 @@
             android:layout_margin="6dp"
             android:text="@string/minutes_60" />
     </GridLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="end"
+        android:layout_marginTop="12dp">
+
+        <Button
+            android:id="@+id/btn_cancel_quick_nap"
+            style="@style/AlarmButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="96dp"
+            android:text="@string/cancel" />
+    </LinearLayout>
 
 </LinearLayout>

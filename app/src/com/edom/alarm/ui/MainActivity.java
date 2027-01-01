@@ -167,6 +167,7 @@ public class MainActivity extends Activity {
         View versionEntry = findViewById(R.id.app_version_entry);
         versionEntry.setContentDescription(getString(R.string.updates_entry, getString(R.string.app_name), version));
         versionEntry.setOnClickListener(v -> AppUpdateActivity.open(this));
+        AccessibilityHelper.applyButtonRole(versionEntry, getString(R.string.action_open_updates));
 
         findViewById(R.id.btn_settings).setOnClickListener(v -> openSettings(null));
 

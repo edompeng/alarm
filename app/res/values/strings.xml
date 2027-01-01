@@ -249,6 +249,11 @@
     <string name="updates_title">Version &amp; updates</string>
     <string name="updates_back">Back</string>
     <string name="updates_entry">%1$s, %2$s. Version and updates</string>
+    <string name="settings_version_entry">Version and updates, %1$s</string>
+    <string name="action_open_updates">Open version and updates</string>
+    <string name="action_edit_alarm">Edit alarm</string>
+    <string name="action_open_alarm_options">Open alarm options</string>
+    <string name="action_manage_vacation_skips">Manage vacation skips</string>
     <string name="updates_build">Version code  %1$s</string>
     <string name="updates_installed">Installed on %1$s</string>
     <string name="updates_last_check">Last checked %1$s</string>

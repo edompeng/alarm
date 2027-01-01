@@ -19,6 +19,7 @@
             android:orientation="horizontal" android:gravity="center_vertical"
             android:layout_marginBottom="12dp">
             <TextView
+                android:id="@+id/tv_settings_title"
                 style="@style/SectionHeading" android:text="@string/settings" android:textSize="20sp" />
             <FrameLayout
                 android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"

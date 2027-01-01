@@ -250,3 +250,104 @@ class AndroidResourceTest(unittest.TestCase):
             self.assertIn(("sharedpref", "smart_alarm_prefs.xml"), sec_includes)
             self.assertIn(("sharedpref", "app_updates.xml"), sec_excludes)
             self.assertIn(("root", "cache"), sec_excludes)
+
+    def test_custom_dialog_titles_are_headings_and_quick_nap_has_cancel(self):
+        dialog_titles = {
+            "dialog_alarm_edit.xml": "tv_dialog_title",
+            "dialog_nap_edit.xml": "tv_nap_edit_title",
+            "dialog_quick_nap.xml": "tv_quick_nap_title",
+            "dialog_settings.xml": "tv_settings_title",
+            "dialog_vacation_calendar.xml": "tv_month_title",
+        }
+        for filename, title_id in dialog_titles.items():
+            root = ET.parse(RES / "layout" / filename).getroot()
+            matches = [
+                elem for elem in root.iter("TextView")
+                if elem.attrib.get(f"{ANDROID_NS}id") in (f"@+id/{title_id}", f"@id/{title_id}")
+            ]
+            self.assertEqual(len(matches), 1, f"{filename}: expected single title TextView '{title_id}'")
+            title_elem = matches[0]
+            has_heading = (
+                title_elem.attrib.get(f"{ANDROID_NS}accessibilityHeading") == "true"
+                or title_elem.attrib.get("style") == "@style/SectionHeading"
+            )
+            self.assertTrue(has_heading, f"{filename}: '{title_id}' must be marked as an accessibility heading")
+
+        quick_nap = ET.parse(RES / "layout" / "dialog_quick_nap.xml").getroot()
+        cancel_buttons = [
+            elem for elem in quick_nap.iter("Button")
+            if elem.attrib.get(f"{ANDROID_NS}id") == "@+id/btn_cancel_quick_nap"
+        ]
+        self.assertEqual(len(cancel_buttons), 1, "dialog_quick_nap.xml must include btn_cancel_quick_nap")
+        self.assertEqual(cancel_buttons[0].attrib.get("style"), "@style/AlarmButton")
+        self.assertEqual(cancel_buttons[0].attrib.get(f"{ANDROID_NS}text"), "@string/cancel")
+
+    def test_alarm_card_focus_hierarchy_is_flat(self):
+        card_root = ET.parse(RES / "layout" / "item_alarm_card.xml").getroot()
+        self.assertNotEqual(card_root.attrib.get(f"{ANDROID_NS}focusable"), "true")
+        self.assertNotEqual(card_root.attrib.get(f"{ANDROID_NS}clickable"), "true")
+
+        interactive_tags = {"Button", "ImageButton", "Switch", "CheckBox", "ToggleButton"}
+
+        def is_interactive(elem):
+            return (
+                elem.tag in interactive_tags
+                or elem.attrib.get(f"{ANDROID_NS}focusable") == "true"
+                or elem.attrib.get(f"{ANDROID_NS}clickable") == "true"
+            )
+
+        def assert_no_nested_interactive(elem, ancestor_interactive=False):
+            current_interactive = is_interactive(elem)
+            if ancestor_interactive and current_interactive:
+                elem_id = elem.attrib.get(f"{ANDROID_NS}id", elem.tag)
+                self.fail(f"item_alarm_card.xml nests interactive view '{elem_id}' inside another interactive container")
+            for child in elem:
+                assert_no_nested_interactive(child, ancestor_interactive or current_interactive)
+
+        assert_no_nested_interactive(card_root)
+
+        summary_nodes = [
+            elem for elem in card_root.iter("LinearLayout")
+            if elem.attrib.get(f"{ANDROID_NS}id") == "@+id/alarm_summary_container"
+        ]
+        self.assertEqual(len(summary_nodes), 1, "item_alarm_card.xml must define alarm_summary_container")
+        summary = summary_nodes[0]
+        self.assertEqual(summary.attrib.get(f"{ANDROID_NS}clickable"), "true")
+        self.assertEqual(summary.attrib.get(f"{ANDROID_NS}focusable"), "true")
+        summary_child_ids = {
+            child.attrib.get(f"{ANDROID_NS}id")
+            for child in summary.iter()
+            if child.attrib.get(f"{ANDROID_NS}id")
+        }
+        for expected_id in (
+            "@+id/tv_alarm_time",
+            "@+id/tv_alarm_label",
+            "@+id/tv_alarm_repeat",
+            "@+id/tv_alarm_countdown",
+        ):
+            self.assertIn(expected_id, summary_child_ids)
+
+    def test_weekday_toggle_has_non_color_state_cues(self):
+        checked_root = ET.parse(RES / "drawable" / "bg_weekday_checked.xml").getroot()
+        self.assertEqual(checked_root.tag, "layer-list")
+        self.assertGreaterEqual(len(checked_root.findall("item")), 2, "checked weekday drawable needs layered cue")
+        self.assertTrue(
+            len(list(checked_root.iter("stroke"))) > 0,
+            "checked weekday drawable should include a border stroke",
+        )
+
+        unchecked_root = ET.parse(RES / "drawable" / "bg_weekday_unchecked.xml").getroot()
+        self.assertTrue(
+            len(list(unchecked_root.iter("stroke"))) > 0,
+            "unchecked weekday drawable should include a border stroke",
+        )
+
+        selector_root = ET.parse(RES / "drawable" / "bg_weekday.xml").getroot()
+        drawables = {
+            elem.attrib.get(f"{ANDROID_NS}drawable")
+            for elem in selector_root.iter("item")
+            if elem.attrib.get(f"{ANDROID_NS}drawable")
+        }
+        self.assertIn("@drawable/bg_weekday_checked", drawables)
+        self.assertIn("@drawable/bg_weekday_unchecked", drawables)
+
