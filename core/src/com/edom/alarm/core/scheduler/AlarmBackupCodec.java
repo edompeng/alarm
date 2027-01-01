@@ -2,6 +2,7 @@ package com.edom.alarm.core.scheduler;
 
 import com.edom.alarm.core.audio.AlarmAudioCrescendo;
 import com.edom.alarm.core.audio.HapticWaveformFactory;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import java.net.URI;
@@ -91,6 +92,7 @@ public final class AlarmBackupCodec {
         public final int snoozeMaxCount;
         public final int ringTimeoutMinutes;
         public final boolean powerButtonDismissEnabled;
+        public final String volumeKeyAction;
         public final boolean deleteExpiredAlarmsEnabled;
         public final String holidaySyncUrl;
         public final List<NapPreset> quickNapPresets;
@@ -226,6 +228,7 @@ public final class AlarmBackupCodec {
                     snoozeMaxCount,
                     ringTimeoutMinutes,
                     powerButtonDismissEnabled,
+                    RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
                     deleteExpiredAlarmsEnabled,
                     holidaySyncUrl,
                     quickNapPresets,
@@ -248,6 +251,69 @@ public final class AlarmBackupCodec {
                 Set<String> cachedHolidayDates,
                 Set<String> cachedWorkdayDates,
                 int crescendoSeconds) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    ringTimeoutMinutes,
+                    powerButtonDismissEnabled,
+                    RingingKeyPolicy.DEFAULT_VOLUME_ACTION,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates,
+                    crescendoSeconds);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                int ringTimeoutMinutes,
+                boolean powerButtonDismissEnabled,
+                String volumeKeyAction,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    ringTimeoutMinutes,
+                    powerButtonDismissEnabled,
+                    volumeKeyAction,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates,
+                    CrescendoPolicy.DEFAULT_SECONDS);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                int ringTimeoutMinutes,
+                boolean powerButtonDismissEnabled,
+                String volumeKeyAction,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates,
+                int crescendoSeconds) {
             this.language = validateLanguage(language);
             this.advanceNotificationEnabled = advanceNotificationEnabled;
             this.advanceNotificationMinutes = validateAdvanceMinutes(advanceNotificationMinutes);
@@ -255,6 +321,8 @@ public final class AlarmBackupCodec {
             this.snoozeMaxCount = validateSnoozeLimit(snoozeMaxCount);
             this.ringTimeoutMinutes = validateRingTimeoutMinutes(ringTimeoutMinutes);
             this.powerButtonDismissEnabled = powerButtonDismissEnabled;
+            this.volumeKeyAction =
+                    RingingKeyPolicy.VolumeAction.fromPreference(volumeKeyAction).toPreference();
             this.deleteExpiredAlarmsEnabled = deleteExpiredAlarmsEnabled;
             this.holidaySyncUrl = validateHolidayUrl(holidaySyncUrl);
             if (quickNapPresets == null || quickNapPresets.size() != NAP_PRESET_COUNT) {
@@ -674,6 +742,7 @@ public final class AlarmBackupCodec {
         appendField(out, 4, "snoozeMaxCount", s.snoozeMaxCount, true);
         appendField(out, 4, "ringTimeoutMinutes", s.ringTimeoutMinutes, true);
         appendBoolField(out, 4, "powerButtonDismissEnabled", s.powerButtonDismissEnabled, true);
+        appendStringField(out, 4, "volumeKeyAction", s.volumeKeyAction, true);
         appendBoolField(out, 4, "deleteExpiredAlarmsEnabled", s.deleteExpiredAlarmsEnabled, true);
         appendField(out, 4, "crescendoSeconds", s.crescendoSeconds, true);
         appendStringField(out, 4, "holidaySyncUrl", s.holidaySyncUrl, true);
@@ -837,6 +906,10 @@ public final class AlarmBackupCodec {
                     ? requireBoolean(map.get("powerButtonDismissEnabled"),
                             "settings.powerButtonDismissEnabled")
                     : true;
+            Object rawVolumeKeyAction = map.containsKey("volumeKeyAction")
+                    ? map.get("volumeKeyAction")
+                    : map.get(RingingKeyPolicy.KEY_VOLUME_ACTION);
+            String volumeKeyAction = decodeVolumeKeyAction(rawVolumeKeyAction);
             boolean deleteExpired = map.containsKey("deleteExpiredAlarmsEnabled")
                     ? requireBoolean(map.get("deleteExpiredAlarmsEnabled"),
                             "settings.deleteExpiredAlarmsEnabled")
@@ -883,6 +956,7 @@ public final class AlarmBackupCodec {
                     snoozeLimit,
                     ringTimeoutMinutes,
                     powerDismiss,
+                    volumeKeyAction,
                     deleteExpired,
                     holidayUrl,
                     presets,
@@ -1046,6 +1120,13 @@ public final class AlarmBackupCodec {
         defaults.add(new NapPreset(45, UNIT_MINUTES));
         defaults.add(new NapPreset(60, UNIT_MINUTES));
         return Collections.unmodifiableList(defaults);
+    }
+
+    private static String decodeVolumeKeyAction(Object raw) {
+        if (raw instanceof String) {
+            return RingingKeyPolicy.VolumeAction.fromPreference((String) raw).toPreference();
+        }
+        return RingingKeyPolicy.DEFAULT_VOLUME_ACTION;
     }
 
     private static String validateLanguage(String value) {

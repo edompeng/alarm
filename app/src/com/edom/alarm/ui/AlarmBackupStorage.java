@@ -6,6 +6,7 @@ import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
 import android.provider.Settings;
 import com.edom.alarm.R;
+import com.edom.alarm.core.challenge.RingingKeyPolicy;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
 import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupFormatException;
@@ -201,6 +202,7 @@ final class AlarmBackupStorage {
                     .putInt(SnoozePolicy.KEY_LIMIT, settings.snoozeMaxCount)
                     .putInt(RingTimeoutPolicy.KEY_MINUTES, settings.ringTimeoutMinutes)
                     .putBoolean(SettingsDialog.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
+                    .putString(SettingsDialog.KEY_VOLUME_KEY_ACTION, settings.volumeKeyAction)
                     .putBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
                     .putInt(CrescendoPolicy.KEY_CRESCENDO_SECONDS, settings.crescendoSeconds)
                     .putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
@@ -325,10 +327,19 @@ final class AlarmBackupStorage {
         if (snoozeLimit < -1) {
             snoozeLimit = SnoozePolicy.DEFAULT_LIMIT;
         }
-        int ringTimeoutMinutes = RingTimeoutPolicy.clampMinutes(
-                prefs.getInt(RingTimeoutPolicy.KEY_MINUTES, RingTimeoutPolicy.DEFAULT_MINUTES));
+        int ringTimeoutMinutes = RingTimeoutPolicy.minutes(context);
         boolean powerDismiss = prefs.getBoolean(
                 SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS);
+        String rawVolumeAction;
+        try {
+            rawVolumeAction = prefs.getString(
+                    SettingsDialog.KEY_VOLUME_KEY_ACTION,
+                    SettingsDialog.DEFAULT_VOLUME_KEY_ACTION);
+        } catch (ClassCastException ignored) {
+            rawVolumeAction = SettingsDialog.DEFAULT_VOLUME_KEY_ACTION;
+        }
+        String volumeKeyAction =
+                RingingKeyPolicy.VolumeAction.fromPreference(rawVolumeAction).toPreference();
         boolean deleteExpired = prefs.getBoolean(
                 SettingsDialog.KEY_DELETE_EXPIRED_ALARMS,
                 SettingsDialog.DEFAULT_DELETE_EXPIRED_ALARMS);
@@ -358,6 +369,7 @@ final class AlarmBackupStorage {
                 snoozeLimit,
                 ringTimeoutMinutes,
                 powerDismiss,
+                volumeKeyAction,
                 deleteExpired,
                 holidayUrl,
                 presets,
