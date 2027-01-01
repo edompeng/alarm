@@ -89,6 +89,7 @@ public final class AlarmBackupCodec {
         public final int advanceNotificationMinutes;
         public final int snoozeIntervalMinutes;
         public final int snoozeMaxCount;
+        public final int crescendoSeconds;
         public final boolean powerButtonDismissEnabled;
         public final boolean deleteExpiredAlarmsEnabled;
         public final String holidaySyncUrl;
@@ -132,11 +133,40 @@ public final class AlarmBackupCodec {
                 List<NapPreset> quickNapPresets,
                 Set<String> cachedHolidayDates,
                 Set<String> cachedWorkdayDates) {
+            this(
+                    language,
+                    advanceNotificationEnabled,
+                    advanceNotificationMinutes,
+                    snoozeIntervalMinutes,
+                    snoozeMaxCount,
+                    CrescendoPolicy.DEFAULT_SECONDS,
+                    powerButtonDismissEnabled,
+                    deleteExpiredAlarmsEnabled,
+                    holidaySyncUrl,
+                    quickNapPresets,
+                    cachedHolidayDates,
+                    cachedWorkdayDates);
+        }
+
+        public BackupSettings(
+                String language,
+                boolean advanceNotificationEnabled,
+                int advanceNotificationMinutes,
+                int snoozeIntervalMinutes,
+                int snoozeMaxCount,
+                int crescendoSeconds,
+                boolean powerButtonDismissEnabled,
+                boolean deleteExpiredAlarmsEnabled,
+                String holidaySyncUrl,
+                List<NapPreset> quickNapPresets,
+                Set<String> cachedHolidayDates,
+                Set<String> cachedWorkdayDates) {
             this.language = validateLanguage(language);
             this.advanceNotificationEnabled = advanceNotificationEnabled;
             this.advanceNotificationMinutes = validateAdvanceMinutes(advanceNotificationMinutes);
             this.snoozeIntervalMinutes = validateSnoozeMinutes(snoozeIntervalMinutes);
             this.snoozeMaxCount = validateSnoozeLimit(snoozeMaxCount);
+            this.crescendoSeconds = CrescendoPolicy.normalizeGlobalSeconds(crescendoSeconds);
             this.powerButtonDismissEnabled = powerButtonDismissEnabled;
             this.deleteExpiredAlarmsEnabled = deleteExpiredAlarmsEnabled;
             this.holidaySyncUrl = validateHolidayUrl(holidaySyncUrl);
@@ -540,6 +570,7 @@ public final class AlarmBackupCodec {
         appendField(out, 4, "advanceNotificationMinutes", s.advanceNotificationMinutes, true);
         appendField(out, 4, "snoozeIntervalMinutes", s.snoozeIntervalMinutes, true);
         appendField(out, 4, "snoozeMaxCount", s.snoozeMaxCount, true);
+        appendField(out, 4, "crescendoSeconds", s.crescendoSeconds, true);
         appendBoolField(out, 4, "powerButtonDismissEnabled", s.powerButtonDismissEnabled, true);
         appendBoolField(out, 4, "deleteExpiredAlarmsEnabled", s.deleteExpiredAlarmsEnabled, true);
         appendStringField(out, 4, "holidaySyncUrl", s.holidaySyncUrl, true);
@@ -684,6 +715,9 @@ public final class AlarmBackupCodec {
             int snoozeLimit = map.containsKey("snoozeMaxCount")
                     ? requireInt(map.get("snoozeMaxCount"), "settings.snoozeMaxCount")
                     : SnoozePolicy.DEFAULT_LIMIT;
+            int crescendoSeconds = map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null
+                    ? requireInt(map.get("crescendoSeconds"), "settings.crescendoSeconds")
+                    : CrescendoPolicy.DEFAULT_SECONDS;
             boolean powerDismiss = map.containsKey("powerButtonDismissEnabled")
                     ? requireBoolean(map.get("powerButtonDismissEnabled"),
                             "settings.powerButtonDismissEnabled")
@@ -729,6 +763,7 @@ public final class AlarmBackupCodec {
                     advMinutes,
                     snoozeMinutes,
                     snoozeLimit,
+                    crescendoSeconds,
                     powerDismiss,
                     deleteExpired,
                     holidayUrl,
@@ -773,10 +808,10 @@ public final class AlarmBackupCodec {
                     : "Default Alarm Sound";
             boolean vibrateEnabled = map.containsKey("vibrateEnabled")
                     ? requireBoolean(map.get("vibrateEnabled"), prefix + ".vibrateEnabled") : true;
-            int crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
+            int crescendoSeconds = CrescendoPolicy.normalizeAlarmOverrideSeconds(
                     map.containsKey("crescendoSeconds") && map.get("crescendoSeconds") != null
                             ? requireInt(map.get("crescendoSeconds"), prefix + ".crescendoSeconds")
-                            : AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS);
+                            : CrescendoPolicy.USE_GLOBAL_DEFAULT);
             int targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
                     map.containsKey("targetVolumePercent") && map.get("targetVolumePercent") != null
                             ? requireInt(map.get("targetVolumePercent"), prefix + ".targetVolumePercent")

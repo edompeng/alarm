@@ -184,8 +184,11 @@ public final class AlarmRingingService extends Service {
         acquireWakeLock();
         registerPowerButtonDismiss();
         AlarmApplication.from(this).audioGate().begin(alarmId, occurrenceId, trigger);
-        activeCrescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(
-                intent.getIntExtra(EXTRA_CRESCENDO_SECONDS, current.crescendoSeconds));
+        int intentCrescendo = intent.getIntExtra(
+                EXTRA_CRESCENDO_SECONDS, CrescendoPolicy.USE_GLOBAL_DEFAULT);
+        activeCrescendoSeconds = intentCrescendo >= CrescendoPolicy.OFF_SECONDS
+                ? Math.min(intentCrescendo, CrescendoPolicy.MAX_SECONDS)
+                : SharedPreferencesAlarmScheduleStore.crescendoPolicy(this, current).effectiveSeconds;
         activeTargetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(
                 intent.getIntExtra(EXTRA_TARGET_VOLUME_PERCENT, current.targetVolumePercent));
         String patternRaw = intent.getStringExtra(EXTRA_VIBRATION_PATTERN);
@@ -406,10 +409,9 @@ public final class AlarmRingingService extends Service {
                     if (audioRampStartElapsedMs == 0L) {
                         audioRampStartElapsedMs = SystemClock.elapsedRealtime();
                     }
-                    float elapsedSeconds =
-                            (SystemClock.elapsedRealtime() - audioRampStartElapsedMs) / 1000.0f;
-                    float initialVolume = AlarmAudioCrescendo.calculateCrescendoVolume(
-                            elapsedSeconds, activeCrescendoSeconds, activeTargetVolumePercent);
+                    long elapsedMs = Math.max(0L, SystemClock.elapsedRealtime() - audioRampStartElapsedMs);
+                    float initialVolume = CrescendoPolicy.calculatePerceptualVolume(
+                            elapsedMs, activeCrescendoSeconds, activeTargetVolumePercent);
                     player.setVolume(initialVolume, initialVolume);
                     player.start();
                     scheduleVolumeRampIfNeeded(sessionToken);
@@ -446,9 +448,9 @@ public final class AlarmRingingService extends Service {
         if (activeCrescendoSeconds <= 0) {
             return;
         }
-        float currentElapsed =
-                (SystemClock.elapsedRealtime() - audioRampStartElapsedMs) / 1000.0f;
-        if (currentElapsed >= activeCrescendoSeconds) {
+        long durationMs = activeCrescendoSeconds * 1000L;
+        long currentElapsedMs = Math.max(0L, SystemClock.elapsedRealtime() - audioRampStartElapsedMs);
+        if (currentElapsedMs >= durationMs) {
             return;
         }
         volumeRampAction = new Runnable() {
@@ -457,23 +459,22 @@ public final class AlarmRingingService extends Service {
                 if (sessionToken != activeSessionToken || mediaPlayer == null || activeAlarmId < 0L) {
                     return;
                 }
-                float elapsedSeconds =
-                        (SystemClock.elapsedRealtime() - audioRampStartElapsedMs) / 1000.0f;
-                float volume = AlarmAudioCrescendo.calculateCrescendoVolume(
-                        elapsedSeconds, activeCrescendoSeconds, activeTargetVolumePercent);
+                long elapsedMs = Math.max(0L, SystemClock.elapsedRealtime() - audioRampStartElapsedMs);
+                float volume = CrescendoPolicy.calculatePerceptualVolume(
+                        elapsedMs, activeCrescendoSeconds, activeTargetVolumePercent);
                 try {
                     mediaPlayer.setVolume(volume, volume);
                 } catch (IllegalStateException ignored) {
                     return;
                 }
-                if (elapsedSeconds < activeCrescendoSeconds) {
-                    mainHandler.postDelayed(this, AlarmAudioCrescendo.RAMP_STEP_MS);
+                if (elapsedMs < durationMs) {
+                    mainHandler.postDelayed(this, CrescendoPolicy.RAMP_STEP_MS);
                 } else {
                     volumeRampAction = null;
                 }
             }
         };
-        mainHandler.postDelayed(volumeRampAction, AlarmAudioCrescendo.RAMP_STEP_MS);
+        mainHandler.postDelayed(volumeRampAction, CrescendoPolicy.RAMP_STEP_MS);
     }
 
     private void cancelVolumeRamp() {
@@ -508,6 +509,7 @@ public final class AlarmRingingService extends Service {
 
     private void releasePlayer() {
         cancelVolumeRamp();
+        audioRampStartElapsedMs = 0L;
         if (mediaPlayer != null) {
             try {
                 mediaPlayer.release();

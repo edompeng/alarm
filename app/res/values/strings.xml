@@ -110,9 +110,15 @@
     <string name="alarm_ringtone">Alarm Ringtone</string>
     <string name="choose_ringtone">Choose</string>
     <string name="alarm_volume">Alarm Volume</string>
-    <string name="crescendo_duration">Gradual Volume Increase</string>
+    <string name="crescendo_duration">Gradual volume increase</string>
+    <string name="crescendo_default_summary">Start ringing softly and fade up to full volume</string>
+    <string name="crescendo_alarm_title">Gradual volume</string>
+    <string name="crescendo_use_global_default">Use global default</string>
+    <string name="crescendo_using_global_default">Using global default (%1$s)</string>
+    <string name="crescendo_overrides_global_default">Overrides global default (%1$s)</string>
     <string name="crescendo_off">Off</string>
     <string name="crescendo_seconds">%1$d seconds</string>
+    <string name="crescendo_sec_short">%1$d sec</string>
     <string name="vibrate_on_ring">Vibrate on Ring</string>
     <string name="vibration_pattern">Vibration Pattern</string>
     <string name="vibration_pattern_heartbeat">Heartbeat</string>

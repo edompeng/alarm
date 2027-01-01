@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -29,6 +30,8 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingingService;
 import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
+import com.edom.alarm.core.scheduler.DirectBootStorage;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -60,7 +63,7 @@ public class AlarmEditDialog extends AlarmDialog {
     private static final String STATE_VIBRATE_ENABLED = "state_vibrate_enabled";
     private static final String STATE_TARGET_DATE = "target_date";
     private static final String STATE_ANCHOR_DATE = "anchor_date";
-    private static final int[] CRESCENDO_OPTIONS_SECONDS = {0, 10, 15, 30, 60};
+    private static final int[] CRESCENDO_OPTIONS_SECONDS = CrescendoPolicy.ALARM_PRESETS_SECONDS;
     private static final VibrationPattern[] VIBRATION_PATTERNS = {
         VibrationPattern.HEARTBEAT,
         VibrationPattern.WAVE,
@@ -90,7 +93,9 @@ public class AlarmEditDialog extends AlarmDialog {
     private Button mBtnPickRingtone;
     private SeekBar mSbVolume;
     private TextView mTvVolumeValue;
+    private TextView mTvCrescendoGlobalHint;
     private Spinner mSpCrescendo;
+    private int mGlobalCrescendoSeconds = CrescendoPolicy.DEFAULT_SECONDS;
     private android.widget.Switch mSwVibrate;
     private LinearLayout mLayoutVibrationOptions;
     private Spinner mSpVibrationPattern;
@@ -137,7 +142,11 @@ public class AlarmEditDialog extends AlarmDialog {
         mBtnPickRingtone = findViewById(R.id.btn_pick_ringtone);
         mSbVolume = findViewById(R.id.sb_alarm_volume);
         mTvVolumeValue = findViewById(R.id.tv_alarm_volume_value);
+        mTvCrescendoGlobalHint = findViewById(R.id.tv_crescendo_global_hint);
         mSpCrescendo = findViewById(R.id.sp_crescendo_duration);
+        mGlobalCrescendoSeconds = CrescendoPolicy.normalizeGlobalSeconds(
+                DirectBootStorage.alarmPreferences(getContext())
+                        .getInt(CrescendoPolicy.KEY_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         mSwVibrate = findViewById(R.id.sw_alarm_vibrate);
         mLayoutVibrationOptions = findViewById(R.id.layout_vibration_options);
         mSpVibrationPattern = findViewById(R.id.sp_vibration_pattern);
@@ -245,7 +254,7 @@ public class AlarmEditDialog extends AlarmDialog {
             applyRingtone(null, null);
             applyAudioHaptics(
                     AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
-                    AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    CrescendoPolicy.USE_GLOBAL_DEFAULT,
                     true,
                     HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
                     HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY);
@@ -467,7 +476,7 @@ public class AlarmEditDialog extends AlarmDialog {
                 state.getInt(STATE_TARGET_VOLUME_PERCENT,
                         AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT),
                 state.getInt(STATE_CRESCENDO_SECONDS,
-                        AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS),
+                        CrescendoPolicy.USE_GLOBAL_DEFAULT),
                 state.getBoolean(STATE_VIBRATE_ENABLED, mSwVibrate.isChecked()),
                 state.getString(STATE_VIBRATION_PATTERN,
                         HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name()),
@@ -702,14 +711,29 @@ public class AlarmEditDialog extends AlarmDialog {
         String[] crescendoLabels = new String[CRESCENDO_OPTIONS_SECONDS.length];
         for (int i = 0; i < CRESCENDO_OPTIONS_SECONDS.length; i++) {
             int seconds = CRESCENDO_OPTIONS_SECONDS[i];
-            crescendoLabels[i] = seconds == 0
-                    ? getContext().getString(R.string.crescendo_off)
-                    : getContext().getString(R.string.crescendo_seconds, seconds);
+            if (seconds == CrescendoPolicy.USE_GLOBAL_DEFAULT) {
+                crescendoLabels[i] = getContext().getString(R.string.crescendo_use_global_default);
+            } else if (seconds == CrescendoPolicy.OFF_SECONDS) {
+                crescendoLabels[i] = getContext().getString(R.string.crescendo_off);
+            } else {
+                crescendoLabels[i] = getContext().getString(R.string.crescendo_sec_short, seconds);
+            }
         }
         ArrayAdapter<String> crescendoAdapter = new ArrayAdapter<>(
                 getContext(), android.R.layout.simple_spinner_item, crescendoLabels);
         crescendoAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         mSpCrescendo.setAdapter(crescendoAdapter);
+        mSpCrescendo.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                updateCrescendoGlobalHint(selectedCrescendoSeconds());
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+                updateCrescendoGlobalHint(CrescendoPolicy.USE_GLOBAL_DEFAULT);
+            }
+        });
 
         String[] patternLabels = new String[] {
             getContext().getString(R.string.vibration_pattern_heartbeat),
@@ -734,6 +758,7 @@ public class AlarmEditDialog extends AlarmDialog {
         updatePercentText(mTvVolumeValue, clampedVolume);
 
         mSpCrescendo.setSelection(crescendoIndexFor(crescendoSeconds));
+        updateCrescendoGlobalHint(CrescendoPolicy.normalizeAlarmOverrideSeconds(crescendoSeconds));
 
         mSwVibrate.setChecked(vibrateEnabled);
         updateVibrationControlsEnabled(vibrateEnabled);
@@ -755,10 +780,23 @@ public class AlarmEditDialog extends AlarmDialog {
         view.setText(getContext().getString(R.string.percent_format, percent));
     }
 
+    private void updateCrescendoGlobalHint(int alarmOverrideSeconds) {
+        if (mTvCrescendoGlobalHint == null) {
+            return;
+        }
+        String globalLabel = mGlobalCrescendoSeconds == CrescendoPolicy.OFF_SECONDS
+                ? getContext().getString(R.string.crescendo_off)
+                : getContext().getString(R.string.crescendo_sec_short, mGlobalCrescendoSeconds);
+        int textRes = alarmOverrideSeconds == CrescendoPolicy.USE_GLOBAL_DEFAULT
+                ? R.string.crescendo_using_global_default
+                : R.string.crescendo_overrides_global_default;
+        mTvCrescendoGlobalHint.setText(getContext().getString(textRes, globalLabel));
+    }
+
     private int selectedCrescendoSeconds() {
         int index = mSpCrescendo.getSelectedItemPosition();
         if (index < 0 || index >= CRESCENDO_OPTIONS_SECONDS.length) {
-            return AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS;
+            return CrescendoPolicy.USE_GLOBAL_DEFAULT;
         }
         return CRESCENDO_OPTIONS_SECONDS[index];
     }
@@ -772,11 +810,14 @@ public class AlarmEditDialog extends AlarmDialog {
     }
 
     private static int crescendoIndexFor(int seconds) {
-        int clamped = AlarmAudioCrescendo.clampCrescendoSeconds(seconds);
-        int bestIndex = 0;
-        int bestDiff = Math.abs(CRESCENDO_OPTIONS_SECONDS[0] - clamped);
-        for (int i = 1; i < CRESCENDO_OPTIONS_SECONDS.length; i++) {
-            int diff = Math.abs(CRESCENDO_OPTIONS_SECONDS[i] - clamped);
+        int normalized = CrescendoPolicy.normalizeAlarmOverrideSeconds(seconds);
+        if (normalized == CrescendoPolicy.USE_GLOBAL_DEFAULT) {
+            return 0;
+        }
+        int bestIndex = 1;
+        int bestDiff = Math.abs(CRESCENDO_OPTIONS_SECONDS[1] - normalized);
+        for (int i = 2; i < CRESCENDO_OPTIONS_SECONDS.length; i++) {
+            int diff = Math.abs(CRESCENDO_OPTIONS_SECONDS[i] - normalized);
             if (diff < bestDiff) {
                 bestDiff = diff;
                 bestIndex = i;

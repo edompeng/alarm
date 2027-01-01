@@ -8,6 +8,7 @@ import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupSettings;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import java.util.Arrays;
 import java.util.Collections;
 
@@ -130,7 +131,8 @@ public final class AlarmAudioHapticTest {
                 1L, 7, 30, true, 0, 0, "Wake", false,
                 null, "Default Alarm Sound", true,
                 Collections.emptySet(), 0L, 0L, "", "", MissedState.NONE, "");
-        AlarmDeliveryTestSupport.assertEquals(0L, legacy.crescendoSeconds, "default crescendoSeconds");
+        AlarmDeliveryTestSupport.assertEquals(CrescendoPolicy.USE_GLOBAL_DEFAULT,
+                legacy.crescendoSeconds, "default crescendoSeconds");
         AlarmDeliveryTestSupport.assertEquals(100L, legacy.targetVolumePercent, "default targetVolumePercent");
         AlarmDeliveryTestSupport.assertEquals("CONTINUOUS", legacy.vibrationPattern, "default vibrationPattern");
         AlarmDeliveryTestSupport.assertEquals(100L, legacy.vibrationIntensity, "default vibrationIntensity");
@@ -172,8 +174,9 @@ public final class AlarmAudioHapticTest {
                 + "}";
         BackupDocument legacyDoc = AlarmBackupCodec.decode(legacyJson);
         StoredAlarm decodedLegacy = legacyDoc.alarms.get(0);
-        AlarmDeliveryTestSupport.assertEquals(0L, decodedLegacy.crescendoSeconds,
-                "legacy JSON defaults crescendoSeconds to 0");
+        AlarmDeliveryTestSupport.assertEquals(CrescendoPolicy.USE_GLOBAL_DEFAULT,
+                decodedLegacy.crescendoSeconds,
+                "legacy JSON defaults crescendoSeconds to -1 (use global)");
         AlarmDeliveryTestSupport.assertEquals(100L, decodedLegacy.targetVolumePercent,
                 "legacy JSON defaults targetVolumePercent to 100");
         AlarmDeliveryTestSupport.assertEquals("CONTINUOUS", decodedLegacy.vibrationPattern,

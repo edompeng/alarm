@@ -141,7 +141,7 @@ public final class AlarmDeliveryModels {
                 int intervalDays,
                 String anchorDate) {
             this(id, hour, minute, enabled, repeatMode, daysBitmask, label, quickNap, ringtoneUri,
-                    ringtoneTitle, vibrateEnabled, AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    ringtoneTitle, vibrateEnabled, CrescendoPolicy.USE_GLOBAL_DEFAULT,
                     AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
                     HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
                     HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY, skippedDates,
@@ -178,7 +178,7 @@ public final class AlarmDeliveryModels {
             this.ringtoneUri = ringtoneUri;
             this.ringtoneTitle = ringtoneTitle == null ? "Default Alarm Sound" : ringtoneTitle;
             this.vibrateEnabled = vibrateEnabled;
-            this.crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(crescendoSeconds);
+            this.crescendoSeconds = CrescendoPolicy.normalizeAlarmOverrideSeconds(crescendoSeconds);
             this.targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent);
             this.vibrationPattern = HapticWaveformFactory.normalizePatternName(vibrationPattern);
             this.vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(vibrationIntensity);

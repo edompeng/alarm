@@ -17,6 +17,7 @@ import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
 import com.edom.alarm.core.scheduler.AlarmRingtoneMode;
 import com.edom.alarm.core.scheduler.AlarmRegistrationGateway;
 import com.edom.alarm.core.scheduler.AlarmScheduleStore;
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
 import com.edom.alarm.core.scheduler.DirectBootStorage;
 import com.edom.alarm.core.scheduler.NapDuration;
 import com.edom.alarm.core.scheduler.SharedPreferencesAlarmScheduleStore;
@@ -197,6 +198,7 @@ final class AlarmBackupStorage {
                     .putInt(SettingsDialog.KEY_ADVANCE_MINUTES, settings.advanceNotificationMinutes)
                     .putInt(SnoozePolicy.KEY_MINUTES, settings.snoozeIntervalMinutes)
                     .putInt(SnoozePolicy.KEY_LIMIT, settings.snoozeMaxCount)
+                    .putInt(CrescendoPolicy.KEY_SECONDS, settings.crescendoSeconds)
                     .putBoolean(SettingsDialog.KEY_POWER_DISMISS, settings.powerButtonDismissEnabled)
                     .putBoolean(SettingsDialog.KEY_DELETE_EXPIRED_ALARMS, settings.deleteExpiredAlarmsEnabled)
                     .putInt(SettingsDialog.KEY_NAP_SLOT_1_VAL, presets.get(0).value)
@@ -321,6 +323,8 @@ final class AlarmBackupStorage {
         if (snoozeLimit < -1) {
             snoozeLimit = SnoozePolicy.DEFAULT_LIMIT;
         }
+        int crescendoSeconds = CrescendoPolicy.normalizeGlobalSeconds(
+                prefs.getInt(CrescendoPolicy.KEY_SECONDS, CrescendoPolicy.DEFAULT_SECONDS));
         boolean powerDismiss = prefs.getBoolean(
                 SettingsDialog.KEY_POWER_DISMISS, SettingsDialog.DEFAULT_POWER_DISMISS);
         boolean deleteExpired = prefs.getBoolean(
@@ -348,6 +352,7 @@ final class AlarmBackupStorage {
                 advMinutes,
                 snoozeMinutes,
                 snoozeLimit,
+                crescendoSeconds,
                 powerDismiss,
                 deleteExpired,
                 holidayUrl,

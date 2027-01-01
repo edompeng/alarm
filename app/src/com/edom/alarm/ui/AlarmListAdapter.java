@@ -15,6 +15,7 @@ import com.edom.alarm.core.audio.HapticWaveformFactory;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.MissedState;
 import com.edom.alarm.core.scheduler.AlarmDeliveryModels.StoredAlarm;
+import com.edom.alarm.core.scheduler.CrescendoPolicy;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -66,7 +67,7 @@ public class AlarmListAdapter extends BaseAdapter {
                               boolean vibrateEnabled, List<String> skippedDates) {
             this(id, hour, minute, isEnabled, repeatMode, daysBitmask, label, isQuickNap,
                     ringtoneUri, ringtoneTitle, vibrateEnabled,
-                    AlarmAudioCrescendo.DEFAULT_CRESCENDO_SECONDS,
+                    CrescendoPolicy.USE_GLOBAL_DEFAULT,
                     AlarmAudioCrescendo.DEFAULT_TARGET_VOLUME_PERCENT,
                     HapticWaveformFactory.DEFAULT_VIBRATION_PATTERN.name(),
                     HapticWaveformFactory.DEFAULT_VIBRATION_INTENSITY,
@@ -91,7 +92,7 @@ public class AlarmListAdapter extends BaseAdapter {
             this.ringtoneUri = ringtoneUri;
             this.ringtoneTitle = ringtoneTitle != null ? ringtoneTitle : "Default Alarm Sound";
             this.vibrateEnabled = vibrateEnabled;
-            this.crescendoSeconds = AlarmAudioCrescendo.clampCrescendoSeconds(crescendoSeconds);
+            this.crescendoSeconds = CrescendoPolicy.normalizeAlarmOverrideSeconds(crescendoSeconds);
             this.targetVolumePercent = AlarmAudioCrescendo.clampVolumePercent(targetVolumePercent);
             this.vibrationPattern = HapticWaveformFactory.normalizePatternName(vibrationPattern);
             this.vibrationIntensity = HapticWaveformFactory.clampIntensityPercent(vibrationIntensity);
