@@ -79,7 +79,6 @@ public final class AlarmApplication extends Application {
         DirectBootStoragePolicy.MigrationOutcome outcome = DirectBootStorage.migrateIfNeeded(this);
         if (outcome == DirectBootStoragePolicy.MigrationOutcome.MIGRATED) {
             HolidaySyncManager.invalidateCache();
-            LocalizationManager.invalidateCache();
             Context storageContext = DirectBootStorage.deviceProtectedContext(this);
             alarmStore = new SharedPreferencesAlarmScheduleStore(storageContext);
             reconciler = new AlarmScheduleReconciler(

@@ -3,13 +3,26 @@ package com.edom.alarm.ui;
 import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertEquals;
 import static com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport.assertTrue;
 
+import com.edom.alarm.core.scheduler.AlarmBackupCodec;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupDocument;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.BackupSettings;
+import com.edom.alarm.core.scheduler.AlarmBackupCodec.NapPreset;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReason;
+import com.edom.alarm.core.scheduler.AlarmDeliveryModels.ReconcileReport;
 import com.edom.alarm.core.scheduler.AlarmDeliveryTestSupport;
+import com.edom.alarm.core.scheduler.AutoBackupRestorePolicy;
+import com.edom.alarm.core.scheduler.DirectBootStoragePolicy;
+import com.edom.alarm.core.scheduler.DirectBootStoragePolicy.MigrationOutcome;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 public final class AlarmDisplayFormatterTest {
 
@@ -23,6 +36,9 @@ public final class AlarmDisplayFormatterTest {
         testEnglishAndChineseParity();
         testTodayTomorrowAndFutureDate();
         testCustomWeekdayBitmask();
+        testLanguageSwitchFormatting();
+        testBackupImportLanguageFormatting();
+        testRestoreAndMigrationLanguageFormatting();
     }
 
     private static void testFormatterCacheReuse() {
@@ -116,5 +132,194 @@ public final class AlarmDisplayFormatterTest {
         assertEquals("Sun, Mon, Tue, Wed, Thu, Fri, Sat",
                 AlarmDisplayFormatter.formatCustomDaysBitmask(0x7F, enDays),
                 "All 7 bits set formats every weekday");
+    }
+
+    private static Locale resolveLocale(String langCode) {
+        if ("zh".equals(langCode)) {
+            return Locale.SIMPLIFIED_CHINESE;
+        }
+        if ("en".equals(langCode)) {
+            return Locale.ENGLISH;
+        }
+        return Locale.getDefault();
+    }
+
+    private static void testLanguageSwitchFormatting() {
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        long nowMs = ZonedDateTime.of(2026, 12, 30, 8, 0, 0, 0, zone).toInstant().toEpochMilli();
+        long futureMs = ZonedDateTime.of(2027, 1, 3, 9, 5, 0, 0, zone).toInstant().toEpochMilli();
+        LocalDate futureDate = LocalDate.of(2027, 1, 3);
+        String expectedEnDate = futureDate.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.ENGLISH));
+        String expectedZhDate = futureDate.format(DateTimeFormatter.ofPattern("M月d日 E", Locale.SIMPLIFIED_CHINESE));
+
+        // Simulate switching app_language: en -> zh -> en -> system.
+        String currentLang = "en";
+        assertEquals(expectedEnDate,
+                AlarmDisplayFormatter.formatDate(nowMs, futureMs, zone, resolveLocale(currentLang), "Today", "Tomorrow"),
+                "Initial English language formats future date in English");
+
+        currentLang = "zh";
+        assertEquals(expectedZhDate,
+                AlarmDisplayFormatter.formatDate(nowMs, futureMs, zone, resolveLocale(currentLang), "今天", "明天"),
+                "Switching to Chinese immediately formats future date in Chinese");
+
+        currentLang = "en";
+        assertEquals(expectedEnDate,
+                AlarmDisplayFormatter.formatDate(nowMs, futureMs, zone, resolveLocale(currentLang), "Today", "Tomorrow"),
+                "Switching back to English immediately formats future date in English");
+        assertTrue(AlarmDisplayFormatter.dateFormatter(Locale.ENGLISH)
+                        == AlarmDisplayFormatter.dateFormatter(resolveLocale(currentLang)),
+                "Cached English formatter is still reused after language switches");
+
+        Locale previousDefault = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.SIMPLIFIED_CHINESE);
+            currentLang = "system";
+            assertEquals(expectedZhDate,
+                    AlarmDisplayFormatter.formatDate(nowMs, futureMs, zone, resolveLocale(currentLang), "今天", "明天"),
+                    "System language follows updated default locale");
+        } finally {
+            Locale.setDefault(previousDefault);
+        }
+    }
+
+    private static void testBackupImportLanguageFormatting() {
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        long nowMs = ZonedDateTime.of(2026, 12, 30, 8, 0, 0, 0, zone).toInstant().toEpochMilli();
+        long futureMs = ZonedDateTime.of(2027, 1, 3, 9, 5, 0, 0, zone).toInstant().toEpochMilli();
+        LocalDate futureDate = LocalDate.of(2027, 1, 3);
+        String expectedEnDate = futureDate.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.ENGLISH));
+        String expectedZhDate = futureDate.format(DateTimeFormatter.ofPattern("M月d日 E", Locale.SIMPLIFIED_CHINESE));
+
+        // Simulate exporting and importing a backup that changes app_language from en to zh, then back to en.
+        BackupDocument zhDoc = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                nowMs,
+                sampleBackupSettings(AlarmBackupCodec.LANG_ZH),
+                Collections.emptyList());
+        BackupDocument importedZh;
+        try {
+            importedZh = AlarmBackupCodec.decode(AlarmBackupCodec.encode(zhDoc));
+        } catch (AlarmBackupCodec.BackupFormatException e) {
+            throw new AssertionError("Failed to decode Chinese backup document", e);
+        }
+        assertEquals(AlarmBackupCodec.LANG_ZH, importedZh.settings.language, "Imported backup carries zh language");
+        assertEquals(expectedZhDate,
+                AlarmDisplayFormatter.formatDate(
+                        nowMs, futureMs, zone, resolveLocale(importedZh.settings.language), "今天", "明天"),
+                "Formatting with imported zh language produces Chinese date");
+
+        BackupDocument enDoc = new BackupDocument(
+                AlarmBackupCodec.SCHEMA_VERSION,
+                nowMs,
+                sampleBackupSettings(AlarmBackupCodec.LANG_EN),
+                Collections.emptyList());
+        BackupDocument importedEn;
+        try {
+            importedEn = AlarmBackupCodec.decode(AlarmBackupCodec.encode(enDoc));
+        } catch (AlarmBackupCodec.BackupFormatException e) {
+            throw new AssertionError("Failed to decode English backup document", e);
+        }
+        assertEquals(AlarmBackupCodec.LANG_EN, importedEn.settings.language, "Imported backup carries en language");
+        assertEquals(expectedEnDate,
+                AlarmDisplayFormatter.formatDate(
+                        nowMs, futureMs, zone, resolveLocale(importedEn.settings.language), "Today", "Tomorrow"),
+                "Formatting with imported en language produces English date");
+    }
+
+    private static BackupSettings sampleBackupSettings(String language) {
+        return new BackupSettings(
+                language,
+                true,
+                30,
+                10,
+                3,
+                true,
+                false,
+                "",
+                Arrays.asList(
+                        new NapPreset(15, AlarmBackupCodec.UNIT_MINUTES),
+                        new NapPreset(30, AlarmBackupCodec.UNIT_MINUTES),
+                        new NapPreset(45, AlarmBackupCodec.UNIT_MINUTES),
+                        new NapPreset(60, AlarmBackupCodec.UNIT_MINUTES)));
+    }
+
+    private static void testRestoreAndMigrationLanguageFormatting() {
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        long nowMs = ZonedDateTime.of(2026, 12, 30, 8, 0, 0, 0, zone).toInstant().toEpochMilli();
+        long futureMs = ZonedDateTime.of(2027, 1, 3, 9, 5, 0, 0, zone).toInstant().toEpochMilli();
+        LocalDate futureDate = LocalDate.of(2027, 1, 3);
+        String expectedEnDate = futureDate.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.ENGLISH));
+        String expectedZhDate = futureDate.format(DateTimeFormatter.ofPattern("M月d日 E", Locale.SIMPLIFIED_CHINESE));
+
+        // 1. Direct Boot CE -> DE migration writes app_language directly into DE preferences.
+        Map<String, String> cePrefs = new HashMap<>();
+        cePrefs.put("app_language", "zh");
+        Map<String, String> dePrefs = new HashMap<>();
+        boolean[] migratedMarker = {false};
+        MigrationOutcome outcome = DirectBootStoragePolicy.migrateIfNeeded(
+                new DirectBootStoragePolicy.MigrationGateway() {
+                    @Override
+                    public boolean isUserUnlocked() {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean isMigrationMarkerPresent() {
+                        return migratedMarker[0];
+                    }
+
+                    @Override
+                    public boolean hasExistingDeviceProtectedData() {
+                        return !dePrefs.isEmpty();
+                    }
+
+                    @Override
+                    public boolean moveSharedPreferencesFromCredentialEncrypted() {
+                        dePrefs.putAll(cePrefs);
+                        return true;
+                    }
+
+                    @Override
+                    public boolean markMigrated() {
+                        migratedMarker[0] = true;
+                        return true;
+                    }
+                });
+        assertEquals(MigrationOutcome.MIGRATED, outcome, "CE-to-DE migration succeeds");
+        assertEquals("zh", dePrefs.get("app_language"), "Migrated DE preferences contain zh");
+        assertEquals(expectedZhDate,
+                AlarmDisplayFormatter.formatDate(
+                        nowMs, futureMs, zone, resolveLocale(dePrefs.get("app_language")), "今天", "明天"),
+                "Formatting after CE-to-DE migration uses migrated zh language");
+
+        // 2. Auto Backup restore writes app_language directly to preferences without calling setLanguage.
+        dePrefs.put("app_language", "en");
+        ReconcileReport report = AutoBackupRestorePolicy.finishRestore(
+                new AutoBackupRestorePolicy.RestoreGateway() {
+                    @Override
+                    public void sanitizeRestoredState() {
+                        dePrefs.remove(AutoBackupRestorePolicy.KEY_MISSED_OUTCOMES);
+                        dePrefs.put(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE, "true");
+                    }
+
+                    @Override
+                    public boolean clearPendingRestoreReconcile() {
+                        dePrefs.remove(AutoBackupRestorePolicy.KEY_PENDING_RESTORE_RECONCILE);
+                        return true;
+                    }
+                },
+                () -> new ReconcileReport(
+                        ReconcileReason.BACKUP_RESTORED,
+                        true,
+                        Collections.emptyList(),
+                        Collections.emptyList(),
+                        nowMs));
+        assertTrue(report.completed, "Auto Backup restore reconciliation completes");
+        assertEquals("en", dePrefs.get("app_language"), "Restored preferences preserve en language");
+        assertEquals(expectedEnDate,
+                AlarmDisplayFormatter.formatDate(
+                        nowMs, futureMs, zone, resolveLocale(dePrefs.get("app_language")), "Today", "Tomorrow"),
+                "Formatting after Auto Backup restore immediately reflects restored en language");
     }
 }
