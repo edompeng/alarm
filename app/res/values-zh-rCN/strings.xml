@@ -159,7 +159,6 @@
     <string name="toast_skips_saved">休假跳过日期已保存</string>
     <string name="toast_nap_cancelled">快速小憩已取消并移除</string>
     <string name="toast_nap_scheduled">快速小憩已设定：%1$s</string>
-    <string name="toast_nap_duration_set">已设定 %1$d 分钟快速小憩</string>
     <string name="toast_alarm_enabled">%1$s 闹钟已开启</string>
     <string name="toast_alarm_disabled">%1$s 闹钟已关闭</string>
     <string name="toast_sync_url_empty">节假日配置订阅源地址不能为空</string>

@@ -159,7 +159,6 @@
     <string name="toast_skips_saved">Vacation skips saved</string>
     <string name="toast_nap_cancelled">Quick Nap cancelled and removed</string>
     <string name="toast_nap_scheduled">Quick Nap scheduled: %1$s</string>
-    <string name="toast_nap_duration_set">Quick Nap set for %1$d minutes</string>
     <string name="toast_alarm_enabled">%1$s alarm enabled</string>
     <string name="toast_alarm_disabled">%1$s alarm disabled</string>
     <string name="toast_sync_url_empty">Sync URL cannot be empty</string>
